@@ -1,0 +1,22 @@
+name: Bug report
+description: Report a reproducible issue using a disposable profile.
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: input
+    id: build
+    attributes:
+      label: OS, Brave build, BraveModworks and mod versions
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Synthetic reproduction and expected/actual behavior
+      description: Do not include real browsing data, credentials, private profile details or raw dumps. Use private reporting for security issues.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted test evidence and recovery behavior

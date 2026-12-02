@@ -1,0 +1,15 @@
+[package]
+name = "bms-native-layout"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+bms-sdk = { workspace = true }
+
+[features]
+synthetic-row-preview = []

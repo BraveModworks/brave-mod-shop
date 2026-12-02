@@ -1,0 +1,35 @@
+name: Set up Python for offline tests
+description: Provide x64 CPython 3.11 and pip without a machine-wide install on self-hosted Windows.
+runs:
+  using: composite
+  steps:
+    - if: runner.environment != 'self-hosted' || runner.os != 'Windows'
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.11'
+        architecture: x64
+    - if: runner.environment == 'self-hosted' && runner.os == 'Windows'
+      uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      with:
+        version: '0.11.26'
+        enable-cache: false
+    - name: Install portable Python
+      if: runner.environment == 'self-hosted' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/bms-test-python-${{ github.run_id }}-${{ github.run_attempt }}
+      run: |
+        uv python install --no-bin cpython-3.11-windows-x86_64-none
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $python = uv python find --managed-python cpython-3.11-windows-x86_64-none
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # Keep uv's managed interpreter immutable; pip belongs to a job-local venv.
+        $venv = Join-Path $env:RUNNER_TEMP "bms-test-venv-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+        & $python -I -m venv $venv
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $python = Join-Path $venv 'Scripts/python.exe'
+        & $python -I -c "import struct, sys; assert sys.version_info[:2] == (3, 11) and struct.calcsize('P') == 8"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $python -I -m pip --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Split-Path -Parent $python >> $env:GITHUB_PATH

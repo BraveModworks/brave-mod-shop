@@ -1,0 +1,124 @@
+name: Windows developer preview package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/manager-preview-package.yml'
+      - 'sdk'
+      - '.gitmodules'
+      - 'LICENSE'
+      - 'NOTICE'
+      - '.github/workflows/sdk-source.yml'
+      - '.github/actions/restore-sdk/**'
+      - 'apps/manager/src-tauri/tauri.preview-bundle.json'
+      - 'apps/manager/src-tauri/tauri.conf.json'
+      - 'apps/manager/src-tauri/icons/**'
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-source:
+    if: ${{ github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    uses: ./.github/workflows/sdk-source.yml
+    with:
+      revision: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  package-preview:
+    needs: sdk-source
+    # Never execute fork or public-repository code on a trusted private runner.
+    if: ${{ !cancelled() && github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [bravemodworks-windows, desktop-b]
+    timeout-minutes: 60
+    env:
+      PREVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/manager
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.PREVIEW_REVISION }}
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - name: Verify fresh output paths
+        run: |
+          $suffix = "$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $target = Join-Path $env:RUNNER_TEMP "manager-preview-$suffix"
+          $output = Join-Path $env:RUNNER_TEMP "manager-preview-evidence-$suffix"
+          foreach ($path in @($target, $output)) {
+            if (Test-Path -LiteralPath $path) {
+              throw "Preview output already exists: $path"
+            }
+          }
+          "CARGO_TARGET_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PREVIEW_OUTPUT=$output" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          rustup show
+      - name: Install locked frontend dependencies
+        run: npm ci
+      - name: Check frontend
+        run: npm run check
+      - name: Build unsigned Windows x64 preview installer
+        run: |
+          $config = Join-Path $PWD 'src-tauri/tauri.preview-bundle.json'
+          $preview = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+          $standard = Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          if (!$preview.productName -or $preview.productName -eq $standard.productName -or
+              !$preview.identifier -or $preview.identifier -eq $standard.identifier -or
+              !$preview.mainBinaryName -or $preview.mainBinaryName -eq $standard.mainBinaryName -or
+              $preview.bundle.windows.nsis.installMode -ne 'currentUser') {
+            throw 'The preview must have a distinct installation and application data identity.'
+          }
+          npm run tauri -- build --ci --no-sign --target x86_64-pc-windows-msvc --bundles nsis --config $config -- --locked
+      - name: Record exact installer evidence
+        run: |
+          $preview = Get-Content -LiteralPath 'src-tauri/tauri.preview-bundle.json' -Raw | ConvertFrom-Json
+          $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
+          $bundle = Join-Path $release 'bundle/nsis'
+          $binary = Join-Path $release "$($preview.mainBinaryName).exe"
+          if (!(Test-Path -LiteralPath $binary -PathType Leaf)) {
+            throw 'The expected preview executable is missing.'
+          }
+          $installers = @(Get-ChildItem -LiteralPath $bundle -Filter '*.exe' -File)
+          if ($installers.Count -ne 1 -or $installers[0].Length -le 0) {
+            throw 'Expected exactly one non-empty NSIS installer.'
+          }
+          $installer = $installers[0]
+          foreach ($file in @($installer.FullName, $binary)) {
+            if ((Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'NotSigned') {
+              throw 'Expected an unsigned developer-preview installer and executable.'
+            }
+          }
+          $null = New-Item -ItemType Directory -Path $env:PREVIEW_OUTPUT
+          Copy-Item -LiteralPath $installer.FullName -Destination $env:PREVIEW_OUTPUT
+          $copy = Join-Path $env:PREVIEW_OUTPUT $installer.Name
+          $sha = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash.ToLowerInvariant()
+          $revision = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $revision -ne $env:PREVIEW_REVISION) {
+            throw 'The checked-out revision does not match the requested candidate.'
+          }
+          [ordered]@{
+            channel = 'unsigned-developer-preview'
+            revision = $revision
+            productName = $preview.productName
+            identifier = $preview.identifier
+            executable = Split-Path -Leaf $binary
+            installer = $installer.Name
+            bytes = $installer.Length
+            sha256 = $sha
+            target = 'x86_64-pc-windows-msvc'
+            signature = 'NotSigned'
+            installationTested = $false
+            nativeActivationTested = $false
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:PREVIEW_OUTPUT 'evidence.json') -Encoding utf8
+      - name: Upload private development artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-manager-developer-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.PREVIEW_OUTPUT }}
+          if-no-files-found: error
+          retention-days: 7

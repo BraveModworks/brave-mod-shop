@@ -1,0 +1,69 @@
+name: Sengi Linux worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        description: Check to run on the free Basic runner
+        type: choice
+        options:
+          - smoke
+          - manager-tests
+        default: smoke
+  push:
+    branches: [ci/sengi-worker]
+    paths:
+      - .github/workflows/sengi-worker.yml
+
+permissions: {}
+
+concurrency:
+  group: sengi-worker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sdk-source:
+    if: github.event_name == 'push' || inputs.check == 'manager-tests'
+    needs: smoke
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sdk-source.yml
+
+  smoke:
+    name: Sengi Basic runner smoke test
+    if: ${{ github.event.repository.private == true }}
+    runs-on: sengi-basic-2-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - name: Verify Linux runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 24.04
+          printf 'Ubuntu %s on %s\n' "$VERSION_ID" "$(uname -m)"
+          nproc
+          free -h
+          command -v rustup
+          command -v cargo
+
+  manager-tests:
+    name: Manager tests (Sengi Basic)
+    if: ${{ !cancelled() && needs.smoke.result == 'success' && (github.event_name == 'push' || inputs.check == 'manager-tests') }}
+    needs: [smoke, sdk-source]
+    runs-on: sengi-basic-2-ubuntu-2404
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - run: rustup show
+      - run: cargo +1.100.0 test --locked -p bms-manager --all-targets
+

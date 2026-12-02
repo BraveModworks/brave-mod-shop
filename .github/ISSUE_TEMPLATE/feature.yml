@@ -1,0 +1,25 @@
+name: Feature proposal
+description: Propose a browser UI capability or mod.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal and expected behavior
+      description: Describe the change using synthetic examples.
+    validations:
+      required: true
+  - type: textarea
+    id: permissions
+    attributes:
+      label: Capabilities, compatibility and safety
+      description: Which documented APIs are required? How does the feature fail safely?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: true

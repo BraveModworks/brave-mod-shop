@@ -1,0 +1,49 @@
+name: Catalog listing defect (public)
+description: Report non-sensitive inaccuracies or broken catalog documentation.
+title: "fix(catalog): "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is public. Do not report suspected malware, security/privacy issues,
+        compromised publishers or sensitive licensing/abuse allegations here.
+        Follow the repository SECURITY.md for private maintainer reporting.
+        Never attach browser data, real profiles, credentials or personal files.
+  - type: input
+    id: mod
+    attributes:
+      label: Mod ID and version
+      placeholder: org.example.layout / 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: digest
+    attributes:
+      label: Package SHA-256 (optional)
+      description: Copy only the catalog's public digest, not local paths or files.
+  - type: dropdown
+    id: defect
+    attributes:
+      label: Listing defect
+      options:
+        - Incorrect metadata
+        - Broken documentation or changelog
+        - Incorrect displayed compatibility information
+        - Other non-sensitive listing defect
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: Expected and actual listing behavior
+      description: Use minimal synthetic details; do not include private evidence.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public reporting
+      options:
+        - label: This is an ordinary non-sensitive listing defect. I have not included private or security-sensitive information.
+          required: true

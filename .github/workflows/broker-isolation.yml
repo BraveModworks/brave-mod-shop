@@ -1,0 +1,88 @@
+name: Windows broker isolation evidence
+
+on:
+  pull_request:
+    paths:
+      - 'crates/broker/**'
+      - 'sdk'
+      - '.gitmodules'
+      - '.github/workflows/sdk-source.yml'
+      - '.github/actions/restore-sdk/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/broker-isolation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/broker/**'
+      - 'sdk'
+      - '.gitmodules'
+      - '.github/workflows/sdk-source.yml'
+      - '.github/actions/restore-sdk/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/broker-isolation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-source:
+    uses: ./.github/workflows/sdk-source.yml
+
+  appcontainer:
+    needs: sdk-source
+    if: ${{ !cancelled() }}
+    # The opt-in provider supplies a fresh VM per job, never a persistent desktop.
+    runs-on: ${{ github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_USE_AVREA == 'true' && 'avrea-windows-2025-2-vcpu' || 'windows-2022' }}
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.100.0 --profile minimal
+      - name: Build separate worker fixture
+        run: cargo +1.100.0 build --locked -p bms-broker --example windows_worker_fixture
+      - name: Test disposable-runner admission guards
+        run: cargo +1.100.0 test --locked -p bms-broker --example windows_isolation
+      - name: Qualify synthetic isolated worker
+        env:
+          BMS_EXPECTED_RUNNER: ${{ github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_USE_AVREA == 'true' && 'avrea-windows-2025-2-vcpu' || 'windows-2022' }}
+        run: |
+          if ($env:BMS_EXPECTED_RUNNER -eq 'avrea-windows-2025-2-vcpu') {
+            $mode = '--avrea-ci'
+          } elseif ($env:BMS_EXPECTED_RUNNER -eq 'windows-2022') {
+            $mode = '--hosted-ci'
+          } else {
+            throw 'Unexpected qualification runner selection'
+          }
+          cargo +1.100.0 run --locked -p bms-broker --example windows_isolation -- $mode
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # Persistent runners verify only protected fixture creation/readback/cleanup.
+  # This is not process-isolation evidence; the hosted job remains required.
+  fixture-dacl:
+    needs: sdk-source
+    if: ${{ !cancelled() && github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: bravemodworks-windows
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - name: Check pinned Rust
+        run: rustup show
+      - name: Build separate worker fixture
+        run: cargo +1.100.0 build --locked -p bms-broker --example windows_worker_fixture
+      - name: Verify synthetic fixture permissions without launching a worker
+        run: cargo +1.100.0 run --locked -p bms-broker --example windows_isolation -- --fixture-only

@@ -1,0 +1,36 @@
+name: Offline manager lifecycle
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-source:
+    uses: ./.github/workflows/sdk-source.yml
+
+  manager-tests:
+    needs: sdk-source
+    if: ${{ !cancelled() }}
+    name: manager-tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            self_hosted: bravemodworks-windows
+          - os: ubuntu-24.04
+            self_hosted: bravemodworks-linux
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.ref_type != 'tag' && github.event_name != 'release' && ((matrix.os == 'windows-2022' && vars.CI_USE_AVREA == 'true' && vars.CI_WINDOWS_FALLBACK != 'blocked' && 'avrea-windows-2025-2-vcpu') || (matrix.os == 'ubuntu-24.04' && vars.CI_USE_SENGI == 'true' && vars.CI_LINUX_FALLBACK != 'blocked' && (vars.CI_LINUX_FALLBACK == 'avrea' && 'avrea-ubuntu-24.04-2-vcpu' || 'sengi-basic-2-ubuntu-2404')) || matrix.self_hosted) || matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - run: rustup show
+      - run: cargo +1.100.0 test --locked -p bms-manager --all-targets

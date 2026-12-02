@@ -1,0 +1,49 @@
+# Compatibility and performance evidence
+
+This is a qualification procedure, not a list of supported builds. Passing portable tests, producing a diagnostic binary or recognizing an exact reference does not authorize activation. No real browser execution occurs in the portable CI workflow.
+
+## Compatibility matrix
+
+| Target | Identity evidence | Native UI | Recovery | Activation eligibility |
+| --- | --- | --- | --- | --- |
+| Windows x64 Brave 158.1.100.59 | Read-only reference recognition; see [native baseline](native-baseline.md) | Not requalified | Simulated only | Disabled |
+| Changed image with reference CodeView identity | Synthetic rejection regression | Not applicable | Stock fallback required; live not tested | Disabled |
+| Unknown build or malformed image | Synthetic rejection regression | Not applicable | Stock fallback required; live not tested | Disabled |
+| Linux CI runner | Portable Rust tests only | Not supported | Not applicable | Disabled |
+
+Record each new qualification against the actual source revision, exact executable and mapped-image identity, signed adapter ID/version, operating system/architecture and isolated test fixture. An unknown, expired, revoked, mismatched or otherwise unauthenticated identity must never be activated. Only independently reviewed live evidence can move a build into an eligible state; even then it needs the runtime trust gates.
+
+## Repeatable Windows live procedure (pending native integration)
+
+1. Use an isolated disposable Brave test profile, synthetic local pages, a pinned browser image, and the same hardware, OS build, display settings and power mode for stock and modified runs. Never use a personal browser profile or disable browser security features.
+2. Establish the stock baseline first. Record exact browser/adapter identities and source revision. Start each measured run from the same fixture and initial state. Randomize or alternate stock/mod run order to reduce warm-up and thermal bias.
+3. Verify browser ownership of navigation, native grouping, drag/drop, moving tabs out of a group, tab switching, close/minimize/maximize, focus, keyboard accessibility, DPI changes and multi-window behavior. Record both expected and actual results; keep screenshots or traces limited to synthetic fixture data.
+4. Exercise unsupported/modified builds, invalid/expired/revoked metadata, failed startup, crash recovery, safe mode and clean stop/disable. Confirm no unsupported activation, stock UI restoration and preservation of the synthetic profile. Repeat each case at least three times from a clean fixture; report every failure.
+5. Measure event latency, full-strip flashes, idle wakeups, queue depth and incremental manager/supervisor memory. Collect at least 30 comparable event samples per condition after a documented warm-up, and at least three equal-duration idle runs per condition. Report sample counts, median, P95 (nearest-rank), maximum, units and the sampling method; for counts report totals and observation duration. Record hardware and instrumentation overhead, and compare against the provisional [performance budgets](quality-release.md). A missing measurement is not a pass.
+6. Store sanitized evidence and record pass/fail/not-run for every case. Review exact identities, recovery and the privacy/security gates independently before any native release. Keep the stock fallback available when qualification is incomplete.
+
+### Machine-readable evidence validation
+
+On Windows, run `py -3 -B tools/validate-live-evidence.py path/to/sanitized-record.json --require-live`. The tool accepts schema version 1 and the following fields (see the explicitly synthetic fixture in `tools/test_quality_evidence.py` for the exact structure):
+
+- `evidence_kind` (`live` or `synthetic`), `source_revision`, `browser` (exact PE identity, measured SHA-256 of the actual mapped backing file, separate mapped-image attestation reference, adapter version/hash and independent trust evidence reference), and `environment` (OS, non-identifying hardware, display, power mode, fixture, warmup and method). The backing-file digest must match the audited image; a raw in-memory PE digest is not interchangeable with a file hash because of relocation and mapping. The attestation itself needs separate verification.
+- `stock` and `modified`: `event_latency_ms` samples, `full_strip_flashes`, `flash_observed_events`, and `idle_runs` with `duration_s`, `manager_supervisor_mib`, `mod_wakeups`, `queue_start`, `queue_end` and `queue_peak`. Use equal sample counts and equal idle durations; capture only attributable mod wakeups. Collect `modified_broker_ms` separately from native rendering.
+- `regressions`: all named cases listed in the validator, each with at least three `pass`, `fail` or `not-run` results. Preserve the sanitized expected/observed detail and evidence separately for review.
+
+The validator reports nearest-rank P95 and median/max, checks provisional limits including peak-to-peak incremental idle memory, rejects incomplete and inconsistent observations and returns nonzero for failed gates. It cannot attest that input is real, prove queue boundedness, or approve activation; synthetic records are explicitly rejected in live mode and all reports state `activation_authorized: false`.
+
+## Evidence record template
+
+| Field | Required value |
+| --- | --- |
+| Source commit, date, OS/architecture | Exact values |
+| Browser version, PE identity, SHA-256 | Exact values; mapped-image verification separately |
+| Adapter version, signature/trust state | Exact values; no signing secrets |
+| Hardware/display/power mode, fixture | Non-identifying reproducibility details |
+| Stock and modified measurements | Sample count, median, P95, max, units, duration, method |
+| Regression and recovery results | Case, expected, observed, repetitions, pass/fail/not-run |
+| Evidence references and reviewer | Sanitized artifacts, review result, unresolved blockers |
+
+## CI evidence boundary
+
+The portable workflow runs locked Rust formatting, linting, tests and development builds on Windows and Linux. It records toolchain and revision, lockfile hash, a resolved package/license inventory and the SHA-256 of every expected workspace development binary. A separate Ubuntu job runs checksum-pinned cargo-deny for dependency advisories, license allowlisting and dependency sources; Gitleaks scans reachable Git history with redacted output; Syft generates a CycloneDX JSON SBOM from Cargo.lock, checked against the locked registry dependency set. The SBOM covers the source dependency graph, not a full inventory of native or distributed binaries. The policy allowlists permissive dependency licenses and excludes unpublished workspace crates from the license check; it does not grant distribution rights or replace a human licensing review. Scanner binaries are pinned, while the advisory database is refreshed so new findings can fail CI. No signing credentials are used. Signed release provenance, stock-versus-mod measurements and native recovery qualification remain open gates.

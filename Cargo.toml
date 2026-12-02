@@ -1,0 +1,10 @@
+[workspace]
+members = ["crates/compatibility", "crates/supervisor", "crates/manager", "crates/broker", "crates/native-layout", "crates/catalog-trust"]
+exclude = ["sdk"]
+resolver = "2"
+
+[workspace.package]
+license = "Apache-2.0"
+
+[workspace.dependencies]
+bms-sdk = { path = "sdk/crates/sdk" }

@@ -1,0 +1,160 @@
+name: Portable quality gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sdk-source:
+    uses: ./.github/workflows/sdk-source.yml
+
+  rust:
+    needs: sdk-source
+    if: ${{ !cancelled() }}
+    name: Rust checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            self_hosted: bravemodworks-windows
+          - os: ubuntu-24.04
+            self_hosted: bravemodworks-linux
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.ref_type != 'tag' && github.event_name != 'release' && ((matrix.os == 'windows-2022' && vars.CI_USE_AVREA == 'true' && vars.CI_WINDOWS_FALLBACK != 'blocked' && 'avrea-windows-2025-2-vcpu') || (matrix.os == 'ubuntu-24.04' && vars.CI_USE_SENGI == 'true' && vars.CI_LINUX_FALLBACK != 'blocked' && (vars.CI_LINUX_FALLBACK == 'avrea' && 'avrea-ubuntu-24.04-2-vcpu' || 'sengi-basic-2-ubuntu-2404')) || matrix.self_hosted) || matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - name: Report toolchain
+        run: |
+          rustc --version --verbose
+          cargo --version
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: SDK formatting
+        run: cargo fmt --manifest-path sdk/Cargo.toml --all -- --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: SDK lint
+        run: cargo clippy --manifest-path sdk/Cargo.toml --workspace --all-targets --locked -- -D warnings
+      - name: Portable unit and security regression tests
+        run: cargo test --workspace --all-targets --locked
+      - name: SDK tests and authoring contract
+        run: cargo test --manifest-path sdk/Cargo.toml --workspace --all-targets --locked
+      - name: Native toolbar policy smoke test
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror native/toolbar-preview/padding_smoke.cpp -o "$RUNNER_TEMP/toolbar-policy-smoke"
+          "$RUNNER_TEMP/toolbar-policy-smoke"
+      - name: Build development binaries
+        run: cargo build --workspace --release --locked
+      - name: Build the SDK CLI
+        run: cargo build --manifest-path sdk/Cargo.toml --release --locked --bin bms
+      - name: Record dependency inventory and binary hash
+        shell: pwsh
+        run: ./tools/collect-quality-evidence.ps1 -OutputDirectory evidence
+      - name: Upload unsigned development evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-evidence-${{ matrix.os }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
+  security:
+    needs: sdk-source
+    if: ${{ !cancelled() }}
+    name: Dependency, secret and SBOM checks
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.ref_type != 'tag' && github.event_name != 'release' && ((vars.CI_USE_SENGI == 'true' && vars.CI_LINUX_FALLBACK != 'blocked' && (vars.CI_LINUX_FALLBACK == 'avrea' && 'avrea-ubuntu-24.04-2-vcpu' || 'sengi-basic-2-ubuntu-2404')) || 'bravemodworks-linux') || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    env:
+      SYFT_CHECK_FOR_APP_UPDATE: 'false'
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+      - name: Fetch locked SDK dependencies
+        run: cargo fetch --manifest-path sdk/Cargo.toml --locked
+      - name: Test evidence validation and measurement summaries
+        run: python3 -B tools/test_quality_evidence.py
+      - name: Install checksum-pinned scanners
+        shell: bash
+        run: bash tools/install-quality-scanners.sh "$RUNNER_TEMP/quality-scanners"
+      - name: Check dependency advisories, licenses and sources
+        run: cargo deny --locked check
+      - name: Check SDK CLI dependency advisories, licenses and sources
+        run: cargo deny --manifest-path sdk/Cargo.toml --locked --config deny.toml check
+      - name: Scan reachable Git history and pinned SDK source for secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gitleaks git --redact=100 --log-opts=HEAD .
+          gitleaks dir --redact=100 sdk
+      - name: Generate and verify CycloneDX lockfile SBOMs
+        shell: bash
+        run: |
+          manager_lock=apps/manager/src-tauri/Cargo.lock
+          # Fail if a tracked Rust lockfile has no corresponding SBOM.
+          diff -u <(printf '%s\n' Cargo.lock "$manager_lock") <(git ls-files -- Cargo.lock ':(glob)**/Cargo.lock')
+
+          mkdir -p evidence
+          revision=$(git rev-parse HEAD)
+          sdk_revision=$(git rev-parse HEAD:sdk)
+          verify_sbom() {
+            local lockfile=$1 source=$2 version=$3 output=$4
+            syft scan "file:$lockfile" --source-name "$source" --source-version "$version" \
+              --override-default-catalogers rust-cargo-lock-cataloger --select-catalogers=-file \
+              -o "cyclonedx-json=$output"
+            python3 tools/check-lockfile-sbom.py "$output" --lockfile "$lockfile"
+          }
+          verify_sbom Cargo.lock brave-mod-shop "$revision" evidence/workspace-lockfile.cdx.json
+          verify_sbom "$manager_lock" brave-mod-shop-manager "$revision" evidence/manager-lockfile.cdx.json
+          verify_sbom sdk/Cargo.lock bms-sdk "$sdk_revision" evidence/sdk-lockfile.cdx.json
+      - name: Upload workspace dependency SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-lockfile-sbom
+          path: evidence/workspace-lockfile.cdx.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload manager dependency SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manager-lockfile-sbom
+          path: evidence/manager-lockfile.cdx.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload SDK dependency SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-lockfile-sbom
+          path: evidence/sdk-lockfile.cdx.json
+          if-no-files-found: error
+          retention-days: 14

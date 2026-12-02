@@ -1,0 +1,77 @@
+{
+  "org.example.vertical-tab-tree": { "groups": [
+    { "label": "Layout", "fields": [
+      { "key": "indent", "type": "range", "label": "Indent width", "hint": "Space for each tree level.", "min": 8, "max": 20, "step": 1, "unit": "px", "default": 14 },
+      { "key": "lines", "type": "boolean", "label": "Show tree lines", "hint": "Thin guides between parent and child tabs.", "default": true },
+      { "key": "lineColor", "type": "color", "label": "Tree line color", "default": "#8A8F98", "allowTheme": true, "showIf": "lines", "presets": [{ "label": "Neutral Gray", "value": "#8A8F98" }, { "label": "Brave Orange", "value": "#FF5A00" }, { "label": "Sky", "value": "#4C9AFF" }, { "label": "Mint", "value": "#3DBE8B" }] },
+      { "key": "depth", "type": "number", "label": "Deepest level", "hint": "Tabs nested deeper stay at this level.", "min": 1, "max": 10, "step": 1, "default": 6 }
+    ] },
+    { "label": "Behavior", "fields": [
+      { "key": "collapse", "type": "choice", "label": "Collapse new branches", "options": ["Never", "Over 5 tabs", "Always"], "default": "Over 5 tabs" },
+      { "key": "middle", "type": "select", "label": "Middle-click a parent tab", "options": ["Close the branch", "Close that tab only", "Do nothing"], "default": "Close the branch" },
+      { "key": "toggleKey", "type": "shortcut", "label": "Collapse or expand the current branch", "default": ["Alt", "Shift", "C"] },
+      { "key": "flat", "type": "list", "item": "site", "label": "Keep these sites flat", "hint": "Tabs from these sites never nest.", "placeholder": "mail.example.com", "maxItems": 50, "default": ["mail.example.com"] }
+    ] }
+  ] },
+  "org.example.compact-toolbar": { "groups": [
+    { "label": "Toolbar", "fields": [
+      { "key": "height", "type": "range", "label": "Toolbar height", "hint": "Brave’s default is 40 px.", "min": 28, "max": 40, "step": 2, "unit": "px", "default": 32 },
+      { "key": "fold", "type": "boolean", "label": "Fold extension icons into one menu", "hint": "Shows extensions in one menu button.", "default": true },
+      { "key": "hide", "type": "multi", "label": "Hide these buttons", "options": ["Home", "Forward", "Rewards", "Wallet", "Leo", "Sidebar"], "default": ["Rewards", "Wallet"] }
+    ] }
+  ] },
+  "org.example.downloads-shelf-classic": { "groups": [
+    { "label": "Downloads bar", "fields": [
+      { "key": "autohide", "type": "boolean", "label": "Hide when downloads finish", "hint": "The bar closes 10 seconds after the last download.", "default": false },
+      { "key": "pos", "type": "select", "label": "Position", "hint": "Where the bar sits in the window.", "options": ["Bottom", "Top"], "default": "Bottom" }
+    ] }
+  ] },
+  "org.example.quiet-new-tab": { "groups": [
+    { "label": "Clock", "fields": [
+      { "key": "showClock", "type": "boolean", "label": "Show clock", "default": true },
+      { "key": "clockFmt", "type": "choice", "label": "Clock format", "options": ["24-hour", "12-hour"], "default": "24-hour", "showIf": "showClock" },
+      { "key": "clockSize", "type": "range", "label": "Clock size", "min": 32, "max": 120, "step": 4, "unit": "px", "default": 72, "showIf": "showClock" }
+    ] },
+    { "label": "Look", "fields": [
+      { "key": "accent", "type": "color", "label": "Accent color", "hint": "Used for the clock and the search box focus ring.", "default": "#FF5A00", "allowTheme": true, "presets": [{ "label": "Brave Orange", "value": "#FF5A00" }, { "label": "Sky", "value": "#4C9AFF" }, { "label": "Mint", "value": "#3DBE8B" }, { "label": "Violet", "value": "#9B7BFF" }, { "label": "Off-White", "value": "#F7F8FA" }] },
+      { "key": "wallpaper", "type": "image", "label": "Background image", "maxMb": 5, "default": null },
+      { "key": "font", "type": "select", "label": "Font", "hint": "From the fonts installed on this PC.", "source": "fonts", "default": "Inter" }
+    ] },
+    { "label": "Content", "fields": [
+      { "key": "greeting", "type": "text", "label": "Greeting", "hint": "Shown above the clock. Leave it empty to hide it.", "placeholder": "Good morning", "max": 32, "default": "" },
+      { "key": "showOn", "type": "multi", "label": "Use this page for", "options": ["New tabs", "New windows", "Private windows"], "minPick": 1, "default": ["New tabs", "New windows"] },
+      { "key": "links", "type": "list", "item": "site", "label": "Quick links", "hint": "Shown as tiles under the search box.", "placeholder": "docs.example.com", "maxItems": 12, "default": ["docs.example.com", "mail.example.com", "calendar.example.com"] },
+      { "key": "perRow", "type": "number", "label": "Tiles per row", "min": 2, "max": 8, "step": 1, "default": 4 }
+    ] },
+    { "label": "Keyboard", "fields": [
+      { "key": "focusKey", "type": "shortcut", "label": "Focus the search box", "hint": "Works on this page only. Brave’s own shortcuts are blocked.", "default": ["Alt", "S"] }
+    ] },
+    { "label": "Advanced", "fields": [
+      { "key": "css", "type": "textarea", "code": "css", "label": "Custom CSS", "hint": "Applies to this page only. Remote URLs, @import and scripts are rejected.", "placeholder": ".clock { letter-spacing: -0.02em; }", "max": 2000, "default": "" }
+    ] }
+  ] },
+  "org.example.shields-counter-badge": { "groups": [
+    { "label": "Badge", "fields": [
+      { "key": "count", "type": "select", "label": "Number shown", "options": ["Blocked on this page", "Blocked today"], "default": "Blocked on this page" },
+      { "key": "zero", "type": "boolean", "label": "Hide when zero", "default": true },
+      { "key": "badge", "type": "color", "label": "Badge color", "default": "#F2606F", "presets": [{ "label": "Coral", "value": "#F2606F" }, { "label": "Brave Orange", "value": "#FF5A00" }, { "label": "Graphite", "value": "#1F2329" }, { "label": "Sky", "value": "#4C9AFF" }] }
+    ] }
+  ] },
+  "org.example.pinned-tab-groups": { "groups": [
+    { "label": "Groups", "fields": [
+      { "key": "restore", "type": "boolean", "label": "Restore groups on startup", "default": true }
+    ] }
+  ] },
+  "org.example.reader-typography": { "groups": [
+    { "label": "Reading view", "fields": [
+      { "key": "font", "type": "select", "label": "Font", "options": ["Literata", "Atkinson Hyperlegible", "System"], "default": "Literata" },
+      { "key": "measure", "type": "range", "label": "Line length", "hint": "Characters per line.", "min": 50, "max": 90, "step": 2, "unit": "ch", "default": 68 }
+    ] }
+  ] },
+  "org.example.tab-hover-peek": { "groups": [
+    { "label": "Hover cards", "fields": [
+      { "key": "mem", "type": "boolean", "label": "Show memory use", "default": true },
+      { "key": "delay", "type": "range", "label": "Hover delay", "hint": "How long to wait before showing the card.", "min": 100, "max": 800, "step": 50, "unit": "ms", "default": 300 }
+    ] }
+  ] }
+}

@@ -1,0 +1,72 @@
+name: Restore pinned SDK
+description: Restore the verified SDK source produced by the current workflow
+inputs:
+  artifact-id:
+    required: true
+    description: ID of the archive from the workflow's SDK source job
+runs:
+  using: composite
+  steps:
+    - name: Require a verified archive
+      env:
+        SDK_ARTIFACT_ID: ${{ inputs.artifact-id }}
+      shell: pwsh
+      run: |
+        if ($env:SDK_ARTIFACT_ID -notmatch '\A[0-9]+\z') {
+          throw 'This run has no verified SDK source archive'
+        }
+    - name: Download SDK source
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ runner.temp }}/sdk-source-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    - name: Verify and unpack the pinned commit
+      env:
+        SDK_ARTIFACT_DIR: ${{ runner.temp }}/sdk-source-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      shell: pwsh
+      run: |
+        $archive = Join-Path $env:SDK_ARTIFACT_DIR 'sdk-source.tar'
+        $pin = Get-Content -LiteralPath (Join-Path $env:SDK_ARTIFACT_DIR 'sdk-source.txt')
+        $entry = git ls-tree --format='%(objectmode) %(objectname)' HEAD -- sdk
+        if ($LASTEXITCODE -ne 0 -or $pin.Count -ne 2 -or $pin[0] -cnotmatch '\A[0-9a-f]{40}\z' -or $entry -cne "160000 $($pin[0])") {
+          throw 'SDK source archive does not match the checked-out core gitlink'
+        }
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $pin[1]) {
+          throw 'SDK source archive checksum mismatch'
+        }
+        $workspace = Get-Item -LiteralPath $env:GITHUB_WORKSPACE -Force
+        $reparsePoint = [IO.FileAttributes]::ReparsePoint
+        if (!$workspace.PSIsContainer -or $workspace.FullName -ne (Get-Location).ProviderPath) {
+          throw 'Expected the Actions checkout directory'
+        }
+        for ($directory = $workspace; $directory; $directory = $directory.Parent) {
+          if ($directory.Attributes -band $reparsePoint) {
+            throw 'Expected a regular Actions checkout path'
+          }
+        }
+        $sdk = Join-Path $workspace.FullName 'sdk'
+        $markerPath = Join-Path $sdk '.bms-ci-source'
+        $markerValue = 'BraveModworks core CI extracted SDK source'
+        # Git cleanup leaves files under a gitlink on persistent runners.
+        $previous = Get-Item -LiteralPath $sdk -Force -ErrorAction SilentlyContinue
+        if ($previous) {
+          if (!$previous.PSIsContainer -or ($previous.Attributes -band $reparsePoint)) {
+            throw 'Expected a regular SDK directory'
+          }
+          if (Get-ChildItem -LiteralPath $sdk -Force) {
+            $marker = Get-Item -LiteralPath $markerPath -Force -ErrorAction SilentlyContinue
+            if (!$marker -or $marker.PSIsContainer -or ($marker.Attributes -band $reparsePoint) -or
+                (Get-Content -LiteralPath $markerPath -Raw).Trim() -cne $markerValue -or
+                (Test-Path -LiteralPath (Join-Path $sdk '.git'))) {
+              throw 'Refusing to replace an SDK directory outside CI archive ownership'
+            }
+            if (Get-ChildItem -LiteralPath $sdk -Force -Recurse -Attributes ReparsePoint) {
+              throw 'Refusing to replace SDK source containing a link'
+            }
+            Remove-Item -LiteralPath $sdk -Recurse -Force
+          }
+        }
+        $null = New-Item -ItemType Directory -Path $sdk -Force
+        Set-Content -LiteralPath $markerPath -Value $markerValue
+        tar -xf $archive -C $sdk
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

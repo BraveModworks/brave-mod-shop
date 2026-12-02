@@ -1,0 +1,122 @@
+// Settings pages and every searchable row, shared by Settings search and the command palette.
+import { tr, type Message } from './i18n.svelte';
+
+export const PAGES: Record<string, [group: string, title: string, desc: string]> = {
+  appearance: ['General', 'Appearance', 'How BraveModworks looks on this PC.'],
+  brave: ['General', 'Brave installations', 'Release, Beta and Nightly from standard installation folders.'],
+  updates: ['Mods', 'Updates', 'How mod updates are found and installed.'],
+  storage: ['Mods', 'Storage and backups', 'Where mods live, and the backups that make rollback possible.'],
+  conflicts: ['Mods', 'Conflicts', 'When two mods change the same part of Brave, the one that loads last wins.'],
+  security: ['Safety', 'Security', 'Package verification and approval for developer previews.'],
+  privacy: ['Safety', 'Privacy', 'What leaves this device, and when.'],
+  diagnostics: ['Advanced', 'Diagnostics and recovery', 'Preview-store status, local diagnostics, and manager preference recovery.'],
+  developer: ['Advanced', 'Developer', 'Options for building and testing your own mods.'],
+  about: ['', 'About', 'Version, licenses and where this project lives.']
+};
+
+const titles: Record<string, Message> = {
+  appearance: 'settings.appearance',
+  brave: 'settings.brave',
+  updates: 'nav.updates',
+  storage: 'settings.storage',
+  conflicts: 'settings.conflicts',
+  security: 'settings.security',
+  privacy: 'settings.privacy',
+  diagnostics: 'settings.diagnostics',
+  developer: 'settings.developer',
+  about: 'settings.about'
+};
+
+const groups: Record<string, Message> = {
+  General: 'settings.general',
+  Mods: 'palette.mods',
+  Safety: 'settings.safety',
+  Advanced: 'settings.advanced'
+};
+
+const rowTitles: Record<string, Message> = {
+  installs: 'settings.brave',
+  updmode: 'settings.updateMode',
+  pause: 'settings.pauseBroken',
+  pre: 'settings.preRelease',
+  freq: 'settings.checkUpdates',
+  location: 'settings.modStorage',
+  space: 'settings.spaceUsed',
+  cleanup: 'settings.cleanup',
+  backup: 'settings.backupBefore',
+  export: 'settings.modList',
+  order: 'settings.loadOrder',
+  newconflict: 'settings.newConflict',
+  catalog: 'settings.catalogIndex',
+  network: 'settings.deviceData',
+  store: 'settings.previewStore',
+  safe: 'settings.safeMode',
+  version: 'settings.appVersion',
+  theme: 'appearance.theme',
+  density: 'appearance.density',
+  motion: 'appearance.motion',
+  autocol: 'appearance.autoCollapse',
+  sort: 'appearance.defaultSort',
+  lang: 'appearance.language',
+  bundle: 'settings.diagnosticsReport',
+  reset: 'settings.resetPreferences'
+};
+
+const descriptions: Record<string, Message> = {
+  appearance: 'appearance.description',
+  brave: 'settings.braveDescription',
+  updates: 'settings.updatesDescription',
+  storage: 'settings.storageDescription',
+  conflicts: 'settings.conflictsDescription',
+  security: 'settings.securityDescription',
+  privacy: 'settings.privacyDescription',
+  diagnostics: 'settings.diagnosticsDescription',
+  developer: 'settings.developerDescription',
+  about: 'settings.aboutDescription'
+};
+
+export function localizedPage(page: string) {
+  const [group, title, desc] = PAGES[page];
+  return [
+    groups[group] ? tr(groups[group]) : group,
+    titles[page] ? tr(titles[page]) : title,
+    descriptions[page] ? tr(descriptions[page]) : desc
+  ] as const;
+}
+
+/** [row id, page, label, extra search words] */
+export const ROWS: [string, string, string, string][] = [
+  ['theme', 'appearance', 'Theme', 'dark light system mode colors'],
+  ['density', 'appearance', 'Density', 'compact comfortable spacing rows'],
+  ['motion', 'appearance', 'Reduce motion', 'animation transitions accessibility'],
+  ['autocol', 'appearance', 'Collapse the sidebar in narrow windows', 'sidebar navigation'],
+  ['sort', 'appearance', 'Default sort in Discover', 'catalog recently updated name'],
+  ['lang', 'appearance', 'Language', 'translation locale portuguese english'],
+  ['installs', 'brave', 'Brave installations', 'release beta nightly path detect scan'],
+  ['updmode', 'updates', 'When a mod update is available', 'automatic install'],
+  ['pause', 'updates', 'Pause mods after a Brave update breaks them', 'incompatible'],
+  ['pre', 'updates', 'Offer pre-release mod versions', 'beta'],
+  ['freq', 'updates', 'Check for updates', 'frequency schedule'],
+  ['location', 'storage', 'Mod storage location', 'folder path disk'],
+  ['space', 'storage', 'Space used', 'disk size'],
+  ['cleanup', 'storage', 'Clean up unused bundles', 'orphan delete free space'],
+  ['backup', 'storage', 'Back up before every update', 'rollback versions keep'],
+  ['export', 'storage', 'Export or restore your mod list', 'backup restore migrate'],
+  ['order', 'conflicts', 'Load order', 'conflict wins toolbar'],
+  ['newconflict', 'conflicts', 'When a new conflict appears', 'conflict'],
+  ['catalog', 'security', 'Catalog index signature', 'catalog'],
+  ['network', 'privacy', 'What leaves this device', 'network data'],
+  ['store', 'diagnostics', 'Preview store', 'status health'],
+  ['bundle', 'diagnostics', 'Local diagnostics report', 'export json'],
+  ['safe', 'diagnostics', 'Safe mode', 'recovery disable all'],
+  ['reset', 'diagnostics', 'Reset manager preferences', 'defaults appearance updates'],
+  ['version', 'about', 'App version', 'about license']
+];
+
+export function searchRows(q: string, extra: [string, string, string, string][] = []) {
+  const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const t = normalize(q.trim());
+  if (!t) return [];
+  return [...ROWS, ...extra].map((row): typeof row => rowTitles[row[0]] ? [row[0], row[1], tr(rowTitles[row[0]]), row[3]] : row)
+    .filter((r) => normalize(`${r[2]} ${r[3]} ${PAGES[r[1]] ? localizedPage(r[1]).join(' ') : ''}`).includes(t));
+}

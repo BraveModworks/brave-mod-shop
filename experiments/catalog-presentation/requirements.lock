@@ -1,0 +1,4 @@
+# Test-only raster decoder. CPython 3.11 x64; exact PyPI wheel hashes.
+Pillow==13.0.0 \
+    --hash=sha256:a625df9a2a5597fa5e5266e01aefc82604bb85d291e3547981e863560d75da6c \
+    --hash=sha256:d7710eb676e9bb68965cb045be0d333b4c0d7f9dfbaa7fbf121385b1588683d3

@@ -1,0 +1,109 @@
+# BraveModworks manager UI prototype
+
+The Windows UI and accessibility prototype for the local manager (#7), built with Tauri 2 (Rust) and Svelte 5 + TypeScript, Vite, Tailwind 4, shadcn-svelte and Lucide. It covers Discover, mod details, Installed, Updates, Settings and Developer Studio.
+
+Unsigned developer previews run through `bms-manager` and `bms-sdk` in the synthetic SDK host. The app never launches Brave, opens a profile, installs or trusts a package, or activates anything natively. Screens whose backend doesn't exist yet run on placeholder data. They're marked **Sample** or **Not connected**, with the tracking issue number.
+
+## Run it
+
+Needs Node 20+, the pinned Rust toolchain (`rust-toolchain.toml`) and the WebView2 runtime that ships with Windows 11.
+Run these commands from the repository root to fetch the pinned SDK and start the manager.
+
+```powershell
+git submodule update --init -- sdk
+cd apps/manager
+npm ci
+npm run tauri dev
+```
+
+To try a real bundle, pack an example from the repository root, then use **Installed › Import bundle…**:
+
+```powershell
+cargo run --locked --manifest-path sdk/Cargo.toml -- pack sdk/examples/compact-layout compact-layout.bmsdev
+```
+
+## Checks
+
+- `npm run check` checks Svelte and TypeScript.
+- The manager screens, including setup, Discover, Installed, preview consent, Studio and update dialogs, use the same four ICU catalogs. Setup offers language selection before completion. Raw native validation diagnostics and mod-supplied content remain unchanged.
+- `npm run check:locales` checks ICU messages and argument parity, locale-aware formatting, Settings search, newly introduced literal template text and mod catalog projection. See [localization](../../docs/localization.md).
+- `npm run build`.
+- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings`.
+- `cargo test --manifest-path src-tauri/Cargo.toml --locked`.
+
+## What's real
+
+| Area | Backed by |
+|---|---|
+| Desktop Discover | The native client reads public listings from the fixed HTTPS marketplace origin. Discover reports empty and unavailable results separately. [Desktop marketplace discovery](../../docs/desktop-marketplace-discovery.md) |
+| Installed › developer previews | `PreviewManager`: import (native dialog in Rust, 512 KiB bound), remove, digest-bound preview consent, one exclusive preview, safe-mode blocking |
+| A mod's settings page (from Installed) | Real bundles carry SDK scalar v1 or grouped v2 settings. Values are validated and saved for the exact bundle while previews are off or active. An edit stops the active preview. Sample mods use the same grouped form renderer. |
+| Developer Studio › Settings schema | `form_settings::validate_form_schema`, the same validator as `bms settings-lint` |
+| Developer Studio › Check a bundle | `bms_sdk::inspect_file`: the SDK's own validation and digest, without importing |
+| Settings › Diagnostics › Preview store and safe mode | `PreviewManager` reports store availability and revision, and persists safe mode. A native save dialog exports a local JSON report of app version, preview ID/version inventory and preview-store status. |
+| Settings › Storage › location, space used, open folder, cleanup | `storage_usage`, `open_store_folder`, and `plan_cleanup`/`run_cleanup`: you review the exact orphan bundles before they're deleted |
+| Settings › Brave installations | Read-only detection of Release, Beta and Nightly from the standard install folders. Never launches Brave. |
+| Appearance, Discover sort, sidebar state and update policy | `bms_manager::preferences` stores values in the app-data directory with revision-checked writes. Diagnostics and recovery offers a typed reset for all manager preferences. Update scheduling remains tracked in #50. |
+| Developer Studio › Projects, edit, export, and Preview in Installed | Native folder selection and a persistent project registry. The SDK validates manifest edits and edits to an existing settings schema. It packs the same source for local unsigned export or synthetic preview. |
+| First-run setup (Welcome, Brave check, Options, Set up, Finish) | `store_status`, `detect_brave`, `storage_usage` and the revision-checked preference writes. A failed step stops the run and can be retried; a missing Brave is a warning, not a failure. Shown once per setup version, and again from **Settings › About › Run setup again**. |
+| Windows installer | Per-user NSIS bundle (no admin rights) with BraveModworks header and sidebar art. Regenerate the art with `scripts/make-installer-art.ps1`. |
+| Command palette (Ctrl K), Ctrl B, Ctrl , and Settings search (Ctrl F) | Frontend |
+
+The **Installed** screen offers an explicit upgrade for a valid legacy preview
+store. The native confirmation preserves bundles, version history, and safe
+mode. An unreadable store is surfaced as an error. Grouped text and site-list
+values are saved in the application's preview store alongside bundle settings.
+
+## Placeholder (Sample / Not connected)
+
+| Area | Issue |
+|---|---|
+| Browser-only Discover, sample mod pages, and trusted install / update / roll back of catalog mods | #47 (catalog client), #49 (lifecycle) |
+| Installed mod statuses, conflicts, load order, rollback, Pause all | #49 |
+| Updates page and automatic-update preferences | #50 |
+| Brave-profile settings, native font/CSS/image rendering, theme matching, and live shortcut ownership | #51 |
+| Studio live reload in isolated Brave, author listing editor, signing and catalog submission | #52 |
+| Full screen and native validation-message translation | #54 |
+| Engine status, Brave profiles, and other unconnected security preferences | #53 |
+| App updates (**Settings › About › Check for updates**): available, updating, done and rolled-back states run on a placeholder release | #53 |
+
+The [marketplace privacy policy](../../docs/marketplace.md#community-features-and-privacy) applies to the prototype. Signed publisher identity and package verification are pending catalog integration.
+
+## Local settings and recovery
+
+The desktop app saves manager preferences in its app-data directory. On first
+load after upgrade it imports the supported sidebar and Discover choices from
+the old webview data when the native fields are unset. The app retires the
+webview copy after a successful read and any required native write. Sample
+lifecycle controls last for the session.
+
+The diagnostics report uses a native file dialog and a new JSON filename.
+It includes app version, whether the preview store opened, its revision, safe
+mode and active preview, and the IDs and versions of indexed developer
+previews. It contains no paths, profile data, raw errors or engine logs.
+The manager performs no upload. Type `RESET` to restore manager preferences.
+That action affects the preference store only.
+
+The current runtime can detect standard Brave installation folders and manage
+bundles in the app-owned preview store. Channel and profile management, support
+for additional installation paths, storage relocation, engine startup and
+restart, engine logs, and app updates require services that the app has not
+connected. The UI shows the capabilities available today. Package signature
+verification and sensitive permission approval belong to the trusted install
+flow. Developer Studio chooses project folders through native dialogs. Issue #53
+tracks the remaining service integration and broader reset design.
+
+## Structure
+
+- **Mod settings:** each installed mod has its own settings page, opened from Installed (or the command palette). The app's Settings screen lists no mods, so it scales to any number of them.
+- **`src/lib/sample.ts`:** every placeholder record, with the issue numbers. Shapes follow `docs/mod-listing.md`: author claims are separate from publisher verification, and requested capabilities from approved ones. Capability IDs are the SDK's.
+- **`src/lib/fields.ts` and `components/SchemaForm.svelte`:** one field model and form for all 12 control types, matching the SDK's grouped schema. SDK v1 fields map onto it.
+- **`src-tauri`:** its own Cargo workspace, outside the root workspace. Tauri uses WebView2 on Windows and has its own Windows workflow (`.github/workflows/manager-ui.yml`). The quality workflow verifies its Cargo lockfile SBOM separately from the root workspace.
+- **`capabilities/default.json`:** grants only this app's commands (one `allow-<command>` each) plus minimize, maximize, close and window dragging. There's no shell, filesystem, generic HTTP or opener plugin. Marketplace reads use the fixed-origin native command. The only process the app starts is File Explorer on its own store folder.
+- **Untrusted input:** the webview never sends a path, and author text is rendered as text, never as HTML.
+
+## Interface language
+
+Choose English (United States), Portuguese (Portugal), Spanish, or German in Settings › Appearance. The selection is saved in the manager. Navigation, the command palette, Settings pages and search, Updates controls, and primary page headings use the selected language. Remaining content on other screens and native validation messages are tracked in #54. Mod-supplied text stays in its original language.
+
+Add or edit the corresponding key in all four files under src/lib/locales. Run npm run check:locales to check missing keys, interpolation parameters, literal references and localized Settings search, and npm run check to validate references in source.

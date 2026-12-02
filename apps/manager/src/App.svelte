@@ -1,0 +1,79 @@
+<script lang="ts">
+  import { app } from '$lib/app.svelte';
+  import { setLocale } from '$lib/i18n.svelte';
+  import TitleBar from '$lib/components/TitleBar.svelte';
+  import Sidebar from '$lib/components/Sidebar.svelte';
+  import CommandPalette from '$lib/components/CommandPalette.svelte';
+  import Discover from '$lib/views/Discover.svelte';
+  import MarketplaceDiscover from '$lib/views/MarketplaceDiscover.svelte';
+  import { inTauri } from '$lib/api';
+  import ModDetails from '$lib/views/ModDetails.svelte';
+  import Installed from '$lib/views/Installed.svelte';
+  import ModSettingsPage from '$lib/views/ModSettingsPage.svelte';
+  import Updates from '$lib/views/Updates.svelte';
+  import Studio from '$lib/views/Studio.svelte';
+  import Settings from '$lib/views/Settings.svelte';
+  import Setup from '$lib/views/Setup.svelte';
+  import AppUpdateDialog from '$lib/components/AppUpdateDialog.svelte';
+  import { setup } from '$lib/setup.svelte';
+  import { CircleCheck, CircleAlert } from '@lucide/svelte';
+
+  app.load();
+
+  const mq = (q: string) => window.matchMedia(q);
+  let systemLight = $state(mq('(prefers-color-scheme: light)').matches);
+  let systemReduce = $state(mq('(prefers-reduced-motion: reduce)').matches);
+  let narrow = $state(window.innerWidth < 960);
+  $effect(() => {
+    const a = mq('(prefers-color-scheme: light)'), b = mq('(prefers-reduced-motion: reduce)');
+    const onA = (e: MediaQueryListEvent) => (systemLight = e.matches), onB = (e: MediaQueryListEvent) => (systemReduce = e.matches);
+    a.addEventListener('change', onA); b.addEventListener('change', onB);
+    return () => { a.removeEventListener('change', onA); b.removeEventListener('change', onB); };
+  });
+  $effect(() => {
+    const t = app.prefs.theme;
+    const root = document.documentElement;
+    root.lang = setLocale(app.prefs.lang);
+    root.classList.toggle('light', t === 'light' || (t === 'system' && systemLight));
+    root.classList.toggle('comfortable', app.prefs.density === 'comfortable');
+    root.classList.toggle('reduce-motion', app.prefs.motion === 'always' || (app.prefs.motion === 'system' && systemReduce));
+  });
+  const collapsed = $derived(app.on('sidebarCollapsed') || (app.on('autoCollapse') && narrow));
+
+  function onKey(e: KeyboardEvent) {
+    if (!e.ctrlKey || setup.open) return;
+    const k = e.key.toLowerCase();
+    if (k === 'k') { e.preventDefault(); app.paletteOpen = !app.paletteOpen; }
+    if (k === 'b') { e.preventDefault(); app.setPref('sidebarCollapsed', String(!collapsed)); }
+    if (k === ',') { e.preventDefault(); app.go({ name: 'settings' }); }
+  }
+</script>
+
+<svelte:window onkeydown={onKey} onresize={() => (narrow = window.innerWidth < 960)} />
+
+{#if setup.open}<Setup />{:else}
+<div class="flex h-full flex-col">
+  <TitleBar />
+  <div class="flex min-h-0 flex-1">
+    {#if app.route.name !== 'settings'}<Sidebar {collapsed} />{/if}
+    <main class="min-w-0 flex-1 overflow-auto bg-bg">
+      {#if app.route.name === 'discover'}{#if inTauri()}<MarketplaceDiscover />{:else}<Discover />{/if}
+      {:else if app.route.name === 'mod'}<ModDetails id={app.route.id} />
+      {:else if app.route.name === 'installed'}<Installed />
+      {:else if app.route.name === 'modSettings'}<ModSettingsPage id={app.route.id} />
+      {:else if app.route.name === 'updates'}<Updates />
+      {:else if app.route.name === 'studio'}<Studio />
+      {:else if app.route.name === 'settings'}<Settings />
+      {/if}
+    </main>
+  </div>
+  <CommandPalette />
+  <AppUpdateDialog />
+  {#if app.toast}
+    <div role="status" class="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg bg-overlay px-3.5 py-2.5 text-[13px] shadow-pop">
+      {#if app.toast.err}<CircleAlert class="size-4 text-err" aria-hidden="true" />{:else}<CircleCheck class="size-4 text-ok" aria-hidden="true" />{/if}
+      {app.toast.text}
+    </div>
+  {/if}
+</div>
+{/if}

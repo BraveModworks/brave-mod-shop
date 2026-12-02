@@ -1,0 +1,39 @@
+# Check workspace and dependency licenses, including unpublished packages.
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "ISC", "Unicode-3.0"]
+
+# Exact-version exceptions for the isolated offline TUF experiment. The
+# published license files require BSD-3-Clause for the AWS-LC jitter entropy
+# component and subtle. Preserve their notices before any distribution.
+# No advisory, source, or general license allowlist is relaxed.
+[[licenses.exceptions]]
+crate = "aws-lc-sys@0.47.0"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+crate = "subtle@2.6.1"
+allow = ["BSD-3-Clause"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Unpublished internal workspace path dependencies need no registry version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,0 +1,708 @@
+//! Scoped IPC commands for the manager webview. Native dialogs choose bundles
+//! for the synthetic SDK host. The marketplace command returns display-only
+//! listings from the fixed HTTPS origin.
+
+mod diagnostics;
+mod font_inventory;
+mod image_picker;
+mod marketplace;
+mod preview_settings;
+mod projects;
+
+use projects::Projects;
+
+use bms_manager::{
+    preferences::{PreferenceSnapshot, PreferenceStore, Preferences, ResetGroup},
+    CleanupPlan, PreviewEntry, PreviewManager,
+};
+use bms_sdk::{form_settings, inspect_file, Setting, ValidatedMod};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+};
+use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+/// Same bound the manager applies; checked before reading so a huge file is never loaded.
+const MAX_BUNDLE: u64 = 512 * 1024;
+
+struct Store {
+    manager: Mutex<Result<PreviewManager, StoreProblem>>,
+    dir: PathBuf,
+    /// The cleanup plan the user is reviewing; only this exact plan can be run.
+    plan: Mutex<Option<CleanupPlan>>,
+}
+
+type Res<T> = Result<T, String>;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoreProblem {
+    message: String,
+    requires_migration: bool,
+}
+
+impl StoreProblem {
+    fn unavailable(error: impl ToString) -> Self {
+        Self {
+            message: error.to_string(),
+            requires_migration: false,
+        }
+    }
+}
+
+fn lock<'a>(s: &'a State<'_, Store>) -> MutexGuard<'a, Result<PreviewManager, StoreProblem>> {
+    s.manager.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn with<T>(s: &State<'_, Store>, f: impl FnOnce(&mut PreviewManager) -> Res<T>) -> Res<T> {
+    match &mut *lock(s) {
+        Ok(manager) => f(manager),
+        Err(e) => Err(format!(
+            "The preview store couldn’t be opened: {}",
+            e.message
+        )),
+    }
+}
+
+/// Initialize only a missing or empty directory; anything else is opened and must be valid.
+fn open_store(dir: &Path) -> Result<PreviewManager, StoreProblem> {
+    fs::create_dir_all(dir).map_err(StoreProblem::unavailable)?;
+    let empty = fs::read_dir(dir)
+        .map_err(StoreProblem::unavailable)?
+        .next()
+        .is_none();
+    let opened = if empty {
+        PreviewManager::initialize(dir)
+    } else {
+        PreviewManager::open(dir)
+    };
+    opened.map_err(|error| StoreProblem {
+        message: error.to_string(),
+        requires_migration: error.requires_migration(),
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Bundle {
+    id: String,
+    name: String,
+    version: String,
+    sha256: String,
+    size: u64,
+    capabilities: Vec<String>,
+    settings: Vec<Setting>,
+    grouped_setting_count: usize,
+}
+
+fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
+    Bundle {
+        id: package.id().to_owned(),
+        name: package.name().to_owned(),
+        version: package.version().to_string(),
+        sha256,
+        size,
+        capabilities: package.capabilities().to_vec(),
+        settings: package.settings().cloned().collect(),
+        grouped_setting_count: package
+            .form_settings()
+            .map_or(0, |schema| schema.field_count()),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    previews: Vec<Bundle>,
+    active: Option<String>,
+    safe_mode: bool,
+    revision: u64,
+}
+
+fn status(m: &PreviewManager) -> Res<Status> {
+    let previews = m
+        .entries()
+        .iter()
+        .map(|e| {
+            m.inspect_preview(&e.id)
+                .map(|p| bundle(&p, e.sha256.clone(), e.size))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(Status {
+        previews,
+        active: m.active_preview().map(str::to_owned),
+        safe_mode: m.safe_mode(),
+        revision: m.revision(),
+    })
+}
+
+#[tauri::command]
+async fn store_status(s: State<'_, Store>) -> Result<Status, StoreProblem> {
+    let guard = lock(&s);
+    let manager = guard.as_ref().map_err(Clone::clone)?;
+    status(manager).map_err(StoreProblem::unavailable)
+}
+
+#[tauri::command]
+async fn migrate_preview_store(app: tauri::AppHandle, s: State<'_, Store>) -> Res<Option<Status>> {
+    let needs_migration = |open: &Result<PreviewManager, StoreProblem>| {
+        open.as_ref().is_err_and(|error| error.requires_migration)
+    };
+    if !needs_migration(&lock(&s)) {
+        return Err("The preview store does not need migration.".into());
+    }
+    let confirmed = app
+        .dialog()
+        .message("Upgrade this device’s preview store to support saved settings? Existing bundles and preview history will be preserved.")
+        .title("Upgrade preview store")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+        .blocking_show();
+    if !confirmed {
+        return Ok(None);
+    }
+    let mut guard = lock(&s);
+    if !needs_migration(&guard) {
+        return Err("The preview store changed. Reload and try again.".into());
+    }
+    let manager = PreviewManager::migrate_legacy(&s.dir).map_err(|error| error.to_string())?;
+    let updated = status(&manager);
+    *guard = Ok(manager);
+    updated.map(Some)
+}
+
+fn pick_bundle(app: &tauri::AppHandle) -> Res<Option<PathBuf>> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .add_filter("Developer bundle", &["bmsdev"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > MAX_BUNDLE {
+        return Err("Choose a developer bundle file of 512 KiB or less.".into());
+    }
+    Ok(Some(path))
+}
+
+/// Imports a disabled, untrusted preview candidate chosen in the native dialog.
+#[tauri::command]
+async fn import_preview(app: tauri::AppHandle, s: State<'_, Store>) -> Res<Option<Status>> {
+    let Some(path) = pick_bundle(&app)? else {
+        return Ok(None);
+    };
+    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+    with(&s, |m| {
+        m.import_preview(&bytes).map_err(|e| e.to_string())?;
+        status(m).map(Some)
+    })
+}
+
+/// Checks a bundle with the SDK without importing it (Developer Studio).
+#[tauri::command]
+async fn inspect_bundle(app: tauri::AppHandle) -> Res<Option<Bundle>> {
+    let Some(path) = pick_bundle(&app)? else {
+        return Ok(None);
+    };
+    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    let (package, sha256) = inspect_file(&path).map_err(|e| e.to_string())?;
+    Ok(Some(bundle(&package, sha256, size)))
+}
+
+#[tauri::command]
+async fn remove_preview(s: State<'_, Store>, id: String) -> Res<Status> {
+    with(&s, |m| {
+        if m.active_preview() == Some(id.as_str()) {
+            m.disable_preview();
+        }
+        m.remove_preview(&id).map_err(|e| e.to_string())?;
+        status(m)
+    })
+}
+
+/// The UI passes the digest it displayed, binding the request to those exact bytes.
+#[tauri::command]
+async fn enable_preview(s: State<'_, Store>, id: String, sha256: String) -> Res<Status> {
+    with(&s, |m| {
+        m.enable_preview(&id, &sha256).map_err(|e| e.to_string())?;
+        status(m)
+    })
+}
+
+#[tauri::command]
+async fn disable_preview(s: State<'_, Store>) -> Res<Status> {
+    with(&s, |m| {
+        m.disable_preview();
+        status(m)
+    })
+}
+
+#[tauri::command]
+async fn set_safe_mode(s: State<'_, Store>, on: bool) -> Res<Status> {
+    with(&s, |m| {
+        m.set_safe_mode(on).map_err(|e| e.to_string())?;
+        status(m)
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Usage {
+    path: String,
+    bytes: u64,
+    files: u64,
+}
+
+/// Bytes and file count under `dir`, without following links or reparse points.
+fn usage(dir: &Path) -> (u64, u64) {
+    let mut total = (0, 0);
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if meta.is_dir() {
+            let (b, f) = usage(&entry.path());
+            total = (total.0 + b, total.1 + f);
+        } else if meta.is_file() {
+            total = (total.0 + meta.len(), total.1 + 1);
+        }
+    }
+    total
+}
+
+#[tauri::command]
+async fn storage_usage(s: State<'_, Store>) -> Res<Usage> {
+    let (bytes, files) = usage(&s.dir);
+    Ok(Usage {
+        path: s.dir.display().to_string(),
+        bytes,
+        files,
+    })
+}
+
+/// Opens the preview store in File Explorer. The path is the app's own, never one from the webview.
+#[tauri::command]
+async fn open_store_folder(s: State<'_, Store>) -> Res<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&s.dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = s;
+        Err("Opening the folder is only available on Windows.".into())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Plan {
+    objects: Vec<PreviewEntry>,
+    unused_images: usize,
+    candidate_bytes: u64,
+    retained_pending: usize,
+}
+
+/// Read-only plan of orphan bundles that cleanup would delete. The user reviews it first.
+#[tauri::command]
+async fn plan_cleanup(s: State<'_, Store>) -> Res<Plan> {
+    let plan = with(&s, |m| m.plan_cleanup().map_err(|e| e.to_string()))?;
+    let summary = Plan {
+        objects: plan.objects().to_vec(),
+        unused_images: plan.unused_image_count(),
+        candidate_bytes: plan.candidate_bytes(),
+        retained_pending: plan.retained_pending_files(),
+    };
+    *s.plan.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
+    Ok(summary)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Cleaned {
+    removed_objects: usize,
+    removed_images: usize,
+    removed_bytes: u64,
+    complete: bool,
+}
+
+/// Runs only the plan the user reviewed; the manager refuses it if the store changed since.
+#[tauri::command]
+async fn run_cleanup(s: State<'_, Store>) -> Res<Cleaned> {
+    let plan = s
+        .plan
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .ok_or("Review the cleanup plan first.")?;
+    with(&s, |m| {
+        let r = m.cleanup(&plan).map_err(|e| e.to_string())?;
+        Ok(Cleaned {
+            removed_objects: r.removed_objects,
+            removed_images: r.removed_images,
+            removed_bytes: r.removed_bytes,
+            complete: r.complete,
+        })
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BraveInstall {
+    channel: &'static str,
+    path: Option<String>,
+    /// Full build, e.g. 158.1.100.59; None when the channel isn't installed.
+    build: Option<String>,
+}
+
+/// Newest `a.b.c.d` version directory inside a Brave `Application` folder.
+fn latest_build(app_dir: &Path) -> Option<String> {
+    let parse = |s: &str| -> Option<Vec<u32>> {
+        let parts: Vec<u32> = s
+            .split('.')
+            .map(|p| p.parse().ok())
+            .collect::<Option<_>>()?;
+        (parts.len() == 4).then_some(parts)
+    };
+    fs::read_dir(app_dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|n| parse(&n).map(|v| (v, n)))
+        .max()
+        .map(|(_, n)| n)
+}
+
+/// Read-only detection from standard install folders. Never launches Brave or opens a profile.
+#[tauri::command]
+async fn detect_brave() -> Vec<BraveInstall> {
+    let roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    [
+        ("Release", "Brave-Browser"),
+        ("Beta", "Brave-Browser-Beta"),
+        ("Nightly", "Brave-Browser-Nightly"),
+    ]
+    .into_iter()
+    .map(|(channel, folder)| {
+        let found = roots.iter().find_map(|r| {
+            let dir = r.join("BraveSoftware").join(folder).join("Application");
+            latest_build(&dir).map(|b| (dir, b))
+        });
+        BraveInstall {
+            channel,
+            path: found.as_ref().map(|(d, _)| d.display().to_string()),
+            build: found.map(|(_, b)| b),
+        }
+    })
+    .collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FormCheck {
+    ok: bool,
+    field_count: usize,
+    error: Option<String>,
+}
+
+/// Checks a grouped settings schema (SDK form settings) typed in Developer Studio.
+#[tauri::command]
+async fn form_schema_check(text: String) -> FormCheck {
+    match form_settings::validate_form_schema(text.as_bytes()) {
+        Ok(s) => FormCheck {
+            ok: true,
+            field_count: s.field_count(),
+            error: None,
+        },
+        Err(e) => FormCheck {
+            ok: false,
+            field_count: 0,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+/// Validates the schema, then normalizes one preview value against it. Stateless:
+/// the SDK decides every value; nothing is stored or applied to Brave.
+#[tauri::command]
+async fn form_normalize(schema: String, key: String, value: Value) -> Res<Value> {
+    form_settings::validate_form_schema(schema.as_bytes())
+        .and_then(|s| s.normalize_preview_value(&key, &value))
+        .map_err(|e| e.to_string())
+}
+
+// ---- Preferences (bms_manager::preferences) -------------------------------------
+
+struct Prefs(Mutex<Result<PreferenceStore, String>>);
+
+fn open_prefs(dir: &Path) -> Res<PreferenceStore> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let empty = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .next()
+        .is_none();
+    let opened = if empty {
+        PreferenceStore::initialize(dir)
+    } else {
+        PreferenceStore::open(dir)
+    };
+    opened.map_err(|e| e.to_string())
+}
+
+fn with_prefs<T>(p: &State<'_, Prefs>, f: impl FnOnce(&mut PreferenceStore) -> Res<T>) -> Res<T> {
+    match &mut *p.0.lock().unwrap_or_else(|e| e.into_inner()) {
+        Ok(store) => f(store),
+        Err(e) => Err(format!("Preferences couldn’t be opened: {e}")),
+    }
+}
+
+#[tauri::command]
+async fn get_preferences(p: State<'_, Prefs>) -> Res<PreferenceSnapshot> {
+    with_prefs(&p, |s| s.snapshot().map_err(|e| e.to_string()))
+}
+
+/// Revision-bound: a stale webview write is refused instead of overwriting a newer edit.
+#[tauri::command]
+async fn set_preferences(
+    p: State<'_, Prefs>,
+    expected_revision: u64,
+    preferences: Preferences,
+) -> Res<PreferenceSnapshot> {
+    with_prefs(&p, |s| {
+        s.replace(expected_revision, preferences)
+            .map_err(|e| e.to_string())
+    })
+}
+
+#[tauri::command]
+async fn reset_preferences(
+    p: State<'_, Prefs>,
+    expected_revision: u64,
+    group: ResetGroup,
+    confirmation: Option<String>,
+) -> Res<PreferenceSnapshot> {
+    with_prefs(&p, |s| {
+        reset_preference_group(s, expected_revision, group, confirmation.as_deref())
+    })
+}
+
+fn reset_preference_group(
+    store: &mut PreferenceStore,
+    expected_revision: u64,
+    group: ResetGroup,
+    confirmation: Option<&str>,
+) -> Res<PreferenceSnapshot> {
+    if group == ResetGroup::All && confirmation != Some("RESET") {
+        return Err("Type RESET to restore all preferences.".into());
+    }
+    store
+        .reset(expected_revision, group)
+        .map_err(|e| e.to_string())
+}
+
+// ---- Author projects (bms_sdk::project) -----------------------------------------
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let dir = app
+                .path()
+                .app_data_dir()
+                .map(|d| d.join("preview-store"))
+                .map_err(StoreProblem::unavailable);
+            let data = app.path().app_data_dir().map_err(|e| e.to_string());
+            let manager = dir.clone().and_then(|d| open_store(&d));
+            app.manage(Prefs(Mutex::new(
+                data.clone()
+                    .and_then(|d| open_prefs(&d.join("preferences"))),
+            )));
+            app.manage(Projects::new(data));
+            app.manage(Store {
+                manager: Mutex::new(manager),
+                dir: dir.unwrap_or_default(),
+                plan: Mutex::new(None),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            marketplace::marketplace_page,
+            store_status,
+            migrate_preview_store,
+            diagnostics::export_diagnostics,
+            import_preview,
+            inspect_bundle,
+            remove_preview,
+            enable_preview,
+            disable_preview,
+            set_safe_mode,
+            preview_settings::preview_settings,
+            preview_settings::set_preview_setting,
+            image_picker::select_preview_image,
+            storage_usage,
+            open_store_folder,
+            plan_cleanup,
+            run_cleanup,
+            detect_brave,
+            form_schema_check,
+            form_normalize,
+            get_preferences,
+            set_preferences,
+            reset_preferences,
+            projects::list_projects,
+            projects::create_project,
+            projects::import_project,
+            projects::preview_project,
+            projects::project_document,
+            projects::save_project_document,
+            projects::export_project,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running the BraveModworks manager");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bms_sdk::{
+        pack_directory,
+        project::{create_project as sdk_create_project, ProjectKind, ProjectSpec},
+    };
+
+    pub(crate) fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bms-app-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn preferences_initialize_once_then_reopen_with_saved_values() {
+        let dir = scratch("prefs").join("preferences");
+        let mut store = open_prefs(&dir).unwrap();
+        let snap = store.snapshot().unwrap();
+        let mut p = snap.preferences.clone();
+        p.appearance.collapse_narrow_sidebar = false;
+        let saved = store.replace(snap.revision, p.clone()).unwrap();
+        assert!(
+            store.replace(snap.revision, p.clone()).is_err(),
+            "stale revision must be refused"
+        );
+        drop(store);
+        let reopened = open_prefs(&dir).unwrap().snapshot().unwrap();
+        assert_eq!(reopened.revision, saved.revision);
+        assert!(!reopened.preferences.appearance.collapse_narrow_sidebar);
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn full_preference_reset_requires_confirmation_and_current_revision() {
+        let root = scratch("reset-preferences");
+        let mut store = open_prefs(&root.join("preferences")).unwrap();
+        let snapshot = store.snapshot().unwrap();
+        let mut updated = snapshot.preferences;
+        updated.appearance.theme = bms_manager::preferences::Theme::Light;
+        let saved = store.replace(snapshot.revision, updated).unwrap();
+        for wrong in [None, Some("reset"), Some("RESET ")] {
+            assert!(
+                reset_preference_group(&mut store, saved.revision, ResetGroup::All, wrong).is_err()
+            );
+        }
+        assert!(reset_preference_group(
+            &mut store,
+            snapshot.revision,
+            ResetGroup::All,
+            Some("RESET")
+        )
+        .is_err());
+        assert_eq!(store.snapshot().unwrap(), saved);
+
+        let reset =
+            reset_preference_group(&mut store, saved.revision, ResetGroup::All, Some("RESET"))
+                .unwrap();
+        assert_eq!(reset.preferences, Preferences::default());
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_template_creates_a_project_that_imports_as_a_preview() {
+        let root = scratch("projects");
+        let mut manager = open_store(&root.join("store")).unwrap();
+        for kind in ProjectKind::ALL {
+            let id = format!("org.example.{}", kind.as_str());
+            let spec = ProjectSpec {
+                kind,
+                id: id.clone(),
+                name: "Test Mod".into(),
+                version: "0.1.0".into(),
+                license: "MIT".into(),
+            };
+            let dir = root.join(kind.as_str());
+            sdk_create_project(&dir, &spec).unwrap();
+            assert!(bms_sdk::project_document::inspect_project(&dir).is_ok());
+            manager
+                .import_preview(&pack_directory(&dir).unwrap())
+                .unwrap();
+            assert!(sdk_create_project(&dir, &spec).is_err(), "never overwrites");
+        }
+        assert_eq!(manager.entries().len(), ProjectKind::ALL.len());
+        drop(manager);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The UI's placeholder mod schemas must be valid SDK grouped schemas.
+    #[test]
+    fn sample_settings_schemas_pass_the_sdk() {
+        let all: serde_json::Map<String, Value> =
+            serde_json::from_str(include_str!("../../src/lib/sample-settings.json")).unwrap();
+        assert_eq!(all.len(), 8);
+        for (id, schema) in &all {
+            let bytes = serde_json::to_vec(schema).unwrap();
+            form_settings::validate_form_schema(&bytes).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        let qnt = serde_json::to_string(&all["org.example.quiet-new-tab"]).unwrap();
+        let check = |key: &str, v: Value| {
+            form_settings::validate_form_schema(qnt.as_bytes())
+                .and_then(|s| s.normalize_preview_value(key, &v))
+        };
+        assert!(check("perRow", Value::from(9)).is_err());
+        assert!(check("perRow", Value::from(6)).is_ok());
+        assert!(check("links", serde_json::json!(["not a site"])).is_err());
+        assert!(check("font", Value::from("Georgia")).is_err());
+    }
+
+    #[test]
+    fn latest_build_picks_the_newest_four_part_version_directory() {
+        let dir = std::env::temp_dir().join(format!("bms-brave-{}", std::process::id()));
+        for d in [
+            "158.1.100.59",
+            "158.1.100.9",
+            "157.1.99.80",
+            "SetupMetrics",
+            "1.2.3",
+        ] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        fs::write(dir.join("159.1.0.0"), b"a file, not a version folder").unwrap();
+        assert_eq!(latest_build(&dir).as_deref(), Some("158.1.100.59"));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(latest_build(&dir), None);
+    }
+}

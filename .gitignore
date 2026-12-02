@@ -1,0 +1,9 @@
+/target/
+/evidence/
+/build/
+
+# Manager UI prototype (apps/manager)
+/apps/manager/node_modules/
+/apps/manager/dist/
+/apps/manager/src-tauri/target/
+/apps/manager/src-tauri/gen/

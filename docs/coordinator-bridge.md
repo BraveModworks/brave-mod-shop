@@ -1,0 +1,97 @@
+# Durable coordinator and authenticated control protocol
+
+Development-only. The coordinator owns the local trust store and the simulated
+supervisor together. The control protocol and synthetic pipe example exchange
+no browsing data and expose no native operations, shell commands or general
+message payloads. No mod activation or actual Brave bridge is implemented.
+
+## Transition ordering
+
+- Authenticate registry metadata and commit its checkpoint before installing it
+  in the model. Invalid metadata or a state failure invalidates the usable
+  registry. Active simulated sessions require stop and recovery.
+- On explicit preview preparation, start, confirmation and deadline checks,
+  persist an advancing clock observation. Reject rollback. Equal timestamps
+  avoid writes; this is a lifecycle/deadline mechanism, not a per-frame or
+  high-frequency event loop. A trustworthy external clock is still needed.
+- Recheck input before a simulated start and durably arm recovery before
+  returning Starting. A failed persistence operation never returns a
+  successful start decision.
+- Normal simulated shutdown clears recovery only after stop confirmation.
+  Runtime faults, expiry and revocation keep the latch armed. If clearing
+  state fails, the coordinator requires recovery rather than reporting idle.
+- Reopening an armed snapshot enters RecoveryRequired without loading a
+  registry or starting anything. Stock-only remains available independently
+  of registry or clock validity when no active session needs to stop.
+  A trusted host must explicitly acknowledge recovery.
+
+The simulated acknowledgments are not OS attestations. The caller of the
+prototype must not treat a Starting or Running phase as real authorization
+to load code or clear recovery based on an unverified message. The state store
+still assumes a trusted directory and is not rollback-resistant against an
+attacker who can restore an old snapshot. No new production keys are shipped.
+
+## Bridge control protocol v1
+
+Every frame is exactly 64 bytes. Byte offsets are zero-based:
+
+| Bytes | Meaning |
+| --- | --- |
+| 0-3 | ASCII BMSB |
+| 4 | Version 1 |
+| 5 | Direction: host=1, adapter=2 |
+| 6 | Control: Ping=1, Stop=2, Ready=3, Pong=4, Stopped=5, Fault=6 |
+| 7 | Reserved, zero |
+| 8-23 | 16-byte session ID |
+| 24-31 | Direction-local sequence, unsigned 64-bit big-endian, starting at 1 |
+| 32-63 | HMAC-SHA256 over bytes 0-31 |
+
+Host may send Ping or Stop; adapter may send Ready, Pong, Stopped or Fault.
+An endpoint accepts only the expected peer direction and next sequence.
+The full header is authenticated before decoding. Invalid length, tag,
+session, version, direction, control or sequence permanently closes the
+endpoint; no unauthenticated fallback or sequence reset is available.
+Fresh random session ID and 256-bit MAC key come from the OS RNG. A
+connection is ordered and never reuses session material across reconnects.
+
+This authenticates possession of a session key; it is not peer process
+identity attestation, confidentiality or authorization of browser operations.
+Production transport must bind keys to verified owned peers through a
+private channel, enforce access controls, bounded reads/deadlines and
+protocol lifecycle ordering, and revoke the connection on process exit.
+Keys must never be logged, persisted in catalog/state or placed in command
+lines or environment variables. No native C++ implementation is enabled.
+
+## Validation
+
+Windows x64: 85 workspace tests passed, including 10 coordinator tests,
+8 control-protocol tests, and the Windows kill-on-close ownership test.
+Two internal child fixtures are intentionally ignored in the ordinary harness
+and invoked by their parent tests. Formatting and Clippy with warnings denied
+passed. An abrupt synthetic host exit (without Rust destructors) preserved
+the signed checkpoint and recovery latch. Closing one job handle killed its
+owned synthetic process without killing a second owned job.
+
+The explicit synthetic pipe smoke also passed:
+
+```sh
+cargo run -p bms-supervisor --example bridge_smoke --locked
+```
+
+It starts a known child executable, transfers fresh session material over
+inherited private stdin, exchanges Ready, Ping/Pong and Stop/Stopped over
+fixed-size frames and verifies the child exits. It has bounded parent-side
+waits and no browser launch. This is not production native IPC or graceful
+browser shutdown verification.
+
+Subsequent [native peer and windowed stock validation](graceful-stock-native-peer.md)
+established standalone Rust/C++ interoperability and natural exit of an
+isolated stock window. Neither authenticates an in-browser adapter.
+
+## Remaining gates
+
+Integrate coordinator transitions with real owned process events, graceful
+isolated browser shutdown and crash recovery; verify actual mapped-image
+identity and peer/key provisioning. Implement and independently review the
+first-party bridge without weakening browser protections. Native activation
+and daily-profile use remain disabled until those gates pass.

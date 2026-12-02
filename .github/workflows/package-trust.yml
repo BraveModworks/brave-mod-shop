@@ -1,0 +1,61 @@
+name: Offline package trust experiment
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-source:
+    uses: ./.github/workflows/sdk-source.yml
+
+  reference-tests:
+    needs: sdk-source
+    if: ${{ !cancelled() }}
+    name: reference-tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            self_hosted: bravemodworks-windows
+          - os: ubuntu-24.04
+            self_hosted: bravemodworks-linux
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.ref_type != 'tag' && github.event_name != 'release' && ((matrix.os == 'windows-2022' && vars.CI_USE_AVREA == 'true' && vars.CI_WINDOWS_FALLBACK != 'blocked' && 'avrea-windows-2025-2-vcpu') || (matrix.os == 'ubuntu-24.04' && vars.CI_USE_SENGI == 'true' && vars.CI_LINUX_FALLBACK != 'blocked' && (vars.CI_LINUX_FALLBACK == 'avrea' && 'avrea-ubuntu-24.04-2-vcpu' || 'sengi-basic-2-ubuntu-2404')) || matrix.self_hosted) || matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - uses: ./.github/actions/setup-test-python
+      - name: Build the actual Rust SDK inspector
+        shell: pwsh
+        run: |
+          rustup show
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.100.0 build --locked --manifest-path sdk/Cargo.toml --target-dir target --bin bms
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $inspector = Join-Path $env:GITHUB_WORKSPACE "target/debug/bms$suffix"
+          if (-not (Test-Path -LiteralPath $inspector -PathType Leaf)) { throw 'Missing inspector' }
+          "BMS_SDK_INSPECTOR=$inspector" >> $env:GITHUB_ENV
+          cargo +1.100.0 build --locked --target-dir target -p bms-catalog-trust --example offline_probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $probe = Join-Path $env:GITHUB_WORKSPACE "target/debug/examples/offline_probe$suffix"
+          if (-not (Test-Path -LiteralPath $probe -PathType Leaf)) { throw 'Missing native TUF probe' }
+          "BMS_NATIVE_TUF_PROBE=$probe" >> $env:GITHUB_ENV
+      - name: Install hash-locked test-only dependencies
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all:
+          --target trust-test-deps -r experiments/package-trust/requirements.lock
+      - name: Test in-memory repositories and local staging
+        env:
+          PYTHONPATH: ${{ github.workspace }}/trust-test-deps
+        run: python -B -S -m unittest discover -s experiments/package-trust -v

@@ -1,0 +1,38 @@
+{
+  "name": "bms-manager-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check:locales": "node tools/check-locales.mjs && node tools/check-message-format.mjs && node tools/check-settings-localization.mjs && node tools/check-ui-text.mjs && node tools/check-mod-translations.mjs && node tools/check-field-validation.mjs",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@formatjs/icu-messageformat-parser": "3.5.23",
+    "@internationalized/date": "^3.12.4",
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.12.6",
+    "@tsconfig/svelte": "^5.0.9",
+    "bits-ui": "^2.22.0",
+    "svelte": "^5.59.2",
+    "svelte-check": "^4.7.8",
+    "tailwind-variants": "^3.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@lucide/svelte": "^1.81.0",
+    "@tauri-apps/api": "^2.12.5",
+    "clsx": "^2.1.1",
+    "intl-messageformat": "12.2.1",
+    "tailwind-merge": "^3.7.1"
+  },
+  "license": "Apache-2.0"
+}

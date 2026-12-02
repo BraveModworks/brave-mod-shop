@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!requirements.lock
+!raster_contract.py
+!raster.py
+!decoder_worker.py
+!isolation_probe.py

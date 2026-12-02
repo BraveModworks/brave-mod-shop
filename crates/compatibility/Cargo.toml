@@ -1,0 +1,13 @@
+[package]
+name = "bms-compatibility"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+publish = false
+
+[dependencies]
+sha2 = "=0.10.9"
+
+[[bin]]
+name = "bms-probe"
+path = "src/main.rs"

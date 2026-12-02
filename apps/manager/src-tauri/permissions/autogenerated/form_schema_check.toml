@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-form-schema-check"
+description = "Enables the form_schema_check command without any pre-configured scope."
+commands.allow = ["form_schema_check"]
+
+[[permission]]
+identifier = "deny-form-schema-check"
+description = "Denies the form_schema_check command without any pre-configured scope."
+commands.deny = ["form_schema_check"]

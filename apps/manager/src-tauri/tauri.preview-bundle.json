@@ -1,0 +1,13 @@
+{
+  "productName": "BraveModworks Developer Preview",
+  "identifier": "community.bravemodworks.preview",
+  "mainBinaryName": "bms-manager-preview",
+  "bundle": {
+    "useLocalToolsDir": true,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

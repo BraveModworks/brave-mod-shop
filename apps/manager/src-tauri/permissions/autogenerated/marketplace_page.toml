@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-marketplace-page"
+description = "Enables the marketplace_page command without any pre-configured scope."
+commands.allow = ["marketplace_page"]
+
+[[permission]]
+identifier = "deny-marketplace-page"
+description = "Denies the marketplace_page command without any pre-configured scope."
+commands.deny = ["marketplace_page"]
