@@ -244,7 +244,7 @@ impl OfflineVerifier {
         if self.last_catalog.is_none() {
             self.catalog_view();
         }
-        self.catalog_problem = self.refresh_inner(files, None, true).await.err();
+        self.catalog_problem = self.refresh_inner(files, None, true, None).await.err();
         let view = self.catalog_view();
         match &self.catalog_problem {
             Some(error) if view.snapshot.is_none() => Err(error.clone()),

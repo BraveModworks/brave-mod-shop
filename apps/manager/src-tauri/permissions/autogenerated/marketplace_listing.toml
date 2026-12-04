@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-marketplace-listing"
+description = "Enables the marketplace_listing command without any pre-configured scope."
+commands.allow = ["marketplace_listing"]
+
+[[permission]]
+identifier = "deny-marketplace-listing"
+description = "Denies the marketplace_listing command without any pre-configured scope."
+commands.deny = ["marketplace_listing"]

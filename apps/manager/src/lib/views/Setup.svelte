@@ -5,7 +5,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { app } from '$lib/app.svelte';
   import { setup, SETUP_STEPS } from '$lib/setup.svelte';
-  import { braveShort } from '$lib/api';
+  import { braveShort, inTauri } from '$lib/api';
   import Pending from '$lib/components/Pending.svelte';
   import StepIcon from '$lib/components/StepIcon.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -14,6 +14,7 @@
   import symbol from '../../assets/symbol-256.png';
 
   const win = () => getCurrentWindow();
+  const desktop = inTauri();
   const MODES = $derived([
     ['installCompatible', tr('settings.installCompatible'), tr('settings.updateModeHint')],
     ['downloadThenAsk', tr('settings.downloadAsk'), ''],
@@ -34,6 +35,12 @@
 
   $effect(() => { if (s === 1 && setup.brave === null && !setup.detecting) setup.detect(); });
   const modeLabel = $derived(MODES.find(([v]) => v === app.prefs.updMode)?.[1] ?? app.prefs.updMode);
+  const summary = $derived([
+    [tr('setup.store'), setup.usage?.path ?? tr('setup.storeReady')],
+    ['Brave', setup.release?.build ? `Release ${setup.release.build}` : tr('setup.notFoundYet')],
+    ...(desktop ? [] : [[tr('settings.modUpdates'), modeLabel]]),
+    [tr('appearance.theme'), THEMES.find(([v]) => v === app.prefs.theme)?.[1] ?? app.prefs.theme]
+  ]);
 </script>
 
 <div class="flex h-full flex-col bg-bg">
@@ -151,6 +158,9 @@
                 {/each}
               </div>
             </fieldset>
+            {#if desktop}
+              <p class="text-text-2">{tr('marketplace.signedUpdatesRequired')}</p>
+            {:else}
             <fieldset class="flex flex-col gap-1">
               <legend class="mb-2 flex items-center gap-2 font-medium">{tr('settings.updateMode')} <Pending issue="updates" kind="off" /></legend>
               {#each MODES as [v, l, hint] (v)}
@@ -167,6 +177,7 @@
                 <Select.Content>{#each Object.entries(FREQ) as [v, l] (v)}<Select.Item value={v} label={l} />{/each}</Select.Content>
               </Select.Root>
             </div>
+            {/if}
 
           {:else if s === 3}
             <div class="flex items-end justify-between gap-4">
@@ -219,7 +230,7 @@
               </div>
             </div>
             <dl class="grid grid-cols-1 overflow-hidden rounded-lg border border-line bg-raised sm:grid-cols-2">
-              {#each [[tr('setup.store'), setup.usage?.path ?? tr('setup.storeReady')], ['Brave', setup.release?.build ? `Release ${setup.release.build}` : tr('setup.notFoundYet')], [tr('settings.modUpdates'), modeLabel], [tr('appearance.theme'), THEMES.find(([v]) => v === app.prefs.theme)?.[1] ?? app.prefs.theme]] as [k, v], i (i)}
+              {#each summary as [k, v], i (i)}
                 <div class="flex min-w-0 flex-col gap-0.5 border-b border-line px-4 py-3 sm:odd:border-r">
                   <dt class="text-[12px] text-text-3">{k}</dt><dd class="truncate {i === 0 ? 'mono text-[12px]' : ''}" title={v}>{v}</dd>
                 </div>

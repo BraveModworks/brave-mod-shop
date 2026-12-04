@@ -3,16 +3,16 @@
 `bms-catalog-trust` is a separate private Rust crate for qualifying the
 maintained `tough` TUF client against independently generated Python TUF
 repositories. It runs in dedicated offline tools and the disabled test install
-coordinator. The shipping manager UI, Brave process, live transport and
-production trust configuration require separate integration.
+coordinator. The shipping manager UI, Brave process and production trust
+configuration require separate integration.
 
 ## Verification boundary
 
 The trusted Rust caller explicitly initializes or opens the dedicated
 `TrustCache` using the same authenticated out-of-band root bytes. Each refresh
-receives an immutable, bounded map of repository fixture bytes. The transport
-only serves the fixed `https://packages.invalid/` origin from memory; there is
-no URL fetcher, redirect handler, local file URL or arbitrary target path.
+receives an immutable, bounded map of repository bytes. The verifier's
+transport serves the fixed `https://packages.invalid/` origin from memory.
+The qualification client can fill that map from the fixed HTTPS marketplace.
 The ordinary refresh reads only metadata and the two fixed top-level targets.
 The explicitly selected-package verification path may additionally read one
 exact package, after current catalog, publisher, digest and revocation checks.
@@ -98,8 +98,40 @@ permission to install, render listing content, execute guest code or activate
 native UI. This stricter synthetic path requires canonical preview/listing
 source bytes for review-digest reconstruction; noncanonical reviews fail closed.
 Production still requires a complete catalog presentation validator, persistent
-manager floors and explicit verified installation transactions. New native UI
-policy kinds remain outside the catalog allowlist.
+manager floors and explicit verified installation transactions. The offline
+catalog accepts reviewed tab-group layouts with the exact tabs, rows and
+tab-groups capability set and an exclusive tab-strip slot. Other native UI
+policy kinds require separate review.
+
+A qualification host can pass `MarketplacePackages` to
+`OfflineInstallStore::install_from_marketplace` to exercise the live HTTP
+package contract with separately supplied metadata. The store checks consent,
+the signed index, exact publisher target, version floor and revocations before
+the transport requests a ticket. The transport selects a unique version with
+the reviewed digest and size on the fixed HTTPS origin. It refuses redirects
+and bounds the version, ticket and package responses. The verifier checks the
+downloaded length, SHA-256, full manifest and SDK bundle before committing the
+disabled install.
+
+## Marketplace metadata transport
+
+The qualification host can call `refresh_marketplace_catalog` and
+`install_marketplace_selection` to use the same origin for both catalog
+metadata and package delivery. The host supplies the pinned test root when
+opening the store. Its root remains local. The origin serves the following
+consistent-snapshot files under `/v1/catalog/` as `application/json`.
+
+- `metadata/timestamp.json` and numbered root, snapshot and targets metadata,
+  including the current delegated roles.
+- `targets/policy/<sha256>.revocations.json` and
+  `targets/catalog/<sha256>.index.json` at paths derived from top-level targets.
+
+The transport rejects redirects, bounds each file and the total transfer, and
+only follows canonical metadata names and the two fixed target names. A
+missing index still lets the verifier authenticate and retain current
+revocations. HTTPS supplies bytes to the existing pinned-root verifier.
+Qualification still uses the test catalog profile and a disabled install store.
+The desktop UI and production registry require their own integration.
 
 The library runs inside the exclusive, durable pending-refresh guard from
 [the trust cache](native-trust-cache.md). It is dropped before the metadata

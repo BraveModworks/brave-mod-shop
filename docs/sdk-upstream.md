@@ -38,11 +38,10 @@ after switching branches or pulling a change to the pin.
    and open a core PR. To roll back, apply the same steps with the previous
    reviewed commit.
 
-Core CI reads the gitlink, verifies that the pinned commit is on SDK main,
-and sends a source archive to the build jobs. Public runs fetch SDK source on a
-GitHub-hosted runner with the standard read-only workflow token. During private
-development, trusted runs use a dedicated runner and a read-only SDK App token.
-Build jobs verify the archive against the gitlink.
+Core CI fetches the public SDK's main branch without SDK credentials on
+GitHub-hosted Ubuntu. It verifies that the pinned gitlink is reachable from SDK
+main and archives that exact commit. Build jobs check the archive checksum and
+match the archived commit to their checked-out gitlink.
 
 ## SDK reference publication
 

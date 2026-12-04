@@ -101,6 +101,65 @@ fn refuses_bad_version_disabled_catalogue_and_oversize_payload() {
 }
 
 #[test]
+fn distribution_status_requires_both_flags_and_carries_no_authority() {
+    for (downloads, registry, advertised) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let flags = json!({
+            "api_version": 1, "catalogue": true, "downloads": downloads,
+            "registry_publication": registry, "native_activation_authorized": true
+        });
+        let status = check_features(serde_json::from_value(flags).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            json!({"distributionAdvertised": advertised})
+        );
+    }
+}
+
+#[test]
+fn details_require_a_canonical_id_and_the_matching_response() {
+    for id in ["", "..", "a/b", "a?b", "a%b", "a#b", "A"] {
+        assert_eq!(listing_url(id), Err(MarketplaceError::InvalidListing));
+    }
+    let id = "org.example.sample";
+    let url = listing_url(id).unwrap();
+    assert_eq!(
+        url.as_str(),
+        "https://bravemodworks.rrmtools.uk/v1/mods/org.example.sample"
+    );
+    assert!(project_listing(id, listing(fixture())).is_ok());
+    assert_eq!(
+        project_listing("wrong.id", listing(fixture())).unwrap_err(),
+        MarketplaceError::InvalidResponse
+    );
+}
+
+#[test]
+fn release_history_projects_only_version_and_plain_text() {
+    let release = json!({
+        "version": "1.0.0", "changelog": "First release",
+        "verified_builds": ["1.0.0"], "signed_target": "example", "media": ["/media/test.webp"]
+    });
+    let notes = project_releases(serde_json::from_value(json!([release])).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(notes).unwrap(),
+        json!([{"version": "1.0.0", "changelog": "First release"}])
+    );
+    let invalid = ReleaseNote {
+        version: "1.0.0".into(),
+        changelog: Some("bad\0text".into()),
+    };
+    assert_eq!(
+        project_releases(vec![invalid]).unwrap_err(),
+        MarketplaceError::InvalidResponse
+    );
+}
+
+#[test]
 fn rejects_control_characters_oversized_fields_and_malformed_json() {
     for (key, value) in [
         ("name", json!("bad\u{0000}name")),

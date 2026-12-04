@@ -47,8 +47,9 @@
   }
   async function pauseAll() {
     for (const x of samples) if (x.st.status === 'active') app.sample[x.def.id].status = 'disabled';
-    if (app.store?.active) await app.run(() => api.disable());
-    app.notify(tr('installed.paused'));
+    const message = tr(inTauri() ? 'installed.previewStopped' : 'installed.paused');
+    if (app.store?.active) await app.run(() => api.disable(), message);
+    else app.notify(message);
   }
   async function openFolder() {
     try { await api.openStoreFolder(); } catch (e) { app.notify(String(e), true); }
@@ -59,11 +60,16 @@
   <header class="flex flex-wrap items-start gap-3 border-b border-line px-6 py-4">
     <div class="min-w-0 flex-1">
       <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em]">{tr('nav.installed')}</h1>
-      <p class="flex flex-wrap items-center gap-1.5 text-text-2">{tr('installed.description')} <Pending issue="service" kind="off" /></p>
+      <p class="flex flex-wrap items-center gap-1.5 text-text-2">
+        {#if inTauri()}{tr('settings.devPreviewsHint')}
+        {:else}{tr('installed.description')} <Pending issue="service" kind="off" />{/if}
+      </p>
     </div>
     <Button variant="outline" size="sm" disabled={app.busy || !app.store} onclick={importBundle}><FileUp aria-hidden="true" />{tr('installed.import')}</Button>
-    <Button variant="outline" size="sm" onclick={openFolder}><FolderOpen aria-hidden="true" />{tr('installed.folder')}</Button>
-    <Button variant="ghost" size="sm" onclick={pauseAll}><Pause aria-hidden="true" />{tr('installed.pauseAll')}</Button>
+    <Button variant="outline" size="sm" onclick={openFolder}><FolderOpen aria-hidden="true" />{tr(inTauri() ? 'settings.openFolder' : 'installed.folder')}</Button>
+    <Button variant="ghost" size="sm" onclick={pauseAll} disabled={inTauri() && (app.busy || !app.store?.active)}>
+      <Pause aria-hidden="true" />{tr(inTauri() ? 'installed.stopPreview' : 'installed.pauseAll')}
+    </Button>
   </header>
   {#if conflictOn}
     <div role="alert" class="flex flex-wrap items-center gap-3 border-b border-warn/40 bg-warn-soft px-6 py-2.5 text-[12.5px]">

@@ -32,7 +32,7 @@
       .slice(0, t ? 6 : 3)
       .map((m) => ({ group: 'mods' as const, label: m.name, hint: tr('palette.by', { name: m.authors[0].name }), run: () => app.go({ name: 'mod', id: m.id }) }));
     const settings = [
-      ...searchRows(q).slice(0, 6).map((r) => ({ group: 'settings' as const, label: r[2], hint: localizedPage(r[1])[1], run: () => app.go({ name: 'settings', page: r[1] }) })),
+      ...searchRows(q, inTauri()).slice(0, 6).map((r) => ({ group: 'settings' as const, label: r[2], hint: localizedPage(r[1])[1], run: () => app.go({ name: 'settings', page: r[1] }) })),
       // Each installed mod's own settings page, matched by mod name only.
       ...(t ? app.withSettings.filter((m) => tr('palette.modSettings', { name: m.name }).toLowerCase().includes(t)).slice(0, 4).map((m) => ({ group: 'settings' as const, label: tr('palette.modSettings', { name: m.name }), hint: tr('nav.installed'), run: () => app.go({ name: 'modSettings', id: m.id }) })) : [])
     ];

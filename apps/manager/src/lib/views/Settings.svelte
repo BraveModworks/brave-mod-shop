@@ -18,13 +18,13 @@
   import wordDark from '../../assets/wordmark-on-dark.png';
   import wordLight from '../../assets/wordmark-on-light.png';
 
-  const SOURCE_REPOSITORY = 'BraveModworks/brave-mod-shop-source';
+  const SOURCE_REPOSITORY = 'BraveModworks/brave-mod-shop';
 
   const page = $derived(app.route.name === 'settings' && app.route.page && PAGES[app.route.page] ? app.route.page : 'appearance');
   let q = $state('');
   let flash = $state('');
   let search: HTMLInputElement;
-  const results = $derived(searchRows(q));
+  const results = $derived(searchRows(q, inTauri()));
   const pageInfo = $derived(localizedPage(page));
 
   async function jump(p: string, row: string) {
@@ -39,7 +39,7 @@
 
   const PAGE_KEYS: Record<string, PrefKey[]> = {
     appearance: ['theme', 'density', 'motion', 'autoCollapse', 'sidebarCollapsed', 'lang', 'defaultSort'],
-    updates: ['updMode', 'pause', 'pre', 'freq'], storage: ['backup', 'keep'],
+    updates: inTauri() ? [] : ['updMode', 'pause', 'pre', 'freq'], storage: ['backup', 'keep'],
     conflicts: ['newConflict']
   };
   const modified = $derived((PAGE_KEYS[page] ?? []).some((k) => app.prefs[k] !== PREF_DEFAULTS[k]));
@@ -209,11 +209,17 @@
           {@render card(tr('settings.installations'), installBody)}
         {:else if page === 'updates'}
           {#snippet updBody()}
+            {#if inTauri()}
+              <Row id="marketplace-updates" label={tr('nav.updates')} hint={tr('marketplace.signedUpdatesRequired')} flash={flash === 'marketplace-updates'}>
+                <Button size="sm" variant="outline" onclick={() => app.go({ name: 'updates' })}>{tr('marketplace.serviceStatus')}</Button>
+              </Row>
+            {:else}
             <PrefSelect k="updMode" id="updmode" label={tr('settings.updateMode')} hint={tr('settings.updateModeHint')} options={{ installCompatible: tr('settings.installCompatible'), downloadThenAsk: tr('settings.downloadAsk'), notifyOnly: tr('settings.notifyOnly'), disabled: tr('settings.noCheck') }} pending="updates" flash={flash === 'updmode'} />
             <PrefSwitch k="pause" id="pause" label={tr('settings.pauseBroken')} hint={tr('settings.pauseBrokenHint')} pending="updates" flash={flash === 'pause'} />
             <PrefSwitch k="pre" id="pre" label={tr('settings.preRelease')} hint={tr('settings.preReleaseHint')} pending="updates" flash={flash === 'pre'} />
             <PrefSelect k="freq" id="freq" label={tr('settings.checkUpdates')} hint={tr('settings.checkUpdatesHint')} options={{ daily: tr('settings.daily'), sixHours: tr('settings.sixHours'), onOpen: tr('settings.onOpen') }} pending="updates" flash={flash === 'freq'} />
-            <p class="px-4 py-2.5 text-[12px] text-text-3"><button class="text-accent-text underline text-left" onclick={() => app.go({ name: 'updates' })}>{tr('settings.pendingUpdates')}</button></p>
+              <p class="px-4 py-2.5 text-[12px] text-text-3"><button class="text-accent-text underline text-left" onclick={() => app.go({ name: 'updates' })}>{tr('settings.pendingUpdates')}</button></p>
+            {/if}
           {/snippet}
           {@render card(tr('settings.modUpdates'), updBody)}
 
@@ -327,9 +333,12 @@
           <div id="row-version" class="flex flex-col gap-3 rounded-lg border border-line bg-raised p-4">
             <img src={lightNow ? wordLight : wordDark} alt="BraveModworks" class="h-10 w-fit" />
             <p class="font-medium">{tr('settings.prototype')}</p>
-            <p class="flex flex-wrap items-center gap-2 text-[12.5px] text-text-3">{tr('settings.sampleRelease')} <Pending issue="service" /></p>
+            <p class="flex flex-wrap items-center gap-2 text-[12.5px] text-text-3">
+              {#if inTauri()}{tr('appUpdate.desktopUnavailable')}
+              {:else}{tr('settings.sampleRelease')} <Pending issue="service" />{/if}
+            </p>
             <div class="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onclick={() => appUpdate.check()}><RefreshCw aria-hidden="true" />{tr('settings.checkUpdates')}</Button>
+              {#if !inTauri()}<Button size="sm" variant="outline" onclick={() => appUpdate.check()}><RefreshCw aria-hidden="true" />{tr('settings.checkUpdates')}</Button>{/if}
               <Button size="sm" variant="ghost" onclick={() => setup.restart()}>{tr('settings.runSetup')}</Button>
             </div>
             <p class="text-text-2">{tr('settings.independent')}</p>

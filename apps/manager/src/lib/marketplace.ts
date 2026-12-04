@@ -17,8 +17,21 @@ export type MarketplacePage = {
   nextOffset: number | null;
 };
 
-// Display metadata only. No download, signature, compatibility, or activation API.
+export type MarketplaceDetails = {
+  listing: MarketplaceListing;
+  releases: { version: string; changelog: string | null }[] | null;
+};
+
+// Service responses are display metadata and availability signals.
 export const marketplacePage = (offset: number) => invoke<MarketplacePage>('marketplace_page', { offset });
+export const marketplaceListing = (id: string) => invoke<MarketplaceDetails>('marketplace_listing', { id });
+export const marketplaceStatus = () => invoke<{ distributionAdvertised: boolean }>('marketplace_status');
+
+export function marketplaceError(reason: unknown) {
+  if (reason === 'unsupported') return 'marketplace.unsupported';
+  if (reason === 'busy') return 'marketplace.busy';
+  return 'marketplace.unavailable';
+}
 
 export function appendListings(previous: MarketplaceListing[], page: MarketplaceListing[]): MarketplaceListing[] {
   const entries = new Map(previous.map(item => [item.id, item]));

@@ -12,7 +12,9 @@ const ORIGIN: &str = "https://bravemodworks.rrmtools.uk";
 const PAGE_SIZE: u32 = 20;
 const MAX_OFFSET: u32 = 10_000;
 const MAX_JSON: usize = 2 * 1024 * 1024;
-static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static PAGE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static LISTING_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static STATUS_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +24,8 @@ pub(crate) enum MarketplaceError {
     InvalidResponse,
     Unsupported,
     InvalidPage,
+    InvalidListing,
+    NotFound,
 }
 
 type Result<T> = std::result::Result<T, MarketplaceError>;
@@ -30,6 +34,16 @@ type Result<T> = std::result::Result<T, MarketplaceError>;
 struct Features {
     api_version: u8,
     catalogue: bool,
+    #[serde(default)]
+    downloads: bool,
+    #[serde(default)]
+    registry_publication: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarketplaceStatus {
+    distribution_advertised: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -58,20 +72,31 @@ pub(crate) struct MarketplacePage {
     next_offset: Option<u32>,
 }
 
-struct RequestGuard;
+#[derive(Debug, Deserialize, Serialize)]
+struct ReleaseNote {
+    version: String,
+    changelog: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ListingDetails {
+    listing: Listing,
+    releases: Option<Vec<ReleaseNote>>,
+}
+
+struct RequestGuard(&'static AtomicBool);
 
 impl RequestGuard {
-    fn acquire() -> Result<Self> {
-        IN_FLIGHT
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map(|_| Self)
+    fn acquire(flag: &'static AtomicBool) -> Result<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self(flag))
             .map_err(|_| MarketplaceError::Busy)
     }
 }
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {
-        IN_FLIGHT.store(false, Ordering::Release);
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -101,6 +126,22 @@ fn page_url(offset: u32) -> Result<Url> {
     Ok(url)
 }
 
+fn valid_id(id: &str) -> bool {
+    let id = id.as_bytes();
+    (1..=128).contains(&id.len())
+        && id[0].is_ascii_alphanumeric()
+        && id
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(b))
+}
+
+fn listing_url(id: &str) -> Result<Url> {
+    if !valid_id(id) {
+        return Err(MarketplaceError::InvalidListing);
+    }
+    Ok(endpoint(&format!("/v1/mods/{id}")))
+}
+
 fn append_bounded(body: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
     if chunk.len() > MAX_JSON.saturating_sub(body.len()) {
         return Err(MarketplaceError::InvalidResponse);
@@ -116,8 +157,10 @@ async fn read_json<T: DeserializeOwned>(client: &Client, url: Url) -> Result<T> 
         .send()
         .await
         .map_err(|_| MarketplaceError::Unavailable)?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(MarketplaceError::Unavailable);
+    match response.status() {
+        reqwest::StatusCode::OK => (),
+        reqwest::StatusCode::NOT_FOUND => return Err(MarketplaceError::NotFound),
+        _ => return Err(MarketplaceError::Unavailable),
     }
     let json = response
         .headers()
@@ -143,11 +186,23 @@ async fn read_json<T: DeserializeOwned>(client: &Client, url: Url) -> Result<T> 
     serde_json::from_slice(&body).map_err(|_| MarketplaceError::InvalidResponse)
 }
 
-fn check_features(features: Features) -> Result<()> {
+fn check_features(features: Features) -> Result<MarketplaceStatus> {
     if features.api_version != 1 || !features.catalogue {
         return Err(MarketplaceError::Unsupported);
     }
-    Ok(())
+    Ok(MarketplaceStatus {
+        distribution_advertised: features.downloads && features.registry_publication,
+    })
+}
+
+async fn capabilities(client: &Client) -> Result<MarketplaceStatus> {
+    let features = read_json(client, endpoint("/v1/capabilities"))
+        .await
+        .map_err(|error| match error {
+            MarketplaceError::NotFound => MarketplaceError::Unavailable,
+            other => other,
+        })?;
+    check_features(features)
 }
 
 fn plain_text(value: &str, min: usize, max: usize, multiline: bool) -> bool {
@@ -174,12 +229,7 @@ fn valid_repository(value: &str) -> bool {
 
 impl Listing {
     fn valid(&self) -> bool {
-        let id = self.id.as_bytes();
-        (1..=128).contains(&id.len())
-            && id[0].is_ascii_alphanumeric()
-            && id
-                .iter()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(b))
+        valid_id(&self.id)
             && plain_text(&self.name, 1, 128, false)
             && plain_text(&self.summary, 1, 500, true)
             && plain_text(&self.description, 0, 16_000, true)
@@ -194,6 +244,28 @@ impl Listing {
             && self.tags.len() <= 32
             && self.tags.iter().all(|tag| plain_text(tag, 1, 64, false))
     }
+}
+
+fn project_listing(id: &str, listing: Listing) -> Result<Listing> {
+    if listing.id != id || !listing.valid() {
+        return Err(MarketplaceError::InvalidResponse);
+    }
+    Ok(listing)
+}
+
+fn project_releases(releases: Vec<ReleaseNote>) -> Result<Vec<ReleaseNote>> {
+    if releases.len() > 100
+        || !releases.iter().all(|release| {
+            plain_text(&release.version, 1, 128, false)
+                && release
+                    .changelog
+                    .as_deref()
+                    .is_none_or(|text| plain_text(text, 0, 16_000, true))
+        })
+    {
+        return Err(MarketplaceError::InvalidResponse);
+    }
+    Ok(releases)
 }
 
 fn project_page(offset: u32, listings: Vec<Listing>) -> Result<MarketplacePage> {
@@ -216,10 +288,30 @@ fn project_page(offset: u32, listings: Vec<Listing>) -> Result<MarketplacePage> 
 #[tauri::command]
 pub(crate) async fn marketplace_page(offset: u32) -> Result<MarketplacePage> {
     let url = page_url(offset)?;
-    let _guard = RequestGuard::acquire()?;
+    let _guard = RequestGuard::acquire(&PAGE_IN_FLIGHT)?;
     let client = client()?;
-    check_features(read_json(&client, endpoint("/v1/capabilities")).await?)?;
+    capabilities(&client).await?;
     project_page(offset, read_json(&client, url).await?)
+}
+
+#[tauri::command]
+pub(crate) async fn marketplace_listing(id: String) -> Result<ListingDetails> {
+    let url = listing_url(&id)?;
+    let _guard = RequestGuard::acquire(&LISTING_IN_FLIGHT)?;
+    let client = client()?;
+    capabilities(&client).await?;
+    let listing = project_listing(&id, read_json(&client, url).await?)?;
+    let releases = read_json(&client, endpoint(&format!("/v1/mods/{id}/versions")))
+        .await
+        .and_then(project_releases)
+        .ok();
+    Ok(ListingDetails { listing, releases })
+}
+
+#[tauri::command]
+pub(crate) async fn marketplace_status() -> Result<MarketplaceStatus> {
+    let _guard = RequestGuard::acquire(&STATUS_IN_FLIGHT)?;
+    capabilities(&client()?).await
 }
 
 #[cfg(test)]

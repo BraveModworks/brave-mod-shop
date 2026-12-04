@@ -1,10 +1,11 @@
-//! Networkless signed-catalog verification experiment. It authenticates
-//! top-level target bytes and projects the reviewed offline test catalog.
+//! Verify signed test catalogs and install exact packages in a disabled state.
+//! Catalog metadata comes from an offline fixture or the fixed marketplace origin.
 #![forbid(unsafe_code)]
 
 mod cache;
 mod catalog;
 mod install;
+mod marketplace;
 mod metadata;
 mod mirror;
 mod selected_target;
@@ -20,6 +21,7 @@ pub use catalog::{
 pub use install::{
     InstallRequest, InstallStoreStatus, OfflineInstallStore, RemoveRequest, StoredTestPackage,
 };
+pub use marketplace::MarketplacePackages;
 pub use selected_target::VerifiedTestPackage;
 pub use selection::{InstalledFloor, PackageRequest};
 
@@ -137,7 +139,7 @@ impl OfflineVerifier {
         &mut self,
         files: BTreeMap<String, Vec<u8>>,
     ) -> Result<AuthenticatedIndex> {
-        self.refresh_inner(files, None, false)
+        self.refresh_inner(files, None, false, None)
             .await
             .map(|(index, _)| index)
     }
@@ -149,7 +151,7 @@ impl OfflineVerifier {
         files: BTreeMap<String, Vec<u8>>,
         request: &PackageRequest,
     ) -> Result<VerifiedTestPackage> {
-        self.verify_package(files, request, false).await
+        self.verify_package(files, request, false, None).await
     }
 
     async fn verify_package(
@@ -157,9 +159,10 @@ impl OfflineVerifier {
         files: BTreeMap<String, Vec<u8>>,
         request: &PackageRequest,
         persist_catalog: bool,
+        marketplace: Option<&marketplace::MarketplacePackages>,
     ) -> Result<VerifiedTestPackage> {
         request.validate()?;
-        self.refresh_inner(files, Some(request), persist_catalog)
+        self.refresh_inner(files, Some(request), persist_catalog, marketplace)
             .await?
             .1
             .ok_or_else(|| refuse("selected package not verified"))
@@ -170,6 +173,7 @@ impl OfflineVerifier {
         files: BTreeMap<String, Vec<u8>>,
         request: Option<&PackageRequest>,
         persist_catalog: bool,
+        marketplace: Option<&marketplace::MarketplacePackages>,
     ) -> Result<(AuthenticatedIndex, Option<VerifiedTestPackage>)> {
         let mirror = mirror::Mirror::new(files)?;
         let previous = self.cache.summary().map_err(manager_error)?;
@@ -191,7 +195,7 @@ impl OfflineVerifier {
             mirror.ensure_healthy()?;
             let package = if let Some(request) = request {
                 let selected = request.select(&index, &all_revoked)?;
-                Some(selected_target::read(&repo, &mirror, selected).await?)
+                Some(selected_target::read(&repo, &mirror, selected, marketplace).await?)
             } else {
                 None
             };
@@ -250,7 +254,7 @@ async fn load(root: &[u8], directory: &Path, mirror: mirror::Mirror) -> Result<R
         max_timestamp_size: metadata::MAX_METADATA as u64,
         max_snapshot_size: metadata::MAX_METADATA as u64,
         max_targets_size: metadata::MAX_METADATA as u64,
-        max_root_updates: 32,
+        max_root_updates: metadata::MAX_ROOT_UPDATES,
     };
     RepositoryLoader::new(&root, url("metadata")?, url("targets")?)
         .transport(mirror)

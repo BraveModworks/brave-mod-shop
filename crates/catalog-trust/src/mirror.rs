@@ -13,7 +13,7 @@ use tough::{async_trait, Bytes, Transport, TransportError, TransportErrorKind, T
 use url::Url;
 
 const MAX_FILES: usize = 256;
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_REQUESTS: usize = 64;
 pub(crate) const ORIGIN: &str = "https://packages.invalid/";
 
@@ -46,7 +46,7 @@ fn valid_path(path: &str) -> bool {
         })
 }
 
-fn fixture_target_path(path: &str) -> Option<String> {
+pub(crate) fn fixture_target_path(path: &str) -> Option<String> {
     // tough 0.24 prefixes the whole target name with the digest. The Python
     // reference stores the digest-prefixed basename inside its parent.
     // Translate only the two literal allowed targets, preserving the hash.

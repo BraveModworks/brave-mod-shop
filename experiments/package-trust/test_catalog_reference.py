@@ -1,5 +1,6 @@
 """Static catalog regression tests with the real SDK and synthetic TUF roles."""
 import copy
+import json
 import os
 import shutil
 import subprocess
@@ -190,6 +191,19 @@ class CatalogTests(unittest.TestCase):
                 with self.assertRaises(CatalogRefusal):
                     self.prepare()
                 self.review[key] = old
+
+    def test_prepared_review_binds_canonical_projection_of_reviewed_source(self):
+        listing = json.dumps(self.listing, indent=2).encode()
+        preview = json.dumps(self.preview, indent=2).encode()
+        self.listing_path.write_bytes(listing)
+        self.preview_path.write_bytes(preview)
+        self.review.update(listingSha256=sha(listing), previewSha256=sha(preview))
+
+        entry, package = self.prepare()
+        expected = dict(self.review, listingSha256=sha(canonical(self.listing)),
+                        previewSha256=sha(canonical(self.preview)))
+        self.assertEqual(package, self.package)
+        self.assertEqual(entry["review"], expected)
 
     def test_author_cannot_forge_catalog_fields(self):
         self.preview["activationAuthorized"] = True

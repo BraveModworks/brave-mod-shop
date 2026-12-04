@@ -5,12 +5,12 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use tough::{IntoVec, Repository, TargetName};
 
-const POLICY: &str = "policy/revocations.json";
-const INDEX: &str = "catalog/index.json";
-const MAX_POLICY: u64 = 256 * 1024;
-const MAX_INDEX: u64 = 1024 * 1024;
+pub(crate) const POLICY: &str = "policy/revocations.json";
+pub(crate) const INDEX: &str = "catalog/index.json";
+pub(crate) const MAX_POLICY: usize = 256 * 1024;
+pub(crate) const MAX_INDEX: usize = 1024 * 1024;
 
-async fn read_top(repo: &Repository, name: &str, limit: u64) -> Result<Vec<u8>> {
+async fn read_top(repo: &Repository, name: &str, limit: usize) -> Result<Vec<u8>> {
     let name = TargetName::new(name).map_err(|_| refuse("invalid fixed target name"))?;
     let target = repo
         .targets()
@@ -18,7 +18,7 @@ async fn read_top(repo: &Repository, name: &str, limit: u64) -> Result<Vec<u8>> 
         .targets
         .get(&name)
         .ok_or_else(|| refuse("required target is not owned by top-level targets"))?;
-    if target.length == 0 || target.length > limit {
+    if target.length == 0 || target.length > limit as u64 {
         return Err(refuse("signed target exceeds permitted length"));
     }
     let bytes = repo

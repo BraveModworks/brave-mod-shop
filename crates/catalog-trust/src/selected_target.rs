@@ -1,6 +1,6 @@
 //! Read exactly one currently reviewed package through the authenticated TUF
 //! repository. Opaque bytes are returned only after the trust checkpoint commits.
-use crate::{digest, mirror::Mirror, refuse, selection::Selected, Result};
+use crate::{digest, mirror::Mirror, refuse, selection::Selected, MarketplacePackages, Result};
 use serde_json::{json, Value};
 use tough::{schema::Target, IntoVec, Repository, TargetName};
 
@@ -84,10 +84,25 @@ pub(crate) async fn read(
     repo: &Repository,
     mirror: &Mirror,
     selected: Selected,
+    marketplace: Option<&MarketplacePackages>,
 ) -> Result<VerifiedTestPackage> {
-    let name = target_name(&selected)?;
     check_publisher(repo, &selected)?;
-    mirror.permit_package(&selected)?;
+    let bytes = match marketplace {
+        Some(source) => source.fetch(&selected).await?,
+        None => read_mirror(repo, mirror, &selected).await?,
+    };
+    selected.verify_bytes(&bytes)?;
+    Ok(VerifiedTestPackage {
+        id: selected.id,
+        version: selected.version,
+        sha256: digest(&bytes),
+        bytes,
+    })
+}
+
+async fn read_mirror(repo: &Repository, mirror: &Mirror, selected: &Selected) -> Result<Vec<u8>> {
+    let name = target_name(selected)?;
+    mirror.permit_package(selected)?;
     let bytes = repo
         .read_target(&name)
         .await
@@ -97,11 +112,5 @@ pub(crate) async fn read(
         .await
         .map_err(|_| refuse("selected package authentication failed"))?;
     mirror.ensure_healthy()?;
-    selected.verify_bytes(&bytes)?;
-    Ok(VerifiedTestPackage {
-        id: selected.id,
-        version: selected.version,
-        sha256: digest(&bytes),
-        bytes,
-    })
+    Ok(bytes)
 }

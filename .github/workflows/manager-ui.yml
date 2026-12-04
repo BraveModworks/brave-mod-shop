@@ -22,7 +22,12 @@ jobs:
   manager-ui:
     needs: sdk-source
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.ref_type != 'tag' && github.event_name != 'release' && ((vars.CI_USE_AVREA == 'true' && vars.CI_WINDOWS_FALLBACK != 'blocked' && 'avrea-windows-2025-2-vcpu') || 'bravemodworks-windows') || 'windows-2022' }}
+    runs-on: >-
+      ${{ github.event.repository.private == true &&
+          github.event_name != 'pull_request_target' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          github.ref_type != 'tag' && github.event_name != 'release' &&
+          vars.CI_USE_AVREA == 'true' && vars.CI_WINDOWS_FALLBACK != 'blocked' && 'avrea-windows-2025-2-vcpu' || 'windows-2022' }}
     timeout-minutes: 30
     defaults:
       run:

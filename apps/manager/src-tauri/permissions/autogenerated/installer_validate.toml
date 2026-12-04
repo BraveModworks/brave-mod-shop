@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-installer-validate"
+description = "Enables the installer_validate command without any pre-configured scope."
+commands.allow = ["installer_validate"]
+
+[[permission]]
+identifier = "deny-installer-validate"
+description = "Denies the installer_validate command without any pre-configured scope."
+commands.deny = ["installer_validate"]

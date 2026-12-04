@@ -14,37 +14,39 @@ Measure against stock Brave on the same Windows hardware/build/profile/test fixt
 
 ## CI and build
 
-Use Windows x64 build/test jobs for Rust and C++, portable schema/mock/security tests on suitable runners, pinned toolchain/dependencies, dependency/license and vulnerability checks, secret scanning, SBOM and artifact hashes. Require exact audited adapter identity for native live tests. Keep untrusted PR checks separate from signing/release credentials. Hardware-dependent live checks recorded separately when CI cannot run them. All temporary downloads/cache/test profiles remain in an approved workspace. Never commit large symbols, browser binaries, credentials or personal profiles.
+Use Windows x64 build/test jobs for Rust and C++, portable schema/mock/security tests on suitable runners, pinned toolchain/dependencies, dependency/license and vulnerability checks, secret scanning, SBOM and artifact hashes. Require exact audited adapter identity for native live tests. Keep untrusted PR checks separate from release credentials. Record hardware-dependent live checks separately when CI cannot run them. All temporary downloads/cache/test profiles remain in an approved workspace. Never commit large symbols, browser binaries, credentials or personal profiles.
 
-The portable Rust workflow is defined in `.github/workflows/quality.yml`. It uses the pinned `rust-toolchain.toml` and root `Cargo.lock`, runs on Windows and Linux, and publishes unsigned development evidence without signing credentials. It verifies and publishes separate CycloneDX dependency inventories for the root workspace and the desktop manager's Tauri workspace. The SBOM gate fails when a tracked Cargo lockfile lacks a corresponding scan. See [Compatibility and performance evidence](compatibility-evidence.md) for the exact-build matrix, reproducible Windows test procedure and outstanding release gates. Portable CI is not native UI qualification.
+The portable Rust workflow is defined in `.github/workflows/quality.yml`. It uses the pinned `rust-toolchain.toml` and root `Cargo.lock`, runs on Windows and Linux, and publishes development evidence. It verifies and publishes separate CycloneDX dependency inventories for the root workspace and the desktop manager's Tauri workspace. The SBOM gate fails when a tracked Cargo lockfile lacks a corresponding scan. See [Compatibility and performance evidence](compatibility-evidence.md) for the exact-build matrix, reproducible Windows test procedure and outstanding release gates. Native UI qualification requires a live browser test.
 
-Trusted same-repository private workflows may run on dedicated Windows and Linux runners; public repositories and fork pull requests retain GitHub-hosted execution. The Windows AppContainer profile-creation qualification uses a disposable GitHub-hosted runner by default. When GitHub capacity is unavailable, the private same-repository workflow may opt into the approved fresh-VM Avrea Windows runner via `CI_USE_AVREA=true`. No persistent self-hosted machine may run the full qualification. Verify actual provider job identity, operating system, complete denial/cleanup evidence and independent review before accepting the result; the same mandatory release gate and test assertions apply. Required check names are preserved. The additional provider-specific harness mode does not impersonate GitHub-hosted CI.
+Windows AppContainer qualification uses a disposable GitHub-hosted Windows runner by default. A trusted same-repository private run may use the approved fresh-VM Avrea runner via `CI_USE_AVREA=true` when `CI_WINDOWS_FALLBACK` allows it. Require a disposable VM and verify the actual provider job identity, operating system, complete denial and cleanup evidence, and independent review before accepting the result. The separate `fixture-dacl` job uses GitHub-hosted Windows for private runs. AppContainer qualification requires the full probe in `appcontainer`.
 
-See [Private alpha packaging and acceptance](private-alpha-acceptance.md) for the separate unsigned installer evidence and candidate acceptance checklist.
+See [Private alpha packaging and acceptance](private-alpha-acceptance.md) for installer evidence and the candidate acceptance checklist.
 
-### Portable runner fallback
+### Runner selection
 
-For ordinary read-only portable validation on trusted same-repository private refs, the quota controller can enable `CI_USE_AVREA=true` for Windows and `CI_USE_SENGI=true` for Linux. The Windows fallback is Avrea Windows Server 2025; the Linux fallback is Sengi Ubuntu 24.04, or Avrea Ubuntu 24.04 when `CI_LINUX_FALLBACK=avrea`. A `blocked` value in `CI_WINDOWS_FALLBACK` or `CI_LINUX_FALLBACK` retains the corresponding dedicated local runner instead of requesting paid cloud capacity. When cloud fallback is disabled, the existing dedicated runner remains the default for trusted private portable validation. Public, fork, pull_request_target, release and tag jobs are not redirected to these cloud providers. The matrix identifiers, test commands, artifact names and required checks remain unchanged; the actual runner OS is recorded in job evidence. Preview installer packaging, signing, deployment and the separate disposable AppContainer qualification are not changed by this portable-routing policy.
+Portable validation uses standard GitHub-hosted Windows Server 2022 and Ubuntu 24.04 by default. Private repositories use the organization's included Actions allowance for these jobs.
+
+For trusted same-repository private branches, `CI_USE_AVREA=true` opts Windows validation into Avrea Windows Server 2025. `CI_USE_SENGI=true` opts Linux validation into Sengi Ubuntu 24.04. With the Linux opt-in enabled, `CI_LINUX_FALLBACK=avrea` selects Avrea Ubuntu 24.04. Setting `CI_WINDOWS_FALLBACK=blocked` or `CI_LINUX_FALLBACK=blocked` selects the corresponding standard GitHub-hosted runner. Public, fork, `pull_request_target`, release, and tag events are ineligible for these portable provider overrides. Use these overrides only with approved capacity.
 
 ## Public source readiness
 
 Before changing repository visibility:
 
 1. Confirm the rights to publish first-party source and project artwork, and preserve applicable third-party license notices.
-2. Review Git history, issues, pull requests, Actions logs, and retained artifacts for information that requires private handling. Keep unsigned installer evidence in an access-controlled location.
+2. Review Git history, issues, pull requests, Actions logs, and retained artifacts for information that requires private handling. Keep private installer evidence in an access-controlled location.
 3. Remove access to persistent private runners and revoke SDK credentials that public CI doesn't need. Enable private vulnerability reporting for public contributors.
 4. Verify the exact SDK commit is reachable without credentials.
 
-After changing visibility, test an anonymous recursive clone and verify that public checks run on GitHub-hosted runners. Source publication and signed installer distribution have separate acceptance criteria.
+After changing visibility, test an anonymous recursive clone and verify that public checks run on GitHub-hosted runners. Use the Windows acceptance checklist before distributing an installer.
 
 ## Release channels
 
-- Development: source-only or unsigned explicitly marked isolated experiments; no catalog trust.
-- Alpha: signed first-party build, tested exact compatibility, recovery available; no daily-profile guarantee.
+- Development: source builds or explicitly marked previews for isolated testing.
+- Alpha: first-party build, tested exact compatibility, recovery available and isolated-profile use.
 - Beta: constrained reviewed community catalog only after security gate.
-- Stable: documented compatibility, lifecycle/recovery and security review, signed reproducible release, support process and user-facing known limitations.
+- Stable: documented compatibility, lifecycle/recovery and security review, reproducible release, support process and user-facing known limitations.
 
-Separate host, SDK, catalog schema and adapter versions; use semver for public interfaces. Publish release notes with features, fixes, performance, compatibility, known limitations and rollback procedure. No fake universal support, no forced browser downgrades. Before public distribution audit licenses/NOTICE for reused native dependencies, SDK and browser marks, distribution terms, signing custody, code signing reputation and privacy statement. Verify license obligations and branding clearance for each distribution. See [Licensing](../LICENSING.md) for the source terms.
+Version the host, SDK, catalog schema and adapter separately and use semver for public interfaces. Publish release notes with features, fixes, performance, compatibility, known limitations and rollback steps. Before public distribution, review third-party licenses and notices, distribution terms, branding clearance and the privacy statement. See [Licensing](../LICENSING.md) for the source terms.
 
 ## Definition of done
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-installer-browse"
+description = "Enables the installer_browse command without any pre-configured scope."
+commands.allow = ["installer_browse"]
+
+[[permission]]
+identifier = "deny-installer-browse"
+description = "Denies the installer_browse command without any pre-configured scope."
+commands.deny = ["installer_browse"]

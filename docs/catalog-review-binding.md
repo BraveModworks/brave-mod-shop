@@ -18,7 +18,7 @@ and preview files. No author-supplied program, Git hook or checkout filter runs.
    the same public repository. Only listing.json, the closed SDK mod directory
    and two reviewed Markdown references are materialized. Require a license file.
    Use the existing catalog format policy to select the manifest payload:
-   BMSDEV01 tab layout or BMSDEV02 file chooser, with the chooser-specific
+   BMSDEV01 tab or tab-group layout, or BMSDEV02 file chooser with the chooser-specific
    synthetic review and no chooser settings or native compatibility claims.
    Other SDK formats remain refused; broader SDK support does not grant
    catalog approval. Reject ambiguous names, traversal, links, executable modes, unexpected mod
@@ -34,6 +34,8 @@ and preview files. No author-supplied program, Git hook or checkout filter runs.
    is the existing offline-test catalog entry, exact package bytes and a separate
    evidence record with the commit tree, selected source-file hashes, entry/review/
    preview/package SHA-256 and explicit disabled signature/activation flags.
+   The evidence keeps the original review and preview digests. The catalog
+   entry carries canonical digests for the embedded preview and listing.
    No approval is inferred from provider identity, and the evidence does not
    alter the existing signed test catalog schema.
 

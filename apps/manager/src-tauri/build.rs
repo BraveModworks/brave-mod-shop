@@ -2,6 +2,8 @@
 // grants exactly the commands the UI uses and nothing else.
 const COMMANDS: &[&str] = &[
     "marketplace_page",
+    "marketplace_listing",
+    "marketplace_status",
     "store_status",
     "migrate_preview_store",
     "export_diagnostics",
@@ -31,6 +33,13 @@ const COMMANDS: &[&str] = &[
     "project_document",
     "save_project_document",
     "export_project",
+    // Setup and uninstall window only (see capabilities/installer.json).
+    "installer_info",
+    "installer_validate",
+    "installer_browse",
+    "installer_install",
+    "installer_uninstall",
+    "installer_launch",
 ];
 
 fn main() {

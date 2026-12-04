@@ -5,6 +5,8 @@
 mod diagnostics;
 mod font_inventory;
 mod image_picker;
+#[cfg(windows)]
+mod installer;
 mod marketplace;
 mod preview_settings;
 mod projects;
@@ -519,6 +521,12 @@ fn reset_preference_group(
 // ---- Author projects (bms_sdk::project) -----------------------------------------
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    // The same signed binary is the Windows installer when saved as a "-setup" EXE.
+    #[cfg(windows)]
+    if let Some(mode) = installer::mode() {
+        return installer::run(mode, context);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -543,6 +551,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             marketplace::marketplace_page,
+            marketplace::marketplace_listing,
+            marketplace::marketplace_status,
             store_status,
             migrate_preview_store,
             diagnostics::export_diagnostics,
@@ -573,7 +583,7 @@ pub fn run() {
             projects::save_project_document,
             projects::export_project,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the BraveModworks manager");
 }
 

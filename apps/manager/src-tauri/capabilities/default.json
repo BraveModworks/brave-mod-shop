@@ -9,6 +9,8 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "allow-marketplace-page",
+    "allow-marketplace-listing",
+    "allow-marketplace-status",
     "allow-store-status",
     "allow-migrate-preview-store",
     "allow-export-diagnostics",

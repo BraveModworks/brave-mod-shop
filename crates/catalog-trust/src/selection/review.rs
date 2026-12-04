@@ -4,6 +4,8 @@ use crate::{digest, refuse, valid_digest, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+const TAB_GROUP_CAPABILITIES: [&str; 3] = ["ui.layout.rows", "ui.layout.tabs", "ui.tab-groups"];
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Entry {
@@ -121,6 +123,8 @@ fn require_format(preview: &Preview, review: &Review) -> Result<()> {
             "synthetic-catalog-review",
             if m.get("settingsSchema").is_some() {
                 vec!["settings.local", "ui.layout.tabs"]
+            } else if review.approved_capabilities == TAB_GROUP_CAPABILITIES {
+                TAB_GROUP_CAPABILITIES.to_vec()
             } else {
                 vec!["ui.layout.tabs"]
             },

@@ -30,7 +30,8 @@ MAX_ENTRIES = 128
 REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\Z")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\Z")
 DOC = re.compile(r"(?:README\.md|CHANGELOG\.md|docs/(?:[A-Za-z0-9][A-Za-z0-9_-]*/)*[A-Za-z0-9][A-Za-z0-9_-]*\.md)\Z")
-CAPS = {"ui.layout.tabs", "settings.local"}
+LAYOUT_SETTINGS_CAPS = {"ui.layout.tabs", "settings.local"}
+TAB_GROUP_CAPS = {"ui.layout.rows", "ui.layout.tabs", "ui.tab-groups"}
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1,10)), *(f"LPT{i}" for i in range(1,10))}
 REVIEW_KEYS = {
     "schemaVersion", "kind", "repository", "repositoryId", "publisherId",
@@ -118,7 +119,7 @@ def allowed_mod_files(manifest):
     """The closed file policy for the explicitly supported catalog formats."""
     kind = bundle_format(manifest)
     allowed = {"manifest.json", manifest["entry"]["path"], "README.md", "LICENSE"}
-    if kind == "BMSDEV01":
+    if kind == "BMSDEV01" and set(manifest["capabilities"]) != TAB_GROUP_CAPS:
         allowed.add("settings.schema.json")
     return allowed
 
@@ -231,8 +232,10 @@ def validate_manifest(m):
         require(m["entry"] == {"kind": "declarative", "path": "layout.json"}
                 and m["slots"] == [{"id": "tab-strip", "mode": "exclusive"}], "Unsupported mod kind")
         caps = m["capabilities"]
-        require(unique_strings(caps, 2, lambda x: type(x) is str and x in CAPS)
-                and set(caps) == (CAPS if "settingsSchema" in m else {"ui.layout.tabs"}),
+        profiles = (LAYOUT_SETTINGS_CAPS,) if "settingsSchema" in m else (
+            {"ui.layout.tabs"}, TAB_GROUP_CAPS,
+        )
+        require(unique_strings(caps, 3, lambda x: type(x) is str) and set(caps) in profiles,
                 "Unsupported capability declaration")
         if "settingsSchema" in m:
             require(m["settingsSchema"] == "settings.schema.json", "Invalid settings schema")
@@ -360,7 +363,11 @@ def prepare_entry(*, source: Path, artifact: Path, preview: Path, review_bytes: 
         require(info == {"schema_version": 1, "id": manifest["id"], "version": manifest["version"],
                          "sha256": sha(package), "signature_verified": False,
                          "activation_authorized": False}, "Authoritative SDK identity mismatch")
-    entry = {"preview": p, "review": r, "packageTarget": target,
+    # The catalog carries decoded objects. Its verifier binds their canonical
+    # bytes after the source review above has checked the original files.
+    catalog_review = dict(r, listingSha256=sha(canonical(listing)),
+                          previewSha256=sha(canonical(p)))
+    entry = {"preview": p, "review": catalog_review, "packageTarget": target,
              "verifiedBraveBuilds": [], "activationAuthorized": False}
     validate_entry(entry)
     return entry, package

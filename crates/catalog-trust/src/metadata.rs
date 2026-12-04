@@ -7,6 +7,7 @@ use tough::Bytes;
 
 pub(crate) const MAX_METADATA: usize = 1024 * 1024;
 pub(crate) const MAX_ROLES: usize = 16;
+pub(crate) const MAX_ROOT_UPDATES: u64 = 32;
 const MAX_VERSION: u64 = 9_007_199_254_740_991;
 
 pub(crate) fn version(value: &Value) -> Result<u64> {
@@ -95,33 +96,47 @@ fn parse_name(name: &str) -> Result<(&str, Option<u64>)> {
     Ok((role, Some(v)))
 }
 
-fn check_binding(name: &str, meta: &Value, files: &BTreeMap<String, Bytes>) -> Result<()> {
+pub(crate) struct Binding<'a> {
+    pub(crate) role: &'a str,
+    pub(crate) path: String,
+    pub(crate) length: u64,
+    pub(crate) sha256: &'a str,
+}
+
+fn binding<'a>(name: &'a str, meta: &'a Value) -> Result<Binding<'a>> {
     let stem = name
         .strip_suffix(".json")
         .filter(|n| role_name(n))
         .ok_or_else(|| refuse("invalid metadata binding name"))?;
     let v = version(&meta["version"])?;
-    let len = meta["length"]
+    let length = meta["length"]
         .as_u64()
         .filter(|n| (1..=MAX_METADATA as u64).contains(n))
         .ok_or_else(|| refuse("missing or oversized signed metadata length"))?;
-    let hash = meta["hashes"]["sha256"]
+    let sha256 = meta["hashes"]["sha256"]
         .as_str()
         .filter(|h| valid_digest(h))
         .ok_or_else(|| refuse("missing signed metadata hash"))?;
-    let path = format!("metadata/{v}.{stem}.json");
-    let bytes = files
-        .get(&path)
-        .ok_or_else(|| refuse("missing bound metadata"))?;
-    if bytes.len() as u64 != len || digest(bytes) != hash {
-        return Err(refuse(
-            "metadata bytes do not match length and hash binding",
-        ));
-    }
-    Ok(())
+    Ok(Binding {
+        role: stem,
+        path: format!("metadata/{v}.{stem}.json"),
+        length,
+        sha256,
+    })
 }
 
-fn check_meta(role: &str, payload: &Value, files: &BTreeMap<String, Bytes>) -> Result<()> {
+impl Binding<'_> {
+    pub(crate) fn check(&self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() as u64 != self.length || digest(bytes) != self.sha256 {
+            return Err(refuse(
+                "metadata bytes do not match length and hash binding",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn bindings<'a>(role: &str, payload: &'a Value) -> Result<Vec<Binding<'a>>> {
     let bindings = bounded_object(&payload["meta"], MAX_ROLES + 1)?;
     if role == "timestamp" {
         if bindings.len() != 1 || !bindings.contains_key("snapshot.json") {
@@ -130,18 +145,20 @@ fn check_meta(role: &str, payload: &Value, files: &BTreeMap<String, Bytes>) -> R
     } else if !bindings.contains_key("targets.json") {
         return Err(refuse("missing top-level targets binding"));
     }
-    for (name, meta) in bindings {
-        if role == "snapshot"
-            && matches!(
-                name.as_str(),
-                "root.json" | "timestamp.json" | "snapshot.json"
-            )
-        {
-            return Err(refuse("invalid snapshot role binding"));
-        }
-        check_binding(name, meta, files)?;
-    }
-    Ok(())
+    bindings
+        .iter()
+        .map(|(name, meta)| {
+            if role == "snapshot"
+                && matches!(
+                    name.as_str(),
+                    "root.json" | "timestamp.json" | "snapshot.json"
+                )
+            {
+                return Err(refuse("invalid snapshot role binding"));
+            }
+            binding(name, meta)
+        })
+        .collect()
 }
 
 fn check_targets(role: &str, payload: &Value) -> Result<()> {
@@ -189,7 +206,14 @@ pub(crate) fn check_fetch(name: &str, bytes: &[u8], files: &BTreeMap<String, Byt
     }
     match kind {
         "root" => root(bytes),
-        "timestamp" | "snapshot" => check_meta(role, &payload, files),
+        "timestamp" | "snapshot" => bindings(role, &payload)?
+            .into_iter()
+            .try_for_each(|binding| {
+                let bytes = files
+                    .get(&binding.path)
+                    .ok_or_else(|| refuse("missing bound metadata"))?;
+                binding.check(bytes)
+            }),
         _ => check_targets(role, &payload),
     }
 }

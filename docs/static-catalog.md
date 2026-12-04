@@ -42,8 +42,10 @@ signed index's acceptance policy. Production media integration remains gated.
 Using the trusted SDK, the harness rebuilds the bundle from reviewed source,
 requires byte-identical output, runs the mock host and inspects the actual
 rebuilt bundle. The inspector result must match the source manifest ID/version
-and exact package digest. The catalog has no native activation or verified
-Brave build fields except the fixed disabled/empty values.
+and exact package digest. After checking the review digests against the source
+files, the harness records canonical listing and preview digests in the index
+so readers can verify the embedded objects. The catalog keeps native activation
+disabled and the verified Brave build list empty.
 
 ## Static signed test index
 
@@ -54,11 +56,12 @@ Each entry contains the author's validated preview, separate review record,
 canonical package target (`mods/<id>/<version>.bms`), empty verified build
 list and `activationAuthorized: false`. The catalog JSON Schema
 describes shape; the reference additionally enforces semantic relationships
-and bounds. The test catalog accepts the explicitly reviewed BMSDEV01 tab-layout subset
-and BMSDEV02 host-owned chooser policy. The latter requires the separate
-synthetic-host-chooser-review record and exactly ui.file-chooser, with no
-settings, tab capability or native compatibility claims. Row capabilities
-remain unsupported. Staging compares the actual bundle header and embedded
+and bounds. The test catalog accepts reviewed BMSDEV01 tab layouts, including
+the exact `ui.layout.rows`, `ui.layout.tabs`, and `ui.tab-groups` combination
+with an exclusive `tab-strip` slot and no settings. BMSDEV02 chooser policies
+require a separate `synthetic-host-chooser-review` and exactly `ui.file-chooser`,
+with no settings, tab capability or native compatibility claims. Staging
+compares the actual bundle header and embedded
 manifest against the reviewed entry; broader SDK support alone never
 expands catalog policy. Neither signed test format grants activation.
 

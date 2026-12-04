@@ -22,6 +22,13 @@ To try a real bundle, pack an example from the repository root, then use **Insta
 cargo run --locked --manifest-path sdk/Cargo.toml -- pack sdk/examples/compact-layout compact-layout.bmsdev
 ```
 
+## Build Windows setup
+
+From `apps/manager`, after `npm ci`, run `./scripts/package-windows.ps1` to
+build the Windows x64 setup EXE. The script prints the setup path. Use a
+standard-user Windows VM with WebView2 for the
+[setup acceptance checklist](../../docs/private-alpha-acceptance.md).
+
 ## Checks
 
 - `npm run check` checks Svelte and TypeScript.
@@ -46,7 +53,7 @@ cargo run --locked --manifest-path sdk/Cargo.toml -- pack sdk/examples/compact-l
 | Appearance, Discover sort, sidebar state and update policy | `bms_manager::preferences` stores values in the app-data directory with revision-checked writes. Diagnostics and recovery offers a typed reset for all manager preferences. Update scheduling remains tracked in #50. |
 | Developer Studio › Projects, edit, export, and Preview in Installed | Native folder selection and a persistent project registry. The SDK validates manifest edits and edits to an existing settings schema. It packs the same source for local unsigned export or synthetic preview. |
 | First-run setup (Welcome, Brave check, Options, Set up, Finish) | `store_status`, `detect_brave`, `storage_usage` and the revision-checked preference writes. A failed step stops the run and can be retried; a missing Brave is a warning, not a failure. Shown once per setup version, and again from **Settings › About › Run setup again**. |
-| Windows installer | Per-user NSIS bundle (no admin rights) with BraveModworks header and sidebar art. Regenerate the art with `scripts/make-installer-art.ps1`. |
+| Windows setup and uninstall (Welcome, Options, Install, Finish) | The manager binary is its own installer: saved as `…-setup.exe`, it opens a setup window instead of the manager (`src-tauri/src/installer`). It installs per user without admin rights, verifies the copy by SHA-256, adds Start menu and optional desktop shortcuts and a Settings › Apps entry, and rolls every change back if a step fails. The Apps entry runs `--uninstall`, which removes only the files setup recorded and keeps mods and settings unless you choose to delete them. Build with `scripts/package-windows.ps1`. |
 | Command palette (Ctrl K), Ctrl B, Ctrl , and Settings search (Ctrl F) | Frontend |
 
 The **Installed** screen offers an explicit upgrade for a valid legacy preview

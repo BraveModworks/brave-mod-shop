@@ -15,7 +15,12 @@ permissions:
 
 jobs:
   archive:
-    if: ${{ github.event_name != 'pull_request_target' && github.event.repository.private == false }}
+    if: >-
+      ${{ github.event_name != 'pull_request_target' &&
+          (github.event.repository.private == false ||
+           (github.event.repository.private == true &&
+            github.repository == 'BraveModworks/brave-mod-shop' &&
+            (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -41,28 +46,30 @@ jobs:
             throw 'Expected a committed SDK gitlink at sdk'
           }
           "commit=$($Matches.commit)" >> $env:GITHUB_OUTPUT
-      - name: Fetch authoritative SDK main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: BraveModworks/sdk
-          ref: refs/heads/main
-          token: ${{ github.token }}
-          persist-credentials: false
-          fetch-depth: 0
-          path: sdk-upstream
+      - name: Fetch authoritative public SDK main
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        shell: pwsh
+        run: |
+          $upstream = Join-Path $env:RUNNER_TEMP 'sdk-upstream'
+          git init --quiet $upstream
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize the SDK checkout' }
+          git -c credential.helper= -C $upstream fetch --no-tags --no-recurse-submodules https://github.com/BraveModworks/sdk.git refs/heads/main
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch authoritative SDK main' }
       - name: Archive the reviewed commit
         env:
           SDK_COMMIT: ${{ steps.pin.outputs.commit }}
         shell: pwsh
         run: |
-          git -C sdk-upstream merge-base --is-ancestor $env:SDK_COMMIT HEAD
+          $upstream = Join-Path $env:RUNNER_TEMP 'sdk-upstream'
+          git -C $upstream merge-base --is-ancestor $env:SDK_COMMIT FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { throw 'The pinned SDK commit must be reachable from authoritative main' }
-          $modes = @(git -C sdk-upstream ls-tree -r --format='%(objectmode) %(objecttype)' $env:SDK_COMMIT)
+          $modes = @(git -C $upstream ls-tree -r --format='%(objectmode) %(objecttype)' $env:SDK_COMMIT)
           if ($LASTEXITCODE -ne 0 -or $modes.Count -eq 0 -or ($modes -cnotmatch '\A(?:100644|100755) blob\z')) {
             throw 'The pinned SDK tree must contain only regular Git blobs'
           }
           $archive = Join-Path $env:RUNNER_TEMP 'sdk-source.tar'
-          git -C sdk-upstream archive --format=tar "--output=$archive" $env:SDK_COMMIT
+          git -C $upstream archive --format=tar "--output=$archive" $env:SDK_COMMIT
           if ($LASTEXITCODE -ne 0) { throw 'Cannot archive the pinned SDK commit' }
           $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           @($env:SDK_COMMIT, $digest) | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'sdk-source.txt') -Encoding ascii

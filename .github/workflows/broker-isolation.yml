@@ -35,7 +35,7 @@ jobs:
     needs: sdk-source
     if: ${{ !cancelled() }}
     # The opt-in provider supplies a fresh VM per job, never a persistent desktop.
-    runs-on: ${{ github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_USE_AVREA == 'true' && 'avrea-windows-2025-2-vcpu' || 'windows-2022' }}
+    runs-on: ${{ github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_USE_AVREA == 'true' && vars.CI_WINDOWS_FALLBACK != 'blocked' && 'avrea-windows-2025-2-vcpu' || 'windows-2022' }}
     timeout-minutes: 12
     steps:
       - name: Checkout
@@ -53,7 +53,7 @@ jobs:
         run: cargo +1.100.0 test --locked -p bms-broker --example windows_isolation
       - name: Qualify synthetic isolated worker
         env:
-          BMS_EXPECTED_RUNNER: ${{ github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_USE_AVREA == 'true' && 'avrea-windows-2025-2-vcpu' || 'windows-2022' }}
+          BMS_EXPECTED_RUNNER: ${{ github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_USE_AVREA == 'true' && vars.CI_WINDOWS_FALLBACK != 'blocked' && 'avrea-windows-2025-2-vcpu' || 'windows-2022' }}
         run: |
           if ($env:BMS_EXPECTED_RUNNER -eq 'avrea-windows-2025-2-vcpu') {
             $mode = '--avrea-ci'
@@ -65,12 +65,12 @@ jobs:
           cargo +1.100.0 run --locked -p bms-broker --example windows_isolation -- $mode
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  # Persistent runners verify only protected fixture creation/readback/cleanup.
-  # This is not process-isolation evidence; the hosted job remains required.
+  # This fixture check covers protected creation, readback and cleanup.
+  # The appcontainer job separately qualifies process isolation.
   fixture-dacl:
     needs: sdk-source
     if: ${{ !cancelled() && github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: bravemodworks-windows
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - name: Checkout

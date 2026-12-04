@@ -11,6 +11,7 @@
   import Installed from '$lib/views/Installed.svelte';
   import ModSettingsPage from '$lib/views/ModSettingsPage.svelte';
   import Updates from '$lib/views/Updates.svelte';
+  import MarketplaceUpdates from '$lib/views/MarketplaceUpdates.svelte';
   import Studio from '$lib/views/Studio.svelte';
   import Settings from '$lib/views/Settings.svelte';
   import Setup from '$lib/views/Setup.svelte';
@@ -19,6 +20,7 @@
   import { CircleCheck, CircleAlert } from '@lucide/svelte';
 
   app.load();
+  const desktop = inTauri();
 
   const mq = (q: string) => window.matchMedia(q);
   let systemLight = $state(mq('(prefers-color-scheme: light)').matches);
@@ -57,18 +59,19 @@
   <div class="flex min-h-0 flex-1">
     {#if app.route.name !== 'settings'}<Sidebar {collapsed} />{/if}
     <main class="min-w-0 flex-1 overflow-auto bg-bg">
-      {#if app.route.name === 'discover'}{#if inTauri()}<MarketplaceDiscover />{:else}<Discover />{/if}
+      {#if desktop && (app.route.name === 'discover' || app.route.name === 'mod')}<MarketplaceDiscover />
+      {:else if app.route.name === 'discover'}<Discover />
       {:else if app.route.name === 'mod'}<ModDetails id={app.route.id} />
       {:else if app.route.name === 'installed'}<Installed />
       {:else if app.route.name === 'modSettings'}<ModSettingsPage id={app.route.id} />
-      {:else if app.route.name === 'updates'}<Updates />
+      {:else if app.route.name === 'updates'}{#if desktop}<MarketplaceUpdates />{:else}<Updates />{/if}
       {:else if app.route.name === 'studio'}<Studio />
       {:else if app.route.name === 'settings'}<Settings />
       {/if}
     </main>
   </div>
   <CommandPalette />
-  <AppUpdateDialog />
+  {#if !desktop}<AppUpdateDialog />{/if}
   {#if app.toast}
     <div role="status" class="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg bg-overlay px-3.5 py-2.5 text-[13px] shadow-pop">
       {#if app.toast.err}<CircleAlert class="size-4 text-err" aria-hidden="true" />{:else}<CircleCheck class="size-4 text-ok" aria-hidden="true" />{/if}

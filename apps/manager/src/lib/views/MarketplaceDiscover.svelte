@@ -1,46 +1,58 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { tr } from '$lib/i18n.svelte';
+  import { onMount, tick } from 'svelte';
+  import { tr, type Message } from '$lib/i18n.svelte';
   import { app } from '$lib/app.svelte';
-  import { appendListings, marketplacePage, searchListings, type MarketplaceListing } from '$lib/marketplace';
+  import { appendListings, marketplaceError, marketplacePage, searchListings, type MarketplaceListing } from '$lib/marketplace';
   import { Button } from '$lib/components/ui/button';
+  import MarketplaceMod from './MarketplaceMod.svelte';
   import { RefreshCw, Search } from '@lucide/svelte';
 
   let listings = $state<MarketplaceListing[]>([]);
   let nextOffset = $state<number | null>(null);
   let busy = $state(true);
-  let error = $state<'unsupported' | 'unavailable' | null>(null);
+  let error = $state<Message | null>(null);
+  let retryOffset = 0;
   let query = $state('');
   let disposed = false;
-  let search: HTMLInputElement;
+  let search = $state<HTMLInputElement>();
+  const detailId = $derived(app.route.name === 'mod' ? app.route.id : undefined);
   const visible = $derived.by(() => {
     const matches = searchListings(listings, query);
     return app.prefs.defaultSort === 'name' ? matches.sort((a, b) => a.name.localeCompare(b.name, app.prefs.lang)) : matches;
   });
 
-  async function load(refresh: boolean) {
-    const offset = refresh ? 0 : nextOffset;
-    if (offset === null) return;
+  async function load(offset: number) {
     busy = true;
     error = null;
-    if (refresh) { listings = []; nextOffset = null; }
     try {
       const page = await marketplacePage(offset);
       if (!disposed) {
-        listings = appendListings(listings, page.listings);
+        listings = offset === 0 ? page.listings : appendListings(listings, page.listings);
         nextOffset = page.nextOffset;
       }
     } catch (reason) {
-      if (!disposed) error = reason === 'unsupported' ? 'unsupported' : 'unavailable';
+      if (!disposed) {
+        retryOffset = offset;
+        error = marketplaceError(reason);
+      }
     } finally {
       if (!disposed) busy = false;
     }
   }
 
-  onMount(() => { void load(true); return () => { disposed = true; }; });
+  onMount(() => {
+    void load(0);
+    return () => { disposed = true; };
+  });
+
+  async function back(id: string) {
+    app.go({ name: 'discover' });
+    await tick();
+    (document.getElementById(`listing-${id}`) ?? search)?.focus();
+  }
 
   function onKey(event: KeyboardEvent) {
-    if (event.key === '/' && !(event.target as HTMLElement)?.closest('input, textarea, [contenteditable]')
+    if (!detailId && event.key === '/' && !(event.target as HTMLElement)?.closest('input, textarea, [contenteditable]')
         && !app.paletteOpen) {
       event.preventDefault();
       search?.focus();
@@ -50,13 +62,16 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#if detailId}
+  {#key detailId}<MarketplaceMod id={detailId} onBack={back} />{/key}
+{:else}
 <div class="mx-auto flex max-w-[1180px] flex-col gap-6 p-6">
   <header class="flex flex-wrap items-start justify-between gap-4">
     <div>
       <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em]">{tr('nav.discover')}</h1>
       <p class="text-text-2">{tr('marketplace.description')}</p>
     </div>
-    <Button variant="outline" onclick={() => load(true)} disabled={busy}>
+    <Button variant="outline" onclick={() => load(0)} disabled={busy}>
       <RefreshCw class="size-4" aria-hidden="true" />{tr('marketplace.refresh')}
     </Button>
   </header>
@@ -78,42 +93,38 @@
     <h2 id="marketplace-results" class="font-semibold">{tr('marketplace.listings')}</h2>
     <p role="status" aria-live="polite" class="text-text-2">
       {#if busy}{tr('marketplace.loading')}
-      {:else if error}{tr(error === 'unsupported' ? 'marketplace.unsupported' : 'marketplace.unavailable')}
+      {:else if error}{tr(error)}
       {:else if listings.length === 0}{tr('marketplace.empty')}
       {:else if visible.length === 0}{tr('marketplace.noMatches')}
       {:else}{tr('marketplace.loadedCount', { count: visible.length })}
       {/if}
     </p>
     {#if error}
-      <div><Button variant="outline" disabled={busy} onclick={() => load(listings.length === 0)}>{tr('marketplace.retry')}</Button></div>
+      <div><Button variant="outline" disabled={busy} onclick={() => load(retryOffset)}>{tr('marketplace.retry')}</Button></div>
     {/if}
     {#if visible.length > 0}
       <ul class="flex flex-col divide-y divide-line overflow-hidden rounded-lg border border-line bg-raised">
         {#each visible as listing (listing.id)}
           <li class="min-w-0 p-4">
             <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 class="min-w-0 break-words font-semibold">{listing.name}</h3>
+              <h3 class="min-w-0 break-words font-semibold">
+                <button id="listing-{listing.id}" class="text-left text-accent-text hover:underline"
+                  onclick={() => app.go({ name: 'mod', id: listing.id })}>{listing.name}</button>
+              </h3>
               <span class="text-[12px] text-text-2">{listing.category}</span>
             </div>
             {#if listing.authors.length > 0}
               <p class="mt-1 break-words text-[12px] text-text-2">{tr('marketplace.authors', { names: listing.authors.map(a => a.name).join(', ') })}</p>
             {/if}
             <p class="mt-2 break-words text-text-2">{listing.summary}</p>
-            <details class="mt-3">
-              <summary class="cursor-pointer text-accent-text">{tr('mod.details')}</summary>
-              <p class="mt-2 whitespace-pre-wrap break-words text-text-2">{listing.description}</p>
-              <dl class="mt-3 grid gap-2 text-[12px]">
-                <div><dt class="font-medium">{tr('marketplace.license')}</dt><dd class="break-words text-text-2">{listing.license}</dd></div>
-                <div><dt class="font-medium">{tr('marketplace.repository')}</dt><dd class="break-all text-text-2">{listing.repository_url}</dd></div>
-                {#if listing.tags.length > 0}<div><dt class="font-medium">{tr('marketplace.tags')}</dt><dd class="break-words text-text-2">{listing.tags.join(', ')}</dd></div>{/if}
-              </dl>
-            </details>
           </li>
         {/each}
       </ul>
     {/if}
     {#if nextOffset !== null && !error}
-      <div class="flex justify-center"><Button variant="outline" disabled={busy} onclick={() => load(false)}>{tr('marketplace.more')}</Button></div>
+      {@const offset = nextOffset}
+      <div class="flex justify-center"><Button variant="outline" disabled={busy} onclick={() => load(offset)}>{tr('marketplace.more')}</Button></div>
     {/if}
   </section>
 </div>
+{/if}

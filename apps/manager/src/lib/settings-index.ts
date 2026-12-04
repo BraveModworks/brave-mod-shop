@@ -40,6 +40,7 @@ const rowTitles: Record<string, Message> = {
   pause: 'settings.pauseBroken',
   pre: 'settings.preRelease',
   freq: 'settings.checkUpdates',
+  'marketplace-updates': 'marketplace.serviceStatus',
   location: 'settings.modStorage',
   space: 'settings.spaceUsed',
   cleanup: 'settings.cleanup',
@@ -85,7 +86,11 @@ export function localizedPage(page: string) {
 }
 
 /** [row id, page, label, extra search words] */
-export const ROWS: [string, string, string, string][] = [
+type SearchRow = [string, string, string, string];
+
+const marketplaceUpdates: SearchRow = ['marketplace-updates', 'updates', 'Marketplace status', 'check signed mod updates'];
+
+export const ROWS: SearchRow[] = [
   ['theme', 'appearance', 'Theme', 'dark light system mode colors'],
   ['density', 'appearance', 'Density', 'compact comfortable spacing rows'],
   ['motion', 'appearance', 'Reduce motion', 'animation transitions accessibility'],
@@ -113,10 +118,11 @@ export const ROWS: [string, string, string, string][] = [
   ['version', 'about', 'App version', 'about license']
 ];
 
-export function searchRows(q: string, extra: [string, string, string, string][] = []) {
+export function searchRows(q: string, desktop = false) {
   const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const t = normalize(q.trim());
   if (!t) return [];
-  return [...ROWS, ...extra].map((row): typeof row => rowTitles[row[0]] ? [row[0], row[1], tr(rowTitles[row[0]]), row[3]] : row)
+  const rows = desktop ? [marketplaceUpdates, ...ROWS.filter(([, page]) => page !== 'updates')] : ROWS;
+  return rows.map((row): typeof row => rowTitles[row[0]] ? [row[0], row[1], tr(rowTitles[row[0]]), row[3]] : row)
     .filter((r) => normalize(`${r[2]} ${r[3]} ${PAGES[r[1]] ? localizedPage(r[1]).join(' ') : ''}`).includes(t));
 }

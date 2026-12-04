@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from catalog_reference import sha
+from catalog_reference import CatalogRefusal, build_index, canonical, parse_index, sha
 from native_package_fixture import pack_reviewed, publish_reviewed
 from test_catalog_reference import CatalogRepository
 from test_trust_reference import hashed_target
@@ -180,6 +180,38 @@ class NativeInstallTests(unittest.TestCase):
         self.install(success=False)
         self.assertEqual(self.state.read_bytes(), initial)
         self.assertEqual(list(self.objects.iterdir()), [])
+
+    def test_exact_tab_group_catalog_install_and_revocation(self):
+        source = Path(__file__).with_name("fixtures") / "tab-groups"
+        self.entry, self.package = pack_reviewed(
+            SDK, source, self.root / "tab-groups.bmsdev", "BMSDEV01")
+        self.id = self.entry["preview"]["manifest"]["id"]
+        self.assertEqual(parse_index(build_index(1, [self.entry]))["entries"], [self.entry])
+
+        missing_groups = copy.deepcopy(self.entry)
+        preview = missing_groups["preview"]
+        preview["manifest"]["capabilities"].remove("ui.tab-groups")
+        missing_groups["review"].update(
+            approvedCapabilities=sorted(preview["manifest"]["capabilities"]),
+            previewSha256=sha(canonical(preview)))
+        with self.assertRaises(CatalogRefusal):
+            build_index(1, [missing_groups])
+        self.publish(entry=missing_groups)
+        self.install(success=False)
+        self.assertEqual(list(self.objects.iterdir()), [])
+
+        self.publish(2)
+        report = self.invoke({"operation": "catalog", "refresh": True})
+        [entry] = report["view"]["snapshot"]["entries"]
+        self.assertEqual(entry["id"], self.id)
+        self.assertEqual(entry["review"]["approvedCapabilities"],
+                         ["ui.layout.rows", "ui.layout.tabs", "ui.tab-groups"])
+        self.assert_package(self.install(), self.package, "1.0.0")
+        self.assert_package(self.invoke(), self.package, "1.0.0")
+
+        self.publish(3, revoked=(sha(self.package),))
+        self.install(success=False)
+        self.assert_package(self.invoke(), self.package, "1.0.0", revoked=True)
 
     def test_upgrade_remove_and_persist_floor_across_restarts(self):
         self.publish()

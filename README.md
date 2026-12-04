@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/BraveModworks/brave-mod-shop/actions/workflows/quality.yml"><img alt="Portable quality gates on main" src="https://github.com/BraveModworks/brave-mod-shop/actions/workflows/quality.yml/badge.svg?branch=main&amp;event=push"></a>
   <a href="docs/roadmap.md"><img alt="Status: developer alpha" src="docs/assets/bravemodworks/badge-alpha.svg"></a>
   <a href="docs/compatibility.md"><img alt="Target platform: Windows x64" src="docs/assets/bravemodworks/badge-windows.svg"></a>
   <a href="LICENSING.md"><img alt="Core license: Apache-2.0" src="docs/assets/bravemodworks/badge-licensing.svg"></a>
@@ -22,9 +23,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Developer preview.** The [marketplace](https://bravemodworks.rrmtools.uk/) is a read-only catalogue preview. The local manager and SDK support unsigned developer bundles and synthetic testing; an unsigned Windows preview installer is built for qualification, not public distribution. Signed installation, native activation, and daily-profile support remain release gates. A separate exact-build native preview does not establish general compatibility or safety. Don't use experimental builds with a personal Brave profile.
-
-This repository is a point-in-time source snapshot. It contains no release binaries and does not run automated builds.
+> **Developer preview.** The [marketplace](https://bravemodworks.rrmtools.uk/) is a read-only catalogue preview. The local manager and SDK support developer bundles and synthetic testing. The Windows preview installer is for qualification. Marketplace installation, native activation and daily-profile support remain pending. Use an isolated Brave profile for experimental browser builds.
 
 ## <img src="docs/assets/bravemodworks/app-icon.png" width="24" alt=""> What we're building
 
@@ -38,8 +37,8 @@ Core tracks the standalone SDK as a Git submodule at [`sdk`](sdk). Clone with
 submodules to get the SDK revision used by core:
 
 ```sh
-git clone --recurse-submodules https://github.com/BraveModworks/brave-mod-shop-source.git
-cd brave-mod-shop-source
+git clone --recurse-submodules https://github.com/BraveModworks/brave-mod-shop.git
+cd brave-mod-shop
 ```
 
 From the repository root, with Rust set up through Rustup, initialize the

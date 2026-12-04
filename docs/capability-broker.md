@@ -129,6 +129,7 @@ The dedicated Windows CI job creates and deletes a uniquely named temporary
 AppContainer profile only on an approved disposable hosted Windows runner.
 GitHub-hosted Windows is the default (`--hosted-ci`). A private same-repository
 workflow can opt into Avrea's fresh Windows Server 2025 VM with `CI_USE_AVREA=true`
+when `CI_WINDOWS_FALLBACK` is set to a value other than `blocked`
 (`--avrea-ci`, fixed `avrea-windows-2025-2-vcpu` label). The mode checks the actual
 CI environment and recognized provider runner identity, never overwrites the
 runner environment, and does not accept persistent Desktop-B workers. The

@@ -4,7 +4,7 @@ mod paths;
 
 use crate::{
     manager_error, metadata, refuse, CatalogUpdate, InstalledCatalogMod, InstalledFloor,
-    OfflineCatalogView, OfflineVerifier, PackageRequest, Result,
+    MarketplacePackages, OfflineCatalogView, OfflineVerifier, PackageRequest, Result,
 };
 use bms_manager::{ManagerError, PreviewManager};
 use serde::{Deserialize, Serialize};
@@ -132,6 +132,43 @@ impl OfflineInstallStore {
         files: BTreeMap<String, Vec<u8>>,
         request: InstallRequest,
     ) -> Result<()> {
+        self.install_with_source(files, request, None).await
+    }
+
+    /// Fetch package bytes from the marketplace after authenticating the
+    /// catalog selection against the pinned test root. This stores a disabled
+    /// package and grants no browser permissions or activation authority.
+    pub async fn install_from_marketplace(
+        &mut self,
+        metadata: BTreeMap<String, Vec<u8>>,
+        request: InstallRequest,
+        marketplace: &MarketplacePackages,
+    ) -> Result<()> {
+        self.install_with_source(metadata, request, Some(marketplace))
+            .await
+    }
+
+    /// Fetch current metadata and install the exact confirmed marketplace
+    /// selection in the disabled test store. The protected root stays local.
+    pub async fn install_marketplace_selection(
+        &mut self,
+        request: InstallRequest,
+        marketplace: &MarketplacePackages,
+    ) -> Result<()> {
+        if !request.confirmed {
+            return Err(refuse("explicit offline installation consent required"));
+        }
+        let metadata = marketplace.catalog_files(&self.verifier.pin).await?;
+        self.install_from_marketplace(metadata, request, marketplace)
+            .await
+    }
+
+    async fn install_with_source(
+        &mut self,
+        files: BTreeMap<String, Vec<u8>>,
+        request: InstallRequest,
+        marketplace: Option<&MarketplacePackages>,
+    ) -> Result<()> {
         if !request.confirmed {
             return Err(refuse("explicit offline installation consent required"));
         }
@@ -152,7 +189,7 @@ impl OfflineInstallStore {
         };
         let verified = self
             .verifier
-            .verify_package(files, &selection, true)
+            .verify_package(files, &selection, true, marketplace)
             .await?;
         self.verifier.catalog_problem = None;
         self.check_packages()?;
@@ -168,6 +205,25 @@ impl OfflineInstallStore {
         files: BTreeMap<String, Vec<u8>>,
     ) -> Result<OfflineCatalogView> {
         self.verifier.refresh_catalog(files).await
+    }
+
+    /// Refresh the reviewed test catalog using the fixed marketplace origin.
+    pub async fn refresh_marketplace_catalog(
+        &mut self,
+        marketplace: &MarketplacePackages,
+    ) -> Result<OfflineCatalogView> {
+        match marketplace.catalog_files(&self.verifier.pin).await {
+            Ok(files) => self.refresh_catalog(files).await,
+            Err(error) => {
+                self.verifier.catalog_problem = Some(error.clone());
+                let view = self.catalog_view();
+                if view.snapshot.is_some() {
+                    Ok(view)
+                } else {
+                    Err(error)
+                }
+            }
+        }
     }
 
     pub fn catalog_view(&mut self) -> OfflineCatalogView {

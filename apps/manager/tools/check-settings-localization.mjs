@@ -31,6 +31,9 @@ for (const [tag, expected] of Object.entries(cases)) {
   assert.ok(searchRows(expected[3]).some(row => row[0] === 'cleanup'), `Localized search failed for ${tag}`);
   assert.ok(searchRows(expected[4]).some(row => row[0] === 'cleanup'), 'Localized image cleanup search failed for ' + tag);
   assert.ok(searchRows(catalog['appearance.theme']).some(row => row[0] === 'theme'));
+  assert.ok(searchRows(catalog['marketplace.serviceStatus'], true).some(row => row[0] === 'marketplace-updates'));
+  assert.ok(searchRows(catalog['settings.updateMode']).some(row => row[0] === 'updmode'));
+  assert.ok(searchRows(catalog['settings.updateMode'], true).every(row => row[0] !== 'updmode'));
   assert.equal(searchRows('   ').length, 0);
   assert.equal(searchRows('unmatchable-123').length, 0);
 }
