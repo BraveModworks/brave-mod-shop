@@ -42,7 +42,9 @@ The script checks that the module embeds the exact declarative bundle, starts
 the fixture with a fresh profile and waits for ordered observations from the
 live browser. The observations cover the second row, count badge, collapse,
 remembered selection, drag and transfer behavior, and stock restoration. The
-JSON report binds these observations to the browser, module and package hashes.
+motion result reports either a completed animation or that the fixture respected
+the Windows motion preference. The JSON report binds the observations to the
+browser, module and package hashes.
 An identity mismatch, launcher failure or timeout fails the smoke test.
 
 Run this using an operator-prepared fixture and independently obtained hashes.

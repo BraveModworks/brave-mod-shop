@@ -87,7 +87,7 @@ $expected = @(
     'live inactive group collapse verified'
     'live remembered member and second row verified'
     'live peer held during native move callback'
-    'live horizontal release animation settled'
+    ,@('live horizontal release animation settled', 'Windows motion preference respected')
     'live same-stack member order verified'
     'live member transfer and source stack dissolution verified'
     'live addition to an existing stack verified'
@@ -97,22 +97,23 @@ $expected = @(
 try {
     $process = Start-Process -FilePath $launcher -WorkingDirectory $root -PassThru
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $matched = 0
+    $matched = @()
     do {
         if ($process.HasExited -and $process.ExitCode -ne 0) { throw 'Fixture launcher failed.' }
         if (Test-Path -LiteralPath $tracePath -PathType Leaf) {
-            $trace = Get-Content -LiteralPath $tracePath
-            $matched = 0
-            foreach ($line in $trace) {
-                if ($line -ceq "stack-sdk test: $($expected[$matched])") { $matched++ }
-                if ($matched -eq $expected.Count) { break }
+            $matched = @()
+            foreach ($line in (Get-Content -LiteralPath $tracePath)) {
+                if (!$line.StartsWith('stack-sdk test: ', [StringComparison]::Ordinal)) { continue }
+                $observation = $line.Substring('stack-sdk test: '.Length)
+                if ($observation -cin @($expected[$matched.Count])) { $matched += $observation }
+                if ($matched.Count -eq $expected.Count) { break }
             }
-            if ($matched -eq $expected.Count) { break }
+            if ($matched.Count -eq $expected.Count) { break }
         }
         Start-Sleep -Milliseconds 500
     } while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds)
 
-    if ($matched -ne $expected.Count) { throw 'Native fixture did not produce the complete ordered observations.' }
+    if ($matched.Count -ne $expected.Count) { throw 'Native fixture did not produce the complete ordered observations.' }
     if (!@(Get-FixtureBrowser).Count) { throw 'The fixture browser exited before stock restoration could be confirmed.' }
 } finally {
     if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id }
@@ -128,6 +129,6 @@ try {
     adapterSha256 = $AdapterSha256.ToLowerInvariant()
     launcherSha256 = $LauncherSha256.ToLowerInvariant()
     packageSha256 = $PackageSha256.ToLowerInvariant()
-    observations = $expected
+    observations = $matched
     activationAuthorized = $false
 } | ConvertTo-Json -Depth 3
