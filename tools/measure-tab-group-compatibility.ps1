@@ -1,0 +1,133 @@
+# Run a reviewed tab-group acceptance fixture in an offline Windows QA guest.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$FixtureRoot,
+    [Parameter(Mandatory)][string]$Package,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$PackageSha256,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$LauncherSha256,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$AdapterSha256,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$BraveSha256,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$ChromeSha256,
+    [Parameter(Mandatory)][ValidatePattern('^\d+(\.\d+){3}$')][string]$BraveBuild,
+    [ValidateRange(60, 300)][int]$TimeoutSeconds = 120
+)
+
+$ErrorActionPreference = 'Stop'
+$guest = Get-CimInstance Win32_ComputerSystem
+if ($guest.Manufacturer -ne 'Microsoft Corporation' -or $guest.Model -ne 'Virtual Machine' -or
+    $env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -or ![Environment]::UserInteractive -or
+    @(Get-NetAdapter | Where-Object Status -eq 'Up').Count -ne 0) {
+    throw 'Use an interactive, offline Windows x64 Hyper-V guest.'
+}
+
+function Get-RegularLocalItem([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.FullName -notmatch '^[A-Za-z]:\\') { throw 'Expected a local drive.' }
+    for ($parent = $item; $parent; $parent = Get-Item -LiteralPath $parentPath -Force) {
+        if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'The qualification fixture cannot use redirected paths.'
+        }
+        $parentPath = [IO.Path]::GetDirectoryName($parent.FullName)
+        if (!$parentPath) { break }
+    }
+    return $item
+}
+
+function Assert-Fingerprint([string]$Path, [string]$Expected) {
+    $file = Get-RegularLocalItem $Path
+    if ($file.PSIsContainer -or (Get-FileHash -LiteralPath $file.FullName).Hash -ne $Expected) {
+        throw "Unexpected fingerprint for $($file.Name)."
+    }
+}
+
+$root = (Get-RegularLocalItem $FixtureRoot).FullName
+$launcher = Join-Path $root 'Brave Stack Tabs Preview.exe'
+$adapter = Join-Path $root 'native-module.dll'
+$application = Join-Path $root 'application'
+$brave = Join-Path $application 'brave.exe'
+$testImage = Join-Path $application 'StackTabsBraveTest.exe'
+$chrome = Join-Path $application "$BraveBuild\chrome.dll"
+Assert-Fingerprint $Package $PackageSha256
+Assert-Fingerprint $launcher $LauncherSha256
+Assert-Fingerprint $adapter $AdapterSha256
+Assert-Fingerprint $brave $BraveSha256
+Assert-Fingerprint $chrome $ChromeSha256
+if (Test-Path -LiteralPath $testImage) { Assert-Fingerprint $testImage $BraveSha256 }
+foreach ($page in 'Alpha.html', 'Beta.html', 'Gamma.html') {
+    if ((Get-RegularLocalItem (Join-Path $root $page)).PSIsContainer) {
+        throw 'Expected the reviewed synthetic pages.'
+    }
+}
+
+# Round-trip bytes through a single-byte encoding for an ordinal subsequence search.
+$binary = [Text.Encoding]::GetEncoding(28591)
+$packageBytes = [IO.File]::ReadAllBytes((Get-RegularLocalItem $Package).FullName)
+$adapterBytes = [IO.File]::ReadAllBytes($adapter)
+if ($packageBytes.Length -lt 9 -or $packageBytes.Length -gt 327740 -or
+    [Text.Encoding]::ASCII.GetString($packageBytes, 0, 8) -cne 'BMSDEV01' -or
+    !$binary.GetString($adapterBytes).Contains($binary.GetString($packageBytes))) {
+    throw 'The reviewed adapter must embed the exact declarative bundle.'
+}
+
+function Get-FixtureBrowser {
+    Get-CimInstance Win32_Process -Filter "Name='StackTabsBraveTest.exe' OR Name='brave.exe'" |
+        Where-Object { $_.ExecutablePath -in $brave, $testImage }
+}
+
+$profile = Join-Path $root 'brave-stack-tabs-lab'
+if ((Test-Path -LiteralPath $profile) -or @(Get-FixtureBrowser).Count) {
+    throw 'Use a fresh fixture with no existing profile or browser process.'
+}
+
+$null = New-Item -ItemType Directory -Path $profile
+[IO.File]::WriteAllBytes((Join-Path $profile '.brave-stack-tabs-lab'), [byte[]]@())
+$tracePath = Join-Path $profile 'native-drag-trace.log'
+$expected = @(
+    'live group, second row and count badge verified'
+    'live inactive group collapse verified'
+    'live remembered member and second row verified'
+    'live peer held during native move callback'
+    'live horizontal release animation settled'
+    'live same-stack member order verified'
+    'live member transfer and source stack dissolution verified'
+    'live addition to an existing stack verified'
+    'disable restored stock and retained group membership'
+)
+
+try {
+    $process = Start-Process -FilePath $launcher -WorkingDirectory $root -PassThru
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $matched = 0
+    do {
+        if ($process.HasExited -and $process.ExitCode -ne 0) { throw 'Fixture launcher failed.' }
+        if (Test-Path -LiteralPath $tracePath -PathType Leaf) {
+            $trace = Get-Content -LiteralPath $tracePath
+            $matched = 0
+            foreach ($line in $trace) {
+                if ($line -ceq "stack-sdk test: $($expected[$matched])") { $matched++ }
+                if ($matched -eq $expected.Count) { break }
+            }
+            if ($matched -eq $expected.Count) { break }
+        }
+        Start-Sleep -Milliseconds 500
+    } while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+
+    if ($matched -ne $expected.Count) { throw 'Native fixture did not produce the complete ordered observations.' }
+    if (!@(Get-FixtureBrowser).Count) { throw 'The fixture browser exited before stock restoration could be confirmed.' }
+} finally {
+    if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id }
+    Get-FixtureBrowser | ForEach-Object { Stop-Process -Id $_.ProcessId }
+}
+
+[ordered]@{
+    kind = 'native-tab-group-smoke'
+    osBuild = (Get-CimInstance Win32_OperatingSystem).BuildNumber
+    braveBuild = $BraveBuild
+    braveSha256 = $BraveSha256.ToLowerInvariant()
+    chromeSha256 = $ChromeSha256.ToLowerInvariant()
+    adapterSha256 = $AdapterSha256.ToLowerInvariant()
+    launcherSha256 = $LauncherSha256.ToLowerInvariant()
+    packageSha256 = $PackageSha256.ToLowerInvariant()
+    observations = $expected
+    activationAuthorized = $false
+} | ConvertTo-Json -Depth 3

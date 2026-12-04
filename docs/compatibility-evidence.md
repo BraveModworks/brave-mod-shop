@@ -22,6 +22,34 @@ Record each new qualification against the actual source revision, exact executab
 5. Measure event latency, full-strip flashes, idle wakeups, queue depth and incremental manager/supervisor memory. Collect at least 30 comparable event samples per condition after a documented warm-up, and at least three equal-duration idle runs per condition. Report sample counts, median, P95 (nearest-rank), maximum, units and the sampling method; for counts report totals and observation duration. Record hardware and instrumentation overhead, and compare against the provisional [performance budgets](quality-release.md). A missing measurement is not a pass.
 6. Store sanitized evidence and record pass/fail/not-run for every case. Review exact identities, recovery and the privacy/security gates independently before any native release. Keep the stock fallback available when qualification is incomplete.
 
+### Automated tab-group smoke test
+
+Run `tools/measure-tab-group-compatibility.ps1` from an interactive Windows x64
+Hyper-V guest with its network disconnected. Stage a reviewed automated
+tab-group preview fixture on a guest-local drive. It needs the preview launcher,
+module, matching Brave application files and the three synthetic pages. Use a
+fresh fixture directory without a profile. Obtain the expected SHA-256 values
+for the launcher, module, Brave executable and `chrome.dll` from the trusted
+fixture build and the package digest from the immutable release.
+
+```powershell
+& .\tools\measure-tab-group-compatibility.ps1 -FixtureRoot $fixture -Package $bundle `
+    -PackageSha256 $bundleHash -LauncherSha256 $launcherHash -AdapterSha256 $adapterHash `
+    -BraveSha256 $braveHash -ChromeSha256 $chromeHash -BraveBuild $build
+```
+
+The script checks that the module embeds the exact declarative bundle, starts
+the fixture with a fresh profile and waits for ordered observations from the
+live browser. The observations cover the second row, count badge, collapse,
+remembered selection, drag and transfer behavior, and stock restoration. The
+JSON report binds these observations to the browser, module and package hashes.
+An identity mismatch, launcher failure or timeout fails the smoke test.
+
+Run this using an operator-prepared fixture and independently obtained hashes.
+The smoke result covers the isolated development fixture. The full qualification
+procedure above still covers unsupported builds, crash and recovery, performance,
+and release acceptance.
+
 ### Machine-readable evidence validation
 
 On Windows, run `py -3 -B tools/validate-live-evidence.py path/to/sanitized-record.json --require-live`. The tool accepts schema version 1 and the following fields (see the explicitly synthetic fixture in `tools/test_quality_evidence.py` for the exact structure):
