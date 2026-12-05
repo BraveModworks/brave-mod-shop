@@ -35,7 +35,7 @@ pub(crate) struct Selected {
     pub sha256: String,
     pub length: u64,
     pub format: String,
-    manifest: Value,
+    pub(crate) manifest: Value,
 }
 
 pub(crate) fn id_valid(id: &str) -> bool {

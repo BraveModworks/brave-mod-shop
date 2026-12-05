@@ -5,6 +5,7 @@ mod updates;
 pub use listing::{AuthorClaim, AuthorCompatibility, AuthorListing, AuthorRole, Category};
 pub use updates::{CatalogUpdate, InstalledCatalogMod, UpdateFinding};
 
+use crate::selection::{review::ReviewedProvenance, Selected};
 use crate::{
     digest, refuse, selected_target, selection, strict_json, OfflineVerifier, Result, VerifyError,
 };
@@ -130,7 +131,13 @@ fn manifest_display_fields(manifest: &Value) -> Result<(&str, &str, Vec<String>)
     Ok((name, license, caps))
 }
 
-fn entry(raw: Value, repo: Option<&Repository>, revoked: &[String]) -> Result<CatalogEntry> {
+pub(crate) struct ReviewedTarget {
+    pub(crate) entry: CatalogEntry,
+    pub(crate) selected: Selected,
+    pub(crate) provenance: ReviewedProvenance,
+}
+
+fn entry(raw: Value, repo: Option<&Repository>, revoked: &[String]) -> Result<ReviewedTarget> {
     let parsed = selection::review::parse(raw)?;
     let preview = parsed.preview;
     let (name, license, requested_capabilities) = manifest_display_fields(&preview.manifest)?;
@@ -146,20 +153,24 @@ fn entry(raw: Value, repo: Option<&Repository>, revoked: &[String]) -> Result<Ca
     if let Some(repo) = repo.filter(|_| !revoked) {
         selected_target::check_publisher(repo, &selected)?;
     }
-    Ok(CatalogEntry {
-        id: selected.id,
-        version: selected.version,
-        package_sha256: selected.sha256,
-        name,
-        license,
-        listing,
-        requested_capabilities,
-        review: TestCatalogReview {
-            reviewed_publisher_id: parsed.publisher_id,
-            approved_capabilities: parsed.approved_capabilities,
-            compatibility: TestCompatibility::Unverified,
-            revoked,
+    Ok(ReviewedTarget {
+        entry: CatalogEntry {
+            id: selected.id.clone(),
+            version: selected.version.clone(),
+            package_sha256: selected.sha256.clone(),
+            name,
+            license,
+            listing,
+            requested_capabilities,
+            review: TestCatalogReview {
+                reviewed_publisher_id: parsed.provenance.publisher_id,
+                approved_capabilities: parsed.approved_capabilities,
+                compatibility: TestCompatibility::Unverified,
+                revoked,
+            },
         },
+        selected,
+        provenance: parsed.provenance,
     })
 }
 
@@ -168,6 +179,18 @@ pub(super) fn parse_index(
     repo: Option<&Repository>,
     revoked: &[String],
 ) -> Result<(u64, Vec<CatalogEntry>)> {
+    let (revision, entries) = reviewed_targets(bytes, repo, revoked)?;
+    Ok((
+        revision,
+        entries.into_iter().map(|target| target.entry).collect(),
+    ))
+}
+
+pub(super) fn reviewed_targets(
+    bytes: &[u8],
+    repo: Option<&Repository>,
+    revoked: &[String],
+) -> Result<(u64, Vec<ReviewedTarget>)> {
     let mut raw = strict_json::decode(bytes)?;
     raw.sort_all_objects();
     let canonical = serde_json::to_vec(&raw).map_err(|_| refuse("cannot encode reviewed index"))?;
@@ -188,10 +211,13 @@ pub(super) fn parse_index(
         .as_array_mut()
         .filter(|entries| entries.len() <= 128)
         .ok_or_else(|| refuse("invalid reviewed index entries"))?;
-    let mut projected: Vec<CatalogEntry> = Vec::with_capacity(entries.len());
+    let mut projected: Vec<ReviewedTarget> = Vec::with_capacity(entries.len());
     for raw in std::mem::take(entries) {
         let item = entry(raw, repo, revoked)?;
-        if projected.last().is_some_and(|prior| prior.id >= item.id) {
+        if projected
+            .last()
+            .is_some_and(|prior| prior.entry.id >= item.entry.id)
+        {
             return Err(refuse(
                 "reviewed index identities must be unique and sorted",
             ));
@@ -244,7 +270,11 @@ impl OfflineVerifier {
         if self.last_catalog.is_none() {
             self.catalog_view();
         }
-        self.catalog_problem = self.refresh_inner(files, None, true, None).await.err();
+        self.catalog_problem = self
+            .refresh_inner(files, crate::PackageCheck::None, true, None)
+            .await
+            .and_then(|refresh| refresh.data)
+            .err();
         let view = self.catalog_view();
         match &self.catalog_problem {
             Some(error) if view.snapshot.is_none() => Err(error.clone()),

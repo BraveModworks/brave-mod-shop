@@ -147,6 +147,7 @@ version = "0.1.0"
 dependencies = [
  "bms-sdk",
  "image",
+ "ring",
  "semver",
  "serde",
  "serde_json",
