@@ -112,7 +112,9 @@ jobs:
       - name: Fetch locked SDK dependencies
         run: cargo fetch --manifest-path sdk/Cargo.toml --locked
       - name: Test evidence validation and measurement summaries
-        run: python3 -B tools/test_quality_evidence.py
+        run: |
+          python3 -B tools/test_quality_evidence.py
+          python3 -B tools/test_brave_release_qualification.py
       - name: Install checksum-pinned scanners
         shell: bash
         run: bash tools/install-quality-scanners.sh "$RUNNER_TEMP/quality-scanners"
