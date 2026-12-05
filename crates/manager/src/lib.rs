@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub use grouped_configuration::GroupedPreviewSettings;
+mod exact_preview;
 mod grouped_configuration;
 mod image_settings;
 pub mod preferences;
@@ -685,12 +686,16 @@ impl PreviewManager {
     }
 
     fn load_object(&self, entry: &PreviewEntry) -> Result<ValidatedMod> {
+        self.read_verified_object(entry).map(|(_, package)| package)
+    }
+
+    fn read_verified_object(&self, entry: &PreviewEntry) -> Result<(Vec<u8>, ValidatedMod)> {
         let bytes = read_bounded(&self.object_path(&entry.sha256)?, MAX_BUNDLE)?;
         let (actual, package) = inspect(&bytes)?;
         if &actual != entry {
             return Err(fail("cached developer bundle identity or digest mismatch"));
         }
-        Ok(package)
+        Ok((bytes, package))
     }
 
     fn publish_object(&self, entry: &PreviewEntry, bytes: &[u8]) -> Result<()> {

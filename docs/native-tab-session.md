@@ -68,8 +68,86 @@ and check that another package can select a different policy. Authenticated
 capture/decision tests cover malformed models, direction, replay and
 tampering.
 
-These tests do not start Brave or demonstrate live compatibility. The
-first-party native UI adapter, authenticated OS transport, manager package
-activation, stock restoration and live qualification on multiple exact
-Brave builds remain separate work. The mod contract and public SDK package
-format are unchanged.
+These tests do not start Brave or demonstrate live compatibility. The mod
+contract and public SDK package format are unchanged.
+
+## Opt-in Windows qualification
+
+The `runtime-tab-preview` feature exports the development ABI in
+`native/layout-abi/bms_runtime_tab_v1.h`. A trusted adapter admits a
+runtime-selected, digest-checked package once on its owning UI thread,
+uses that session for row and group decisions, and retires it permanently
+on disable or malformed group captures. The adapter must independently
+verify native restoration. No package is compiled into this mode.
+
+The supervisor's `isolated-tab-preview` feature implements an owned
+disposable-fixture controller, local authenticated pipe, peer image
+measurements, signed launcher/supervisor binding, bounded package transfer,
+and recovery latch. The qualification executable is separate from the
+desktop manager and release builds:
+
+```sh
+cargo build --locked --release -p bms-supervisor --features isolated-tab-preview --example runtime_tab_qualification
+cargo build --locked --release -p bms-native-layout --features runtime-tab-preview
+cargo test --locked -p bms-supervisor --features isolated-tab-preview
+cargo test --locked -p bms-native-layout --features runtime-tab-preview
+```
+
+A clean Windows x64 guest needs the Microsoft Visual C++ x64 runtime if the
+qualification controller imports it. Provision the runtime from verified
+Microsoft media before starting the offline configuration. Windows reports
+a missing DLL as process exit code 0xC0000135 before the controller can
+write a browser trace.
+
+In an interactive offline Windows x64 guest, use
+`tools/measure-tab-group-compatibility.ps1` with its exact browser,
+launcher, adapter and package pins, plus `-RuntimeSupervisor` and
+`-SupervisorSha256`. Use a fresh fixture with reviewed synthetic pages
+and a separately reviewed adapter and supervisor. The script refuses an
+adapter containing the package in runtime mode and requires all nine
+ordered observations and authenticated restoration with the owned job
+drained.
+
+If Windows reports a busy module snapshot, the supervisor repeats the
+full image measurement within the original deadline. Each successful
+measurement requires matching before and after snapshots. A missing,
+different or unreadable image still refuses activation.
+
+The qualification executable creates a short-lived test registry
+from explicitly reviewed pins. It does not provision release trust.
+
+The isolated catalog store can lease exact installed bytes after a
+separate activation confirmation and a fresh authenticated catalog
+selection. On Windows, the opt-in `bms-catalog-trust/isolated-tab-preview`
+feature connects that lease to the isolated qualification controller through
+`IsolatedPreviewLease::verify_runtime_tab_preview`. The controller receives
+the package bytes, digest and expiry from the verified lease, not from a
+second caller-supplied selection. The lease remains held until shutdown;
+its local trust checkpoint and package bytes are revalidated at lifecycle
+transitions and while the pipe or observation loop is pending. Expiry,
+clock rollback or a failed guard retires the owned session. A failed drain
+is an error and does not clear recovery.
+
+For an offline, operator-prepared qualification fixture:
+
+```sh
+cargo run --locked -p bms-catalog-trust --features isolated-tab-preview --example catalog_runtime_tab_qualification -- <trusted-config.json> <offline-mirror.json> --approve-exact-preview
+```
+
+The trusted configuration names the dedicated existing test install store,
+independently obtained catalog root, reviewed fixture directory and Brave
+version, executable and launcher SHA-256 pins, signed registry payload and
+signature, independently pinned registry public key, recovery-state
+directory, and the exact separately confirmed catalog selection. The
+optional first-time state initialization is explicit; it does not reset
+existing recovery state. The offline mirror supplies metadata and package
+bytes, not signing authority. No remote revocation polling is performed
+during this offline lease: known authenticated revocations and the signed
+expiry are enforced locally.
+
+This example remains a qualification caller, not an installer or desktop
+enable command. A lease is not native activation authority. Connecting the
+desktop install/enable lifecycle to a qualified controller, production
+trust provisioning and qualification of multiple exact browser builds
+remain release gates. Ordinary profiles and unsupported builds must not
+be modified.

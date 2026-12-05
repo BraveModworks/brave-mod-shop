@@ -1,0 +1,208 @@
+//! Offline, explicitly pinned development fixture. The fresh signing key
+//! is local to this run; it is not a release or production trust root.
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+mod qualification {
+    use bms_broker::native_command_runtime::Scope;
+    use bms_supervisor::{HostStore, RuntimeTabPreview, SIGNING_DOMAIN};
+    use ring::{
+        digest::{digest, SHA256},
+        rand::SystemRandom,
+        signature::{Ed25519KeyPair, KeyPair},
+    };
+    use serde_json::json;
+    use std::{
+        fs,
+        io::{self, Read},
+        path::{Path, PathBuf},
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    fn hash(text: &str) -> io::Result<[u8; 32]> {
+        if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(io::Error::other("expected SHA-256 hexadecimal pin"));
+        }
+        let mut result = [0; 32];
+        for (index, byte) in result.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
+                .map_err(io::Error::other)?;
+        }
+        Ok(result)
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        use std::fmt::Write;
+        bytes
+            .iter()
+            .fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
+                write!(&mut out, "{byte:02X}").expect("writing to String");
+                out
+            })
+    }
+
+    fn checked_bytes(path: &Path, limit: u64, expected: [u8; 32]) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        fs::File::open(path)?
+            .take(limit + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.is_empty()
+            || bytes.len() as u64 > limit
+            || digest(&SHA256, &bytes).as_ref() != expected
+        {
+            return Err(io::Error::other(
+                "qualification input differs from its reviewed pin",
+            ));
+        }
+        Ok(bytes)
+    }
+
+    struct Inputs {
+        root: PathBuf,
+        version: String,
+        package: Vec<u8>,
+        package_pin: [u8; 32],
+        launcher_pin: [u8; 32],
+        adapter_pin: [u8; 32],
+        brave_pin: [u8; 32],
+        chrome_pin: [u8; 32],
+        supervisor_pin: [u8; 32],
+        state: PathBuf,
+    }
+
+    impl Inputs {
+        fn read() -> io::Result<Self> {
+            let args: Vec<_> = std::env::args_os().skip(1).collect();
+            if args.len() != 10 {
+                return Err(io::Error::other("usage: runtime_tab_qualification <fixture-dir> <Brave-version> <package> <package-sha256> <launcher-sha256> <adapter-sha256> <brave-sha256> <chrome-sha256> <supervisor-sha256> <new-state-dir>"));
+            }
+            let text = |index: usize| {
+                args[index]
+                    .to_str()
+                    .ok_or_else(|| io::Error::other("expected ASCII version or pin"))
+            };
+            let version = text(1)?.to_owned();
+            if version.split('.').count() != 4
+                || version.len() > 32
+                || !version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            {
+                return Err(io::Error::other("invalid Brave version"));
+            }
+            let package_pin = hash(text(3)?)?;
+            let package = checked_bytes(
+                Path::new(&args[2]),
+                bms_supervisor::MAX_TAB_PACKAGE_BYTES as u64,
+                package_pin,
+            )?;
+            Ok(Self {
+                root: PathBuf::from(&args[0]),
+                version,
+                package,
+                package_pin,
+                launcher_pin: hash(text(4)?)?,
+                adapter_pin: hash(text(5)?)?,
+                brave_pin: hash(text(6)?)?,
+                chrome_pin: hash(text(7)?)?,
+                supervisor_pin: hash(text(8)?)?,
+                state: PathBuf::from(&args[9]),
+            })
+        }
+
+        fn registry(&self, now: u64) -> io::Result<Vec<u8>> {
+            let image = bms_compatibility::inspect_file(
+                &self
+                    .root
+                    .join("application")
+                    .join(&self.version)
+                    .join("chrome.dll"),
+            )
+            .map_err(io::Error::other)?;
+            if image.sha256 != hex(&self.chrome_pin) {
+                return Err(io::Error::other("browser image differs from reviewed pin"));
+            }
+            let adapter = checked_bytes(
+                &self.root.join("native-module.dll"),
+                64 * 1024 * 1024,
+                self.adapter_pin,
+            )?;
+            checked_bytes(
+                &std::env::current_exe()?,
+                64 * 1024 * 1024,
+                self.supervisor_pin,
+            )?;
+            serde_json::to_vec(&json!({
+                "schema_version": 1, "sequence": 1,
+                "issued_at_unix": now, "expires_at_unix": now + 300,
+                "adapters": [{
+                    "id": "runtime-tab-qualification", "abi": 1,
+                    "browser": { "machine": image.codeview.machine, "pdb": image.codeview.pdb,
+                        "guid": image.codeview.guid, "age": image.codeview.age,
+                        "size": image.size, "sha256": image.sha256 },
+                    "adapter_size": adapter.len(), "adapter_sha256": hex(&self.adapter_pin),
+                    "supervised_preview": {
+                        "launcher_sha256": hex(&self.launcher_pin),
+                        "supervisor_sha256": hex(&self.supervisor_pin)
+                    }
+                }]
+            }))
+            .map_err(io::Error::other)
+        }
+    }
+
+    pub fn run() -> io::Result<()> {
+        let input = Inputs::read()?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_secs();
+        let payload = input.registry(now)?;
+        let (public, signature) = {
+            let generated = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+                .map_err(|_| io::Error::other("test signing key generation refused"))?;
+            let key = Ed25519KeyPair::from_pkcs8(generated.as_ref())
+                .map_err(|_| io::Error::other("test signing key refused"))?;
+            let public: [u8; 32] = key.public_key().as_ref().try_into().unwrap();
+            let mut message = SIGNING_DOMAIN.to_vec();
+            message.extend_from_slice(&payload);
+            (public, key.sign(&message))
+        };
+        drop(HostStore::initialize_new(&input.state, public).map_err(io::Error::other)?);
+        let (random, mut unused) = bms_supervisor::generate_material()
+            .map_err(|_| io::Error::other("scope random source unavailable"))?;
+        unused.fill(0);
+        let lifetime = u64::from_le_bytes(random[..8].try_into().unwrap()).max(1);
+        RuntimeTabPreview {
+            fixture_root: &input.root,
+            brave_version: &input.version,
+            brave_sha256: input.brave_pin,
+            launcher_sha256: input.launcher_pin,
+            registry_payload: &payload,
+            registry_signature: signature.as_ref(),
+            trusted_registry_key: public,
+            state_directory: &input.state,
+            package: &input.package,
+            approved_package_digest: input.package_pin,
+            package_expires_at: now + 300,
+            scope: Scope {
+                profile: 1,
+                window: 1,
+                target_generation: lifetime,
+                private: false,
+            },
+        }
+        .verify(Duration::from_secs(180))?;
+        println!("runtime-selected isolated package verified; owned job drained; no production activation authority");
+        Ok(())
+    }
+}
+
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+fn main() -> std::io::Result<()> {
+    qualification::run()
+}
+
+#[cfg(not(all(windows, feature = "isolated-tab-preview")))]
+fn main() {
+    eprintln!("This qualification fixture requires Windows and isolated-tab-preview.");
+    std::process::exit(1);
+}

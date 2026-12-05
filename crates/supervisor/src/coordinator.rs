@@ -1,5 +1,5 @@
-//! The durable control-plane coordinator. All native lifecycle acknowledgments
-//! are still simulated. This module never launches or loads a native adapter.
+//! The durable control-plane coordinator. The isolated Windows controller
+//! supplies real acknowledgments only after peer attestation and job drain.
 use crate::{
     Checkpoint, Fallback, HostStore, LaunchMode, Phase, PreviewInput, StateError, Supervisor,
     TransitionError,
@@ -111,6 +111,14 @@ impl Coordinator {
         input: PreviewInput<'_>,
         now: u64,
     ) -> Result<Phase, CoordinatorError> {
+        self.arm_start(input, now)
+    }
+
+    pub(crate) fn arm_start(
+        &mut self,
+        input: PreviewInput<'_>,
+        now: u64,
+    ) -> Result<Phase, CoordinatorError> {
         if self.model.phase() != Phase::Prepared {
             return Err(TransitionError.into());
         }
@@ -126,6 +134,10 @@ impl Coordinator {
     }
 
     pub fn confirm_simulated_start(&mut self, now: u64) -> Result<Phase, CoordinatorError> {
+        self.confirm_start(now)
+    }
+
+    pub(crate) fn confirm_start(&mut self, now: u64) -> Result<Phase, CoordinatorError> {
         if self.model.phase() != Phase::Starting {
             return Err(TransitionError.into());
         }
@@ -174,6 +186,10 @@ impl Coordinator {
     /// Only after a trusted simulated stop acknowledgment may a normal
     /// shutdown clear the pre-start latch. Faults keep the latch armed.
     pub fn confirm_simulated_stop(&mut self) -> Result<Phase, CoordinatorError> {
+        self.confirm_stopped()
+    }
+
+    pub(crate) fn confirm_stopped(&mut self) -> Result<Phase, CoordinatorError> {
         let phase = self.model.confirm_simulated_stop()?;
         if phase == Phase::Idle {
             if let Err(error) = self.store.acknowledge_stopped_recovery() {
