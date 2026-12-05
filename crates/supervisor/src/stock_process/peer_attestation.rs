@@ -8,7 +8,8 @@ use std::{
     mem::size_of,
     os::windows::ffi::OsStringExt,
     path::PathBuf,
-    time::Instant,
+    thread,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{
@@ -52,7 +53,12 @@ fn wide_field(data: &[u16]) -> io::Result<OsString> {
     Ok(OsString::from_wide(&data[..end]))
 }
 
-fn mapped_module(process: HANDLE, filename: &OsStr) -> io::Result<Option<Mapping>> {
+enum ModuleSnapshot {
+    Complete(Option<Mapping>),
+    Busy,
+}
+
+fn mapped_module(process: HANDLE, filename: &OsStr) -> io::Result<ModuleSnapshot> {
     if !live(process) {
         return Err(io::Error::other("attested process exited"));
     }
@@ -65,7 +71,7 @@ fn mapped_module(process: HANDLE, filename: &OsStr) -> io::Result<Option<Mapping
     if raw == INVALID_HANDLE_VALUE {
         let error = io::Error::last_os_error();
         return if transient(&error) && live(process) {
-            Ok(None)
+            Ok(ModuleSnapshot::Busy)
         } else {
             Err(error)
         };
@@ -99,12 +105,68 @@ fn mapped_module(process: HANDLE, filename: &OsStr) -> io::Result<Option<Mapping
         return Err(io::Error::other("attested process exited"));
     }
     if transient(&error) {
-        return Ok(None);
+        return Ok(ModuleSnapshot::Busy);
     }
     if error.raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
         return Err(error);
     }
-    Ok(result)
+    Ok(ModuleSnapshot::Complete(result))
+}
+
+fn attest_between_snapshots(
+    process: HANDLE,
+    pinned: &PinnedFile,
+    deadline: Instant,
+) -> io::Result<bool> {
+    let name = pinned
+        .path()
+        .file_name()
+        .ok_or_else(|| io::Error::other("missing image name"))?;
+    let ModuleSnapshot::Complete(observed) = mapped_module(process, name)? else {
+        return Ok(false);
+    };
+    let observed =
+        observed.ok_or_else(|| io::Error::other("expected executable mapping is missing"))?;
+    pinned.verify_observed(&observed.path)?;
+    pinned.verify_mapping(process, observed.base, deadline)?;
+    let ModuleSnapshot::Complete(after) = mapped_module(process, name)? else {
+        return Ok(false);
+    };
+    if after != Some(observed) {
+        return Err(io::Error::other(
+            "image mapping changed during verification",
+        ));
+    }
+    Ok(true)
+}
+
+/// A busy Windows module list yields no identity observation. Repeat the
+/// complete measurement, including both snapshots, under the original lease.
+fn retry_busy_snapshot(
+    deadline: Instant,
+    mut verify: impl FnMut() -> io::Result<bool>,
+) -> io::Result<()> {
+    const ATTEMPTS: u32 = 3;
+    const RETRY_INTERVAL: Duration = Duration::from_millis(20);
+    for attempt in 1..=ATTEMPTS {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let verified = verify()?;
+        if Instant::now() >= deadline {
+            break;
+        }
+        if verified {
+            return Ok(());
+        }
+        if attempt < ATTEMPTS {
+            thread::sleep(RETRY_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "image mapping verification deadline or snapshot retry limit reached",
+    ))
 }
 
 fn verify_program_mapping(
@@ -112,20 +174,9 @@ fn verify_program_mapping(
     pinned: &PinnedFile,
     deadline: Instant,
 ) -> io::Result<()> {
-    let name = pinned
-        .path()
-        .file_name()
-        .ok_or_else(|| io::Error::other("missing image name"))?;
-    let observed = mapped_module(process, name)?
-        .ok_or_else(|| io::Error::other("expected executable mapping is missing"))?;
-    pinned.verify_observed(&observed.path)?;
-    pinned.verify_mapping(process, observed.base, deadline)?;
-    if mapped_module(process, name)? != Some(observed) || Instant::now() >= deadline {
-        return Err(io::Error::other(
-            "image mapping changed during verification",
-        ));
-    }
-    Ok(())
+    retry_busy_snapshot(deadline, || {
+        attest_between_snapshots(process, pinned, deadline)
+    })
 }
 
 pub(crate) struct PeerProcess {
@@ -205,4 +256,52 @@ pub(super) fn attest_browser(
         return Err(io::Error::other("owned preview peer exited"));
     }
     exe.verify_observed(&process_image_path(handle)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_only_busy_snapshots_and_requires_complete_verification() {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut attempts = 0;
+        retry_busy_snapshot(deadline, || {
+            attempts += 1;
+            Ok(attempts == 2)
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+
+        let error = retry_busy_snapshot(deadline, || {
+            attempts += 1;
+            Err(io::Error::other(
+                "image mapping changed during verification",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(attempts, 3);
+        assert_eq!(
+            error.to_string(),
+            "image mapping changed during verification"
+        );
+    }
+
+    #[test]
+    fn bounds_snapshot_retries_and_respects_the_original_deadline() {
+        let mut attempts = 0;
+        let error = retry_busy_snapshot(Instant::now() + Duration::from_secs(2), || {
+            attempts += 1;
+            Ok(false)
+        })
+        .unwrap_err();
+        assert_eq!(attempts, 3);
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+
+        let error = retry_busy_snapshot(Instant::now(), || {
+            panic!("must not verify an expired lease")
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
 }

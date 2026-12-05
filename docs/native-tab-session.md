@@ -106,7 +106,14 @@ launcher, adapter and package pins, plus `-RuntimeSupervisor` and
 and a separately reviewed adapter and supervisor. The script refuses an
 adapter containing the package in runtime mode and requires all nine
 ordered observations and authenticated restoration with the owned job
-drained. The qualification executable creates a short-lived test registry
+drained.
+
+If Windows reports a busy module snapshot, the supervisor repeats the
+full image measurement within the original deadline. Each successful
+measurement requires matching before and after snapshots. A missing,
+different or unreadable image still refuses activation.
+
+The qualification executable creates a short-lived test registry
 from explicitly reviewed pins. It does not provision release trust.
 
 The isolated catalog store can lease exact installed bytes after a
