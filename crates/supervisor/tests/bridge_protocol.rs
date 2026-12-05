@@ -1,4 +1,7 @@
-use bms_supervisor::{generate_material, BridgeEndpoint, Control, ProtocolError, Role, FRAME_LEN};
+use bms_broker::tab_group_values::{Decision, Frame, Item, CAPTURE_BYTES, DECISION_BYTES};
+use bms_supervisor::{
+    generate_material, BridgeEndpoint, BridgeMessage, Control, ProtocolError, Role, FRAME_LEN,
+};
 use ring::hmac;
 
 const SESSION: [u8; 16] = [17; 16];
@@ -113,6 +116,7 @@ fn invalid_lengths_close_endpoint() {
         Err(ProtocolError::BadLength)
     );
 }
+
 #[test]
 fn wrong_send_direction_and_explicit_close_are_terminal() {
     let (mut host, mut adapter) = pair();
@@ -123,4 +127,66 @@ fn wrong_send_direction_and_explicit_close_are_terminal() {
     assert_eq!(host.encode(Control::Ping), Err(ProtocolError::Closed));
     adapter.close();
     assert_eq!(adapter.encode(Control::Ready), Err(ProtocolError::Closed));
+}
+
+#[test]
+fn tab_group_frame_authenticates_the_whole_model_and_shares_control_sequence() {
+    let (mut host, mut adapter) = pair();
+    let capture = Frame {
+        version: 1,
+        event: 5,
+        lifetime: 8,
+        revision: 1,
+        at_ms: 37,
+        flags: 3,
+        count: 2,
+        group_count: 0,
+        active: 1,
+        subject: 1,
+        target: 2,
+        hit: 1,
+        remembered: 0,
+        tabs: [Item::default(); 128],
+        groups: [Item::default(); 128],
+    };
+    let ready = adapter.encode(Control::Ready).unwrap();
+    let packet = adapter
+        .encode_message(BridgeMessage::Capture(Box::new(capture)))
+        .unwrap();
+    assert_eq!(packet.len(), FRAME_LEN + CAPTURE_BYTES);
+    assert_eq!(host.decode(&ready), Ok(Control::Ready));
+    assert!(
+        matches!(host.decode_message(&packet), Ok(BridgeMessage::Capture(frame)) if *frame == capture)
+    );
+    let expected = Decision::effect(3, 0, 0, 0);
+    let reply = host
+        .encode_message(BridgeMessage::Decision(expected))
+        .unwrap();
+    assert_eq!(reply.len(), FRAME_LEN + DECISION_BYTES);
+    assert!(
+        matches!(adapter.decode_message(&reply), Ok(BridgeMessage::Decision(value)) if value == expected)
+    );
+    assert!(matches!(
+        host.decode_message(&packet),
+        Err(ProtocolError::WrongSequence)
+    ));
+    assert!(host.is_closed());
+
+    for offset in [32, 63, FRAME_LEN + CAPTURE_BYTES - 1] {
+        let (mut host, _) = pair();
+        host.decode(&ready).unwrap();
+        let mut modified = packet.clone();
+        modified[offset] ^= 1;
+        assert!(matches!(
+            host.decode_message(&modified),
+            Err(ProtocolError::BadAuthentication)
+        ));
+        assert!(host.is_closed());
+    }
+
+    let (mut host, _) = pair();
+    assert!(matches!(
+        host.encode_message(BridgeMessage::Capture(Box::new(capture))),
+        Err(ProtocolError::WrongDirection)
+    ));
 }

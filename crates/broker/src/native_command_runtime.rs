@@ -110,7 +110,7 @@ pub struct CommandRuntime {
     state: State,
 }
 
-fn approved_package(
+pub(super) fn approved_package(
     bytes: &[u8],
     approved_digest: Option<[u8; 32]>,
 ) -> Result<ValidatedMod, RuntimeError> {

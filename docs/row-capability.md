@@ -142,3 +142,8 @@ by package order. This integration is tested with synthetic native targets,
 not with a real Brave window or signed package.
 
 For cross-repository offline tests, build `cargo build --locked -p bms-broker --example declared_row_fixture`. Run the fixture with a verified unsigned developer bundle path and a bounded JSON array of synthetic row models on stdin. It returns each row assignment and verifies stock restoration after revoke. It never starts Brave.
+
+The [runtime-selected tab policy session](native-tab-session.md) combines
+the SDK row planner and tab-group decisions for one approved package and
+native scope. It is a trusted host development interface, not live browser
+activation. Packages do not need to be embedded in the adapter.

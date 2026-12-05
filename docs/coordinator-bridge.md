@@ -2,8 +2,9 @@
 
 Development-only. The coordinator owns the local trust store and the simulated
 supervisor together. The control protocol and synthetic pipe example exchange
-no browsing data and expose no native operations, shell commands or general
-message payloads. No mod activation or actual Brave bridge is implemented.
+no browsing data and expose no shell commands or general message payloads.
+The host can also evaluate authenticated tab-group captures against an approved
+package. No mod activation or actual Brave bridge is implemented.
 
 ## Transition ordering
 
@@ -33,7 +34,7 @@ attacker who can restore an old snapshot. No new production keys are shipped.
 
 ## Bridge control protocol v1
 
-Every frame is exactly 64 bytes. Byte offsets are zero-based:
+Every control frame is exactly 64 bytes. Byte offsets are zero-based:
 
 | Bytes | Meaning |
 | --- | --- |
@@ -53,6 +54,26 @@ session, version, direction, control or sequence permanently closes the
 endpoint; no unauthenticated fallback or sequence reset is available.
 Fresh random session ID and 256-bit MAC key come from the OS RNG. A
 connection is ordered and never reuses session material across reconnects.
+
+The development tab-group extension uses the same header and sequence with
+message kind 7 (adapter capture, 3,136-byte payload) or 8 (host decision,
+16-byte payload). Payload fields are fixed-width little-endian values;
+the HMAC-SHA256 covers the complete header and payload. The tag is the final
+32 bytes. Old control-only peers must not receive the extension. The
+controller must select a compatible, independently qualified peer.
+The host's [tab policy session](native-tab-session.md) admits the exact
+package outside the protocol and retires on malformed input, disconnect
+or revocation. An initial authenticated ready capture yields the package's
+drag presentation preferences. READY is model-free (all payload fields,
+including the revision, are zero except the version, event and lifetime).
+An explicit CANCEL is also model-free but may carry a revision. A drag
+or drop with no hit uses zero hit and target fields, a known source and
+a valid fresh model; it clears dwell without retiring the session.
+Invalid encodings or models cannot masquerade as cancellation.
+Callbacks before ready and duplicate ready captures are refused.
+DISABLE is terminal after header validation, independent of model state.
+An authenticated restore response is not evidence that the native views
+have actually been restored.
 
 This authenticates possession of a session key; it is not peer process
 identity attestation, confidentiality or authorization of browser operations.
