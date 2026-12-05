@@ -1,9 +1,15 @@
 //! Bounded metadata profile for the offline verifier. Authentication remains
 //! exclusively the responsibility of the upstream TUF implementation.
+use crate::mirror;
 use crate::{digest, refuse, strict_json, valid_digest, Result};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
-use tough::Bytes;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+use tough::{Bytes, ExpirationEnforcement, Limits, Repository, RepositoryLoader};
+use url::Url;
 
 pub(crate) const MAX_METADATA: usize = 1024 * 1024;
 pub(crate) const MAX_ROLES: usize = 16;
@@ -220,4 +226,57 @@ pub(crate) fn check_fetch(name: &str, bytes: &[u8], files: &BTreeMap<String, Byt
 
 pub(crate) fn is_root_request(name: &str) -> bool {
     matches!(parse_name(name), Ok(("root", Some(_))))
+}
+
+pub(crate) async fn load(
+    root: &[u8],
+    directory: &Path,
+    mirror: mirror::Mirror,
+) -> Result<Repository> {
+    let url = |suffix: &str| {
+        Url::parse(&format!("{}{suffix}/", mirror::ORIGIN))
+            .map_err(|_| refuse("invalid fixed verifier origin"))
+    };
+    let limits = Limits {
+        max_root_size: MAX_METADATA as u64,
+        max_timestamp_size: MAX_METADATA as u64,
+        max_snapshot_size: MAX_METADATA as u64,
+        max_targets_size: MAX_METADATA as u64,
+        max_root_updates: MAX_ROOT_UPDATES,
+    };
+    RepositoryLoader::new(&root, url("metadata")?, url("targets")?)
+        .transport(mirror)
+        .limits(limits)
+        .datastore(directory)
+        .expiration_enforcement(ExpirationEnforcement::Safe)
+        .load()
+        .await
+        .map_err(|_| refuse("TUF metadata verification failed"))
+}
+
+pub(crate) fn check_repository(repo: &Repository) -> Result<Timestamp> {
+    let now = Timestamp::now();
+    let mut expiry = repo
+        .root()
+        .signed
+        .expires
+        .min(repo.timestamp().signed.expires)
+        .min(repo.snapshot().signed.expires)
+        .min(repo.targets().signed.expires);
+    if !repo.root().signed.consistent_snapshot || expiry <= now {
+        return Err(refuse("expired or unsupported authenticated repository"));
+    }
+    if let Some(delegations) = &repo.targets().signed.delegations {
+        for role in &delegations.roles {
+            let loaded = role
+                .targets
+                .as_ref()
+                .ok_or_else(|| refuse("delegated role was not authenticated"))?;
+            if loaded.signed.expires <= now || loaded.signed.delegations.is_some() {
+                return Err(refuse("expired or unsupported delegated role"));
+            }
+            expiry = expiry.min(loaded.signed.expires);
+        }
+    }
+    Ok(expiry)
 }

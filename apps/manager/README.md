@@ -2,7 +2,12 @@
 
 The Windows UI and accessibility prototype for the local manager (#7), built with Tauri 2 (Rust) and Svelte 5 + TypeScript, Vite, Tailwind 4, shadcn-svelte and Lucide. It covers Discover, mod details, Installed, Updates, Settings and Developer Studio.
 
-Unsigned developer previews run through `bms-manager` and `bms-sdk` in the synthetic SDK host. The app never launches Brave, opens a profile, installs or trusts a package, or activates anything natively. Screens whose backend doesn't exist yet run on placeholder data. They're marked **Sample** or **Not connected**, with the tracking issue number.
+Unsigned developer previews run through `bms-manager` and `bms-sdk` in the synthetic SDK host. The standard app never launches Brave, opens a profile, installs or trusts a signed package, or activates anything natively. Screens whose backend doesn't exist yet run on placeholder data. They're marked **Sample** or **Not connected**, with the tracking issue number.
+
+An opt-in native QA build can install signed **test-only** packages in a
+separate disabled store. The standard manager and shipping setup retain
+discovery-only catalog behavior and expose no signed installation or
+activation controls. See [signed test qualification](#signed-test-qualification).
 
 ## Run it
 
@@ -28,6 +33,44 @@ From `apps/manager`, after `npm ci`, run `./scripts/package-windows.ps1` to
 build the Windows x64 setup EXE. The script prints the setup path. Use a
 standard-user Windows VM with WebView2 for the
 [setup acceptance checklist](../../docs/private-alpha-acceptance.md).
+
+## Signed test qualification
+
+Use only a disposable QA host and an independently provisioned test root.
+The host operator must supply the trusted root's exact SHA-256 from the
+independent provisioning channel, not from the mirror or a catalog listing.
+Choose absolute paths to a new empty directory named `signed-test-store`,
+the root file, and the offline mirror directory. Keep them separate.
+The mirror contains the raw `metadata/` and `targets/` tree with the
+consistent-snapshot filenames described in
+[the native verifier contract](../../docs/native-tuf-verifier.md).
+
+From the repository root, build with the opt-in feature and launch one
+operation. The following PowerShell variables stand for the operator's
+independently verified paths and exact lowercase digests.
+
+```powershell
+cargo run --locked --manifest-path apps/manager/src-tauri/Cargo.toml --features signed-test-qualification -- --signed-test-qualification init $store $rootFile $rootSha256 $mirror
+cargo run --locked --manifest-path apps/manager/src-tauri/Cargo.toml --features signed-test-qualification -- --signed-test-qualification install $store $rootFile $rootSha256 $mirror $modId $indexSha256 $packageSha256
+cargo run --locked --manifest-path apps/manager/src-tauri/Cargo.toml --features signed-test-qualification -- --signed-test-qualification status $store $rootFile $rootSha256 $mirror
+cargo run --locked --manifest-path apps/manager/src-tauri/Cargo.toml --features signed-test-qualification -- --signed-test-qualification remove $store $rootFile $rootSha256 $mirror $modId $packageSha256
+```
+
+Initialization is explicit and refuses a nonempty directory. Install
+authenticates the exact signed index and package bytes before the native
+dialog displays the ID, version, SHA-256, index digest and requested
+capabilities. After confirmation the mirror is read again and verified.
+Refusal, expiration, changed selection or learned revocation blocks install.
+Removal checks the exact indexed package and its index revision; it also
+allows removal of known-revoked packages. Status shows cached inventory and
+known revocations, not current online availability. Every package stays
+disabled and removal retains the durable version/digest floor.
+
+This QA mode uses the native dialog and prints a JSON status; it has no
+webview, no browser launch or profile access, and no public UI controls.
+The English qualification prompts follow the existing native diagnostics
+convention. It does not accept a root or a confirmation boolean from a
+webview. Do not package or distribute this feature in production.
 
 ## Checks
 

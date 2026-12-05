@@ -4,6 +4,7 @@
 
 mod cache;
 mod catalog;
+mod complete_catalog;
 mod install;
 mod marketplace;
 mod metadata;
@@ -18,22 +19,24 @@ pub use catalog::{
     CatalogSnapshot, CatalogStatus, CatalogUpdate, Category, InstalledCatalogMod,
     OfflineCatalogView, TestCatalogReview, TestCompatibility, UpdateFinding,
 };
+pub use complete_catalog::{
+    AuthenticatedRevocations, CompleteCatalogRefresh, VerifiedCatalogEntry, VerifiedTestCatalog,
+};
 #[cfg(all(windows, feature = "isolated-tab-preview"))]
 pub use install::RuntimeTabFixture;
 pub use install::{
-    InstallRequest, InstallStoreStatus, IsolatedPreviewLease, OfflineInstallStore,
-    PreviewLeaseRequest, RemoveRequest, StoredTestPackage,
+    InstallRequest, InstallReview, InstallStoreStatus, IsolatedPreviewLease, OfflineInstallStore,
+    PackageReview, PreviewLeaseRequest, RemovalReview, RemoveRequest, StoredTestPackage,
 };
 pub use marketplace::MarketplacePackages;
 pub use selected_target::VerifiedTestPackage;
-pub use selection::{InstalledFloor, PackageRequest};
+pub use selection::{review::ReviewedProvenance, InstalledFloor, PackageRequest};
 
+pub use bms_manager::trust_cache::CacheBinding;
 use bms_manager::trust_cache::TrustCache;
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, path::Path};
-use tough::{ExpirationEnforcement, Limits, Repository, RepositoryLoader};
-use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyError(&'static str);
@@ -71,9 +74,8 @@ fn manager_error(_: bms_manager::ManagerError) -> VerifyError {
 /// cached authorization is implied. Do not render or install from this type.
 pub struct AuthenticatedIndex {
     index: targets::Index,
-    root_version: u64,
     cache_revision: u64,
-    revoked_sha256: Vec<String>,
+    revocations: AuthenticatedRevocations,
 }
 
 impl AuthenticatedIndex {
@@ -87,14 +89,37 @@ impl AuthenticatedIndex {
         self.index.revision
     }
     pub fn root_version(&self) -> u64 {
-        self.root_version
+        self.revocations.root_version()
     }
     pub fn cache_revision(&self) -> u64 {
         self.cache_revision
     }
     pub fn revoked_sha256(&self) -> &[String] {
-        &self.revoked_sha256
+        self.revocations.sha256()
     }
+}
+
+enum PackageCheck<'a> {
+    None,
+    Selected(&'a PackageRequest),
+    Complete,
+}
+
+enum VerifiedContents {
+    IndexOnly,
+    Selected(VerifiedTestPackage),
+    Complete(complete_catalog::CatalogData),
+}
+
+struct RefreshData {
+    index: targets::Index,
+    contents: VerifiedContents,
+}
+
+struct Refresh {
+    revocations: AuthenticatedRevocations,
+    cache_revision: u64,
+    data: Result<RefreshData>,
 }
 
 /// Exclusive offline verifier bound to a trusted out-of-band root and a
@@ -134,6 +159,12 @@ impl OfflineVerifier {
         }
     }
 
+    /// Validate the local cache identity and committed checkpoint before a
+    /// refresh. This is a staging correlation token, not current trust.
+    pub fn cache_binding(&self) -> Result<CacheBinding> {
+        self.cache.binding().map_err(manager_error)
+    }
+
     /// Read and authenticate an immutable offline fixture using upstream TUF.
     /// A failed metadata/policy refresh remains blocked for explicit recovery.
     /// Once policy is authenticated, remember it even if the index is absent
@@ -142,9 +173,14 @@ impl OfflineVerifier {
         &mut self,
         files: BTreeMap<String, Vec<u8>>,
     ) -> Result<AuthenticatedIndex> {
-        self.refresh_inner(files, None, false, None)
-            .await
-            .map(|(index, _)| index)
+        let refresh = self
+            .refresh_inner(files, PackageCheck::None, false, None)
+            .await?;
+        Ok(AuthenticatedIndex {
+            index: refresh.data?.index,
+            cache_revision: refresh.cache_revision,
+            revocations: refresh.revocations,
+        })
     }
 
     /// Authenticate the current exact selection and its package bytes in one
@@ -165,48 +201,64 @@ impl OfflineVerifier {
         marketplace: Option<&marketplace::MarketplacePackages>,
     ) -> Result<VerifiedTestPackage> {
         request.validate()?;
-        self.refresh_inner(files, Some(request), persist_catalog, marketplace)
-            .await?
-            .1
-            .ok_or_else(|| refuse("selected package not verified"))
+        let refresh = self
+            .refresh_inner(
+                files,
+                PackageCheck::Selected(request),
+                persist_catalog,
+                marketplace,
+            )
+            .await?;
+        match refresh.data?.contents {
+            VerifiedContents::Selected(package) => Ok(package),
+            _ => Err(refuse("selected package not verified")),
+        }
     }
 
     async fn refresh_inner(
         &mut self,
         files: BTreeMap<String, Vec<u8>>,
-        request: Option<&PackageRequest>,
+        package_check: PackageCheck<'_>,
         persist_catalog: bool,
         marketplace: Option<&marketplace::MarketplacePackages>,
-    ) -> Result<(AuthenticatedIndex, Option<VerifiedTestPackage>)> {
+    ) -> Result<Refresh> {
         let mirror = mirror::Mirror::new(files)?;
         let previous = self.cache.summary().map_err(manager_error)?;
         let initialized = previous.revision > 1;
         let refresh = self.cache.begin_refresh().map_err(manager_error)?;
         let directory = refresh.metadata_dir();
         let prior = cache::Prior::load(&directory, &self.pin, initialized)?;
-        let repo = load(&prior.root, &directory, mirror.clone()).await?;
+        let repo = metadata::load(&prior.root, &directory, mirror.clone()).await?;
         mirror.ensure_healthy()?;
-        check_repository(&repo)?;
+        metadata::check_repository(&repo)?;
         prior.check_after(&directory)?;
         let root_version = repo.root().signed.version.get();
+        let revision = repo.targets().signed.version.get();
         let revoked = targets::revocations(&repo).await?;
         mirror.ensure_healthy()?;
         let mut all_revoked = previous.revoked_sha256;
         all_revoked.extend(revoked.iter().cloned());
+        all_revoked.sort_unstable();
+        all_revoked.dedup();
         let checked: Result<_> = async {
             let index = targets::index(&repo).await?;
             mirror.ensure_healthy()?;
-            let package = if let Some(request) = request {
-                let selected = request.select(&index, &all_revoked)?;
-                Some(selected_target::read(&repo, &mirror, selected, marketplace).await?)
-            } else {
-                None
+            let contents = match package_check {
+                PackageCheck::None => VerifiedContents::IndexOnly,
+                PackageCheck::Selected(request) => {
+                    let selected = request.select(&index, &all_revoked)?;
+                    let package =
+                        selected_target::read(&repo, &mirror, selected, marketplace).await?;
+                    VerifiedContents::Selected(package)
+                }
+                PackageCheck::Complete => VerifiedContents::Complete(
+                    complete_catalog::verify(&repo, &mirror, &index, &all_revoked).await?,
+                ),
             };
             mirror.ensure_healthy()?;
             let record = if persist_catalog {
-                all_revoked.sort_unstable();
                 catalog::parse_index(&index.bytes, Some(&repo), &all_revoked)?;
-                let expiry = check_repository(&repo)?;
+                let expiry = metadata::check_repository(&repo)?;
                 let verified_at = Timestamp::now();
                 if verified_at >= expiry {
                     return Err(refuse("signed catalog metadata expired"));
@@ -215,16 +267,16 @@ impl OfflineVerifier {
                     .map_err(|_| refuse("authenticated index is not UTF-8"))?;
                 Some((text.to_owned(), verified_at.to_string(), expiry.to_string()))
             } else {
-                check_repository(&repo)?;
+                metadata::check_repository(&repo)?;
                 None
             };
-            Ok((index, package, record))
+            Ok((RefreshData { index, contents }, record))
         }
         .await;
         drop(repo);
         prior.check_after(&directory)?;
         let state = match &checked {
-            Ok((_, _, Some((text, verified_at, expires_at)))) => refresh.commit_catalog(
+            Ok((_, Some((text, verified_at, expires_at)))) => refresh.commit_catalog(
                 &revoked,
                 text.clone(),
                 verified_at.clone(),
@@ -233,65 +285,17 @@ impl OfflineVerifier {
             _ => refresh.commit(&revoked),
         }
         .map_err(manager_error)?;
-        // A refused selected package must not erase newly learned revocations.
-        let (index, package, _) = checked?;
-        Ok((
-            AuthenticatedIndex {
-                index,
+        // Return authenticated denials even when the index or a package failed.
+        Ok(Refresh {
+            revocations: AuthenticatedRevocations {
+                revision,
                 root_version,
-                cache_revision: state.revision,
-                revoked_sha256: state.revoked_sha256,
+                root_sha256: digest(&self.pin),
+                binding: state.binding().clone(),
+                sha256: state.revoked_sha256,
             },
-            package,
-        ))
+            cache_revision: state.revision,
+            data: checked.map(|(data, _)| data),
+        })
     }
-}
-
-async fn load(root: &[u8], directory: &Path, mirror: mirror::Mirror) -> Result<Repository> {
-    let url = |suffix: &str| {
-        Url::parse(&format!("{}{suffix}/", mirror::ORIGIN))
-            .map_err(|_| refuse("invalid fixed verifier origin"))
-    };
-    let limits = Limits {
-        max_root_size: metadata::MAX_METADATA as u64,
-        max_timestamp_size: metadata::MAX_METADATA as u64,
-        max_snapshot_size: metadata::MAX_METADATA as u64,
-        max_targets_size: metadata::MAX_METADATA as u64,
-        max_root_updates: metadata::MAX_ROOT_UPDATES,
-    };
-    RepositoryLoader::new(&root, url("metadata")?, url("targets")?)
-        .transport(mirror)
-        .limits(limits)
-        .datastore(directory)
-        .expiration_enforcement(ExpirationEnforcement::Safe)
-        .load()
-        .await
-        .map_err(|_| refuse("TUF metadata verification failed"))
-}
-
-fn check_repository(repo: &Repository) -> Result<Timestamp> {
-    let now = Timestamp::now();
-    let mut expiry = repo
-        .root()
-        .signed
-        .expires
-        .min(repo.timestamp().signed.expires)
-        .min(repo.snapshot().signed.expires)
-        .min(repo.targets().signed.expires);
-    if !repo.root().signed.consistent_snapshot || expiry <= now {
-        return Err(refuse("expired or unsupported authenticated repository"));
-    }
-    if let Some(delegations) = &repo.targets().signed.delegations {
-        for role in &delegations.roles {
-            let loaded = role
-                .targets
-                .as_ref()
-                .ok_or_else(|| refuse("delegated role was not authenticated"))?;
-            if loaded.signed.expires <= now || loaded.signed.delegations.is_some() {
-                return Err(refuse("expired or unsupported delegated role"));
-            }
-            expiry = expiry.min(loaded.signed.expires);
-        }
-    }
-    Ok(expiry)
 }

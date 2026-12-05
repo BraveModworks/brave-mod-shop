@@ -171,10 +171,19 @@ fn require_format(preview: &Preview, review: &Review) -> Result<()> {
     Ok(())
 }
 
+/// The immutable provider identities bound to a synthetic review record.
+pub struct ReviewedProvenance {
+    pub repository_id: u64,
+    pub publisher_id: u64,
+    pub commit: String,
+    pub release_id: u64,
+    pub asset_id: u64,
+}
+
 pub(crate) struct ReviewedEntry {
     pub(crate) package_target: String,
     pub(crate) preview: Preview,
-    pub(crate) publisher_id: u64,
+    pub(crate) provenance: ReviewedProvenance,
     pub(crate) approved_capabilities: Vec<String>,
 }
 
@@ -191,7 +200,13 @@ pub(crate) fn parse(raw: Value) -> Result<ReviewedEntry> {
     Ok(ReviewedEntry {
         package_target: entry.package_target,
         preview,
-        publisher_id: entry.review.publisher_id,
+        provenance: ReviewedProvenance {
+            repository_id: entry.review.repository_id,
+            publisher_id: entry.review.publisher_id,
+            commit: entry.review.commit,
+            release_id: entry.review.release_id,
+            asset_id: entry.review.asset_id,
+        },
         approved_capabilities: entry.review.approved_capabilities,
     })
 }

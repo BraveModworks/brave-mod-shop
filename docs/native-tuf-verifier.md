@@ -113,6 +113,37 @@ and bounds the version, ticket and package responses. The verifier checks the
 downloaded length, SHA-256, full manifest and SDK bundle before committing the
 disabled install.
 
+## Complete offline registry input
+
+A trusted offline caller can use `verify_complete_test_catalog` to verify all
+unrevoked entries in one pinned-root refresh. Every package must be present
+in the bounded offline mirror and satisfy the signed listing and review,
+exact delegated publisher scope, length, digest, manifest and SDK checks.
+A signed delegated target absent from the reviewed index must already be
+revoked. Each successful result contains the index revision and digest, root
+version, trusted verification and expiry times, and immutable package bytes
+with their reviewed listing, manifest and provider identities.
+
+The result also returns the authenticated cumulative revocation policy after
+the protected trust checkpoint commits. A valid policy can advance even when
+an index or package fails verification. Consumers can persist these denials
+without accepting partial catalogue data. Compatibility stays unverified and
+the interface grants only offline test trust.
+
+`OfflineVerifier::cache_binding()` validates the protected cache before a
+refresh and returns a read-only `CacheBinding`. Its
+`cache_instance_id()` and `checkpoint_revision()` getters identify the
+local cache and the last committed checkpoint. Both
+`AuthenticatedRevocations` and `VerifiedTestCatalog` expose the same getters
+after a successful durable commit, even if the signed targets version has
+not changed. A policy-only result still carries the committed binding.
+Consumers must match both values before associating independently retained
+policy and catalog data, enforce their own durable monotonic floors and
+expiry, and reject a different instance. This binding is not current
+authorization and does not defend against privileged full-store rollback.
+See [native trust cache](native-trust-cache.md) for identity and legacy-cache
+refusal.
+
 ## Marketplace metadata transport
 
 The qualification host can call `refresh_marketplace_catalog` and
@@ -131,7 +162,13 @@ only follows canonical metadata names and the two fixed target names. A
 missing index still lets the verifier authenticate and retain current
 revocations. HTTPS supplies bytes to the existing pinned-root verifier.
 Qualification still uses the test catalog profile and a disabled install store.
-The desktop UI and production registry require their own integration.
+The optional desktop [native signed test qualification](../apps/manager/README.md#signed-test-qualification)
+uses this same offline store. It verifies exact package bytes before native
+confirmation, checks the unchanged protected trust and installed index
+revisions, and re-verifies current mirror bytes after consent. Removal
+binds confirmation to the installed package index and exact digest, including
+known-revoked packages. Normal desktop discovery, production registry and
+public lifecycle controls remain separate.
 
 The library runs inside the exclusive, durable pending-refresh guard from
 [the trust cache](native-trust-cache.md). It is dropped before the metadata

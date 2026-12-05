@@ -6,6 +6,7 @@
 //! signed catalog client, package installer, or webview IPC endpoint.
 
 mod checkpoint;
+mod identity;
 mod inventory;
 
 use crate::{
@@ -26,6 +27,31 @@ const PENDING: &str = "refresh.pending";
 pub struct TrustCacheSummary {
     pub revision: u64,
     pub revoked_sha256: Vec<String>,
+    binding: CacheBinding,
+}
+
+impl TrustCacheSummary {
+    pub fn binding(&self) -> &CacheBinding {
+        &self.binding
+    }
+}
+
+/// Read-only identity of one validated, durably committed local checkpoint.
+/// This is not a signature, freshness assertion or production authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheBinding {
+    cache_instance_id: String,
+    checkpoint_revision: u64,
+}
+
+impl CacheBinding {
+    pub fn cache_instance_id(&self) -> &str {
+        &self.cache_instance_id
+    }
+
+    pub fn checkpoint_revision(&self) -> u64 {
+        self.checkpoint_revision
+    }
 }
 
 pub struct TrustCache {
@@ -84,7 +110,7 @@ impl TrustCache {
         let lock = lock_store(root, true)?;
         fs::create_dir(root.join(METADATA_DIR))
             .map_err(|_| fail("cannot initialize trust metadata directory"))?;
-        let state = Checkpoint::initial(pin);
+        let state = Checkpoint::initial(pin, identity::initialize(root)?);
         checkpoint::write(root, &state, true)?;
         Ok(Self::from_state(root, lock, state))
     }
@@ -115,6 +141,7 @@ impl TrustCache {
         if state.pin_sha256 != pin {
             return Err(fail("trust cache belongs to a different pinned root"));
         }
+        identity::verify(root, &state.cache_instance_id)?;
         Ok(Self::from_state(root, lock, state))
     }
 
@@ -132,7 +159,7 @@ impl TrustCache {
         if checkpoint::read(&self.root)? != self.state {
             return Err(fail("trust checkpoint changed outside this writer"));
         }
-        Ok(())
+        identity::verify(&self.root, &self.state.cache_instance_id)
     }
 
     fn verify_inventory(&self) -> Result<()> {
@@ -154,10 +181,19 @@ impl TrustCache {
 
     /// Cached integrity and known revocations only; not current authorization.
     pub fn summary(&self) -> Result<TrustCacheSummary> {
-        self.verify_current()?;
         Ok(TrustCacheSummary {
+            binding: self.binding()?,
             revision: self.state.revision,
             revoked_sha256: self.state.revoked_sha256.clone(),
+        })
+    }
+
+    /// Validate the complete current checkpoint before returning its binding.
+    pub fn binding(&self) -> Result<CacheBinding> {
+        self.verify_current()?;
+        Ok(CacheBinding {
+            cache_instance_id: self.state.cache_instance_id.clone(),
+            checkpoint_revision: self.state.revision,
         })
     }
 
