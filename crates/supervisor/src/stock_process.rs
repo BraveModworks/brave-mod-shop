@@ -48,7 +48,9 @@ pub(crate) mod peer_attestation;
 #[cfg(feature = "isolated-tab-preview")]
 mod runtime_tab_preview;
 #[cfg(feature = "isolated-tab-preview")]
-pub use runtime_tab_preview::RuntimeTabPreview;
+pub use runtime_tab_preview::{
+    InteractivePreviewControl, InteractivePreviewState, RuntimeTabPreview,
+};
 
 // Only the owned root's single visible, unowned Chromium window is eligible.
 // Never inspect window titles or send messages to arbitrary desktop windows.

@@ -116,6 +116,42 @@ different or unreadable image still refuses activation.
 The qualification executable creates a short-lived test registry
 from explicitly reviewed pins. It does not provision release trust.
 
+### Operator-controlled isolated session
+
+The supervisor also supports a separately built interactive fixture without
+the automated acceptance driver. The independently signed adapter entry must
+set `supervised_preview.interactive` to true. A binding without this field
+authorizes only the automated qualification mode. Both modes retain the
+same exact-image attestation, package digest, disposable-profile, and
+authenticated restoration requirements.
+
+The trusted host uses `RuntimeTabPreview::run_interactive_with_guard` with
+a one-shot `InteractivePreviewControl`. It can observe the control state and
+request Stop from another thread. Cancellation before activation prevents
+the grant from becoming active. After activation, a Stop request follows the
+authenticated restoration path. Stopped means restoration and owned job
+drain succeeded; a failed check leaves recovery latched and reports Faulted.
+The host reserves time for restoration before the signed or monotonic
+deadline. It never extends the package lease. The scoped readiness trace
+reports an observation from the attested fixture, not an authorization
+source. Missing, retired or automated-fixture observations refuse the
+interactive session.
+
+For manual qualification, build a reviewed interactive adapter against the
+exact example executable and use the same ten independently reviewed
+arguments as the automated example, followed by `--interactive`. Run in an
+offline disposable Windows guest with a real operator console; press Enter
+to request Stop. A normal browser profile is never eligible. The example
+uses only short-lived fixture signing material and has a 180-second upper
+bound. The catalog counterpart,
+`IsolatedPreviewLease::run_interactive_tab_preview`, holds the verified
+installed-package lease and rechecks it throughout the operation.
+
+Interactive controller tests exercise one-shot ownership, cancellation,
+stop state and scope observation rejection. They do not replace manual
+physical input, DPI, cross-window or restoration acceptance on each
+interactive adapter build.
+
 The isolated catalog store can lease exact installed bytes after a
 separate activation confirmation and a fresh authenticated catalog
 selection. On Windows, the opt-in `bms-catalog-trust/isolated-tab-preview`

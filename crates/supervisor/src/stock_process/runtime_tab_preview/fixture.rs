@@ -49,12 +49,7 @@ pub(super) fn await_acceptance(
 }
 
 fn acceptance_signal(trace: &Path) -> io::Result<bool> {
-    checked_regular_file(trace).map_err(io::Error::other)?;
-    let mut log = Vec::new();
-    fs::File::open(trace)?.take(262_145).read_to_end(&mut log)?;
-    if log.len() > 262_144 {
-        return Err(io::Error::other("preview trace exceeds limit"));
-    }
+    let log = read_trace(trace)?;
     for line in log.split(|&byte| byte == b'\n').map(<[u8]>::trim_ascii) {
         if line == b"stack-sdk test: waiting for authenticated stock restoration" {
             // Readiness only; restoration is acknowledged on the attested channel.
@@ -65,4 +60,57 @@ fn acceptance_signal(trace: &Path) -> io::Result<bool> {
         }
     }
     Ok(false)
+}
+
+fn read_trace(trace: &Path) -> io::Result<Vec<u8>> {
+    checked_regular_file(trace).map_err(io::Error::other)?;
+    let mut log = Vec::new();
+    fs::File::open(trace)?.take(262_145).read_to_end(&mut log)?;
+    if log.len() > 262_144 {
+        return Err(io::Error::other("preview trace exceeds limit"));
+    }
+    Ok(log)
+}
+
+pub(super) fn interactive_signal(trace: &Path) -> io::Result<bool> {
+    if !trace.try_exists()? {
+        return Ok(false);
+    }
+    let log = read_trace(trace)?;
+    let mut scoped = false;
+    for line in log.split(|&byte| byte == b'\n').map(<[u8]>::trim_ascii) {
+        if line == b"stack-sdk: scoped runtime ready" {
+            scoped = true;
+        }
+        if line == b"stack-sdk: runtime scope retired" || line.starts_with(b"stack-sdk test:") {
+            return Err(io::Error::other(
+                "interactive runtime retired or automated fixture observed",
+            ));
+        }
+    }
+    Ok(scoped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scope_observation_is_not_a_qualification_or_retirement_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("trace.log");
+        assert!(!interactive_signal(&trace).unwrap());
+        fs::write(&trace, b"standalone: native callbacks installed\n").unwrap();
+        assert!(!interactive_signal(&trace).unwrap());
+        fs::write(&trace, b"stack-sdk: scoped runtime ready\n").unwrap();
+        assert!(interactive_signal(&trace).unwrap());
+        fs::write(
+            &trace,
+            b"stack-sdk: scoped runtime ready\nstack-sdk: runtime scope retired\n",
+        )
+        .unwrap();
+        assert!(interactive_signal(&trace).is_err());
+        fs::write(&trace, b"stack-sdk test: live group\n").unwrap();
+        assert!(interactive_signal(&trace).is_err());
+    }
 }
