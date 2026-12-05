@@ -22,7 +22,7 @@ pub use host_state::{HostStore, StateError};
 pub use lifecycle::{Fallback, LaunchMode, Phase, PreviewInput, Supervisor, TransitionError};
 #[cfg(windows)]
 pub use native_peer_smoke::verify_native_peer_fixture;
-pub use registry::{Checkpoint, RegistryError, VerifiedRegistry, SIGNING_DOMAIN};
+pub use registry::{AdapterArtifact, Checkpoint, RegistryError, VerifiedRegistry, SIGNING_DOMAIN};
 #[cfg(windows)]
 pub use stock_identity::StockImages;
 #[cfg(windows)]

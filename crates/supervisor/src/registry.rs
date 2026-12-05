@@ -123,6 +123,15 @@ impl Adapter {
     }
 }
 
+/// Metadata for an approved artifact. The ID identifies the browser-specific
+/// registry entry. The SHA-256 identifies the reusable artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdapterArtifact<'a> {
+    pub id: &'a str,
+    pub size: u64,
+    pub sha256: &'a str,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PreviewPlan {
     pub(crate) checkpoint: Checkpoint,
@@ -202,6 +211,7 @@ impl VerifiedRegistry {
         self.checkpoint
     }
 
+    /// Count approved browser-to-adapter mappings.
     pub fn adapter_count(&self) -> usize {
         self.wire.adapters.len()
     }
@@ -216,12 +226,13 @@ impl VerifiedRegistry {
         }
     }
 
-    pub(crate) fn plan(
+    /// Look up the artifact approved for the exact browser image in the current
+    /// registry. Preparing a preview still requires the verified artifact bytes.
+    pub fn approved_adapter(
         &self,
         image: &ImageIdentity,
-        adapter_bytes: &[u8],
         now: u64,
-    ) -> Result<PreviewPlan, RegistryError> {
+    ) -> Result<AdapterArtifact<'_>, RegistryError> {
         self.check_time(now)?;
         let entry = self
             .wire
@@ -232,16 +243,30 @@ impl VerifiedRegistry {
         if entry.abi != HOST_ABI {
             return Err(RegistryError::UnsupportedAbi);
         }
-        if adapter_bytes.len() as u64 != entry.adapter_size
-            || digest_hex(adapter_bytes) != entry.adapter_sha256
+        Ok(AdapterArtifact {
+            id: &entry.id,
+            size: entry.adapter_size,
+            sha256: &entry.adapter_sha256,
+        })
+    }
+
+    pub(crate) fn plan(
+        &self,
+        image: &ImageIdentity,
+        adapter_bytes: &[u8],
+        now: u64,
+    ) -> Result<PreviewPlan, RegistryError> {
+        let artifact = self.approved_adapter(image, now)?;
+        if adapter_bytes.len() as u64 != artifact.size
+            || digest_hex(adapter_bytes) != artifact.sha256
         {
             return Err(RegistryError::AdapterMismatch);
         }
         Ok(PreviewPlan {
             checkpoint: self.checkpoint,
-            adapter_id: entry.id.clone(),
-            browser_sha256: entry.browser.sha256.clone(),
-            adapter_sha256: entry.adapter_sha256.clone(),
+            adapter_id: artifact.id.to_owned(),
+            browser_sha256: image.sha256.clone(),
+            adapter_sha256: artifact.sha256.to_owned(),
         })
     }
 }
