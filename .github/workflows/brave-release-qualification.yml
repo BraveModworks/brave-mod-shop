@@ -1,0 +1,47 @@
+name: Brave release qualification intake
+
+on:
+  schedule:
+    - cron: "27 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brave-release-qualification
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check official stable Brave release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B tools/check-brave-release-qualification.py | tee "$RUNNER_TEMP/brave-qualification.json"
+      - name: Report qualification status
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/brave-qualification.json"
+          if [[ -s "$report" ]]; then
+            {
+              echo '## Brave Windows x64 qualification'
+              echo
+              printf 'Build **%s**\n\n' "$(jq -r .windows_x64_build "$report")"
+              printf 'Status **%s**\n\n' "$(jq -r .status "$report")"
+              echo 'Native activation requires independent authorization.'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: brave-release-qualification
+          path: ${{ runner.temp }}/brave-qualification.json
+          retention-days: 7

@@ -22,6 +22,34 @@ Record each new qualification against the actual source revision, exact executab
 5. Measure event latency, full-strip flashes, idle wakeups, queue depth and incremental manager/supervisor memory. Collect at least 30 comparable event samples per condition after a documented warm-up, and at least three equal-duration idle runs per condition. Report sample counts, median, P95 (nearest-rank), maximum, units and the sampling method; for counts report totals and observation duration. Record hardware and instrumentation overhead, and compare against the provisional [performance budgets](quality-release.md). A missing measurement is not a pass.
 6. Store sanitized evidence and record pass/fail/not-run for every case. Review exact identities, recovery and the privacy/security gates independently before any native release. Keep the stock fallback available when qualification is incomplete.
 
+### Brave release qualification intake
+
+The **Brave release qualification intake** workflow checks the official stable
+release daily and on demand. It checks GitHub's verification of the upstream
+release tag, records the Windows x64 build, source commit and SHA-256 of the
+upstream Windows archive, and publishes a JSON report in the run artifacts.
+The check uses public release metadata and requires no project-managed signing
+keys.
+
+Run the same check locally with an authenticated GitHub CLI:
+
+```sh
+python3 -B tools/check-brave-release-qualification.py
+```
+
+For each new build, the report starts at `qualification-required`. Record
+the full live evidence in `native/qualification/windows-x64/<build>.json`
+after a Windows test run. Include the official GitHub release ID, tagged source
+commit, and verified archive digest as `browser.upstream_release_id`,
+`browser.upstream_source_revision`, and `browser.upstream_archive_sha256`.
+Also record the exact browser image and adapter digests. The intake checks that
+the evidence matches this release and that all recorded checks pass, including
+clean stop and stock restoration. Every report has `activation_authorized: false`.
+
+The declarative SDK bundle can be reused across releases when the SDK contract
+is unchanged. Each new Brave image still needs its own qualified host adapter
+and independently verified Windows evidence.
+
 ### Automated tab-group smoke test
 
 Run `tools/measure-tab-group-compatibility.ps1` from an interactive Windows x64
