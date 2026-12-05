@@ -223,6 +223,59 @@ fn local_tamper_after_admission_refuses_package_handoff() {
     assert!(store.status().is_err());
 }
 
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+#[test]
+fn selected_signed_fixture_reaches_real_supervisor_and_tamper_blocks_handoff() {
+    use bms_catalog_trust::RuntimeTabFixture;
+    use std::time::Duration;
+
+    let fixture = TestStore::new();
+    let mut store = fixture.initialize();
+    let first = fixture.rev(1);
+    let rt = runtime();
+    rt.block_on(store.install(first.files(), first.install(fixture.id())))
+        .unwrap();
+    let lease = rt
+        .block_on(store.lease_isolated_preview(first.files(), first.lease(fixture.id(), true)))
+        .unwrap();
+
+    let root = fixture.path.join("disposable-fixture");
+    let profile = root.join("brave-stack-tabs-lab");
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(profile.join(".brave-stack-tabs-lab"), b"fixture").unwrap();
+    for page in ["Alpha.html", "Beta.html", "Gamma.html"] {
+        fs::write(root.join(page), b"<html></html>").unwrap();
+    }
+    let state = fixture.path.join("never-created");
+    let host = || RuntimeTabFixture {
+        fixture_root: &root,
+        brave_version: "1.2.3.4",
+        brave_sha256: [0; 32],
+        launcher_sha256: [0; 32],
+        registry_payload: b"{}",
+        registry_signature: &[0; 64],
+        trusted_registry_key: [0; 32],
+        state_directory: &state,
+    };
+    // The genuine selected package passes fixture and package-offer checks;
+    // the real supervisor then independently rejects the unsigned registry.
+    let error = lease
+        .verify_runtime_tab_preview(host(), Duration::from_secs(30))
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("signed preview registry rejected"));
+    assert!(!state.exists());
+    assert!(OfflineInstallStore::open(&fixture.path, fixture.pin()).is_err());
+
+    fs::write(fixture.object(first), b"corrupt").unwrap();
+    let error = lease
+        .verify_runtime_tab_preview(host(), Duration::from_secs(30))
+        .unwrap_err();
+    assert!(error.to_string().contains("offline package store refused"));
+    assert!(!state.exists());
+}
+
 #[test]
 fn safe_mode_expired_metadata_and_tampered_target_refuse_lease() {
     let fixture = TestStore::new();

@@ -204,8 +204,13 @@ refresh the exact catalog selection and return a lease borrowing the
 store exclusively. Reading the leased package revalidates the checkpoint,
 revocations, expiry and immutable local bytes. A trusted controller must
 hold the lease through verified retirement and stop by its expiry. The
-lease supplies no slot or process authorization, and no desktop activation
-endpoint consumes it yet. The binding and unkeyed local checkpoints assume protected,
+Windows-only `isolated-tab-preview` feature supplies a dedicated
+[qualification caller](native-tab-session.md#opt-in-windows-qualification)
+that passes the verified bytes and a lease guard to the isolated supervisor.
+It requires independently reviewed fixture and registry pins and does not
+activate ordinary browser profiles. The lease supplies no slot or process
+authorization, and no desktop activation endpoint consumes it yet. The
+binding and unkeyed local checkpoints assume protected,
 single-writer storage and do not defend against wholesale privileged local
 rollback. Production still requires authenticated root distribution, reviewed
 intermediate-refresh recovery, transport, complete catalog/presentation

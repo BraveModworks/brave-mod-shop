@@ -9,6 +9,11 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+mod qualification;
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+pub use qualification::RuntimeTabFixture;
+
 /// Separate, exact selection consent for an isolated development preview.
 /// Installation confirmation cannot be reused as a preview request.
 #[derive(Debug, Deserialize)]
@@ -42,8 +47,12 @@ impl IsolatedPreviewLease<'_> {
     /// Recheck the protected checkpoint, clock and exact installed bytes.
     /// No network request is performed; the host must retire on any refusal.
     pub fn verified_package(&self) -> Result<&VerifiedTestPackage> {
-        self.store
+        let expiry = self
+            .store
             .check_lease_checkpoint(&self.index_sha256, self.package.sha256())?;
+        if expiry != self.expires_at {
+            return Err(refuse("isolated preview lease checkpoint changed"));
+        }
         self.store.check_local_package(&self.package)?;
         Ok(&self.package)
     }

@@ -5,6 +5,9 @@ edition = "2021"
 license.workspace = true
 publish = false
 
+[features]
+isolated-tab-preview = ["dep:bms-supervisor", "bms-supervisor/isolated-tab-preview"]
+
 [dependencies]
 bms-manager = { path = "../manager" }
 bms-sdk = { workspace = true }
@@ -18,6 +21,9 @@ sha2 = "=0.10.9"
 tough = { version = "=0.24.0", default-features = false }
 url = "=2.5.9"
 uuid = { version = "=1.29.3", features = ["serde", "v4"] }
+
+[target.'cfg(windows)'.dependencies]
+bms-supervisor = { path = "../supervisor", optional = true }
 
 [dev-dependencies]
 hex = "=0.4.3"

@@ -5,22 +5,16 @@ use super::{
     OwnedJob,
 };
 use crate::{
-    activation_pipe::ActivationPipe,
-    host_state::{checked_directory, checked_regular_file},
-    runtime_tab_channel::RuntimeTabChannel,
-    stock_identity::PinnedFile,
-    Control, Coordinator, CoordinatorError, Fallback, HostStore, LaunchMode, Phase, PreviewInput,
-    TabPackageOffer, VerifiedRegistry,
+    activation_pipe::ActivationPipe, runtime_tab_channel::RuntimeTabChannel,
+    stock_identity::PinnedFile, Control, Coordinator, CoordinatorError, Fallback, HostStore,
+    LaunchMode, Phase, PreviewInput, TabPackageOffer, VerifiedRegistry,
 };
 use bms_broker::native_command_runtime::Scope;
-use std::{
-    ffi::OsStr,
-    fs, io,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{ffi::OsStr, io, path::Path, time::Duration};
 
+mod fixture;
 mod lease;
+use fixture::{await_acceptance, validate_fixture};
 use lease::{unix_now, Lease};
 
 /// All paths, pins, scope and the consented digest come from the trusted
@@ -49,19 +43,52 @@ struct Images {
     _supervisor: PinnedFile,
 }
 
-struct Exchange<'a> {
+struct Exchange<'a, 'guard> {
     job: &'a OwnedJob,
     images: &'a Images,
     coordinator: &'a mut Coordinator,
     profile: &'a Path,
-    lease: &'a mut Lease,
+    lease: &'a mut Lease<'guard>,
 }
 
 impl RuntimeTabPreview<'_> {
+    /// Generate a fresh lifetime for the single, non-private fixture window.
+    /// The caller must not accept a scope from the selected package.
+    pub fn fresh_scope() -> io::Result<Scope> {
+        let (random, mut unused) = crate::generate_material()
+            .map_err(|_| io::Error::other("OS random source unavailable"))?;
+        unused.fill(0);
+        Ok(Scope {
+            profile: 1,
+            window: 1,
+            target_generation: u64::from_le_bytes(random[..8].try_into().unwrap()).max(1),
+            private: false,
+        })
+    }
+
     /// Run the automated first-party isolated fixture once. Its verified
     /// stock acknowledgment and drained job are both needed to clear recovery.
     pub fn verify(&self, timeout: Duration) -> io::Result<()> {
-        let profile = self.validate_fixture()?;
+        self.verify_inner(timeout, None)
+    }
+
+    /// Run the isolated fixture while a trusted first-party caller retains
+    /// and revalidates its exact package lease. A refused check retires the
+    /// owned job and leaves any armed recovery latch intact.
+    pub fn verify_with_guard(
+        &self,
+        timeout: Duration,
+        guard: &dyn Fn() -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.verify_inner(timeout, Some(guard))
+    }
+
+    fn verify_inner(
+        &self,
+        timeout: Duration,
+        guard: Option<&dyn Fn() -> io::Result<()>>,
+    ) -> io::Result<()> {
+        let profile = validate_fixture(self.fixture_root, self.brave_version)?;
         let offer =
             TabPackageOffer::new(self.package, self.approved_package_digest, self.scope, true)
                 .map_err(|_| io::Error::other("exact preview package or scope refused"))?;
@@ -78,6 +105,7 @@ impl RuntimeTabPreview<'_> {
             now,
             registry.expires_at().min(self.package_expires_at),
             timeout,
+            guard,
         )?;
         let (images, mut coordinator) = self.admit(&registry, &mut lease)?;
         let result = self.run_owned(&images, &mut coordinator, offer, &profile, &mut lease);
@@ -87,36 +115,10 @@ impl RuntimeTabPreview<'_> {
         result
     }
 
-    fn validate_fixture(&self) -> io::Result<PathBuf> {
-        if self.brave_version.is_empty()
-            || self.brave_version.len() > 32
-            || self.brave_version.split('.').count() != 4
-            || !self
-                .brave_version
-                .split('.')
-                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err(io::Error::other("expected an exact dotted Brave version"));
-        }
-        checked_directory(self.fixture_root).map_err(io::Error::other)?;
-        let profile = self.fixture_root.join("brave-stack-tabs-lab");
-        checked_directory(&profile).map_err(io::Error::other)?;
-        checked_regular_file(&profile.join(".brave-stack-tabs-lab")).map_err(io::Error::other)?;
-        for entry in fs::read_dir(&profile)? {
-            if entry?.file_name() != ".brave-stack-tabs-lab" {
-                return Err(io::Error::other("expected a fresh disposable test profile"));
-            }
-        }
-        for page in ["Alpha.html", "Beta.html", "Gamma.html"] {
-            checked_regular_file(&self.fixture_root.join(page)).map_err(io::Error::other)?;
-        }
-        Ok(profile)
-    }
-
     fn admit(
         &self,
         registry: &VerifiedRegistry,
-        lease: &mut Lease,
+        lease: &mut Lease<'_>,
     ) -> io::Result<(Images, Coordinator)> {
         let launcher = PinnedFile::verify_sha256(
             &self.fixture_root.join("Brave Stack Tabs Preview.exe"),
@@ -186,13 +188,19 @@ impl RuntimeTabPreview<'_> {
         coordinator: &mut Coordinator,
         offer: TabPackageOffer,
         profile: &Path,
-        lease: &mut Lease,
+        lease: &mut Lease<'_>,
     ) -> io::Result<()> {
         let (token, argument) = rendezvous()?;
-        let pipe = ActivationPipe::create(&token, lease.deadline())?;
         lease.check()?;
+        let pipe =
+            ActivationPipe::create(&token, lease.deadline())?.with_lease_clock(lease.clock())?;
+        let pipe = match lease.guard() {
+            Some(guard) => pipe.with_guard(guard)?,
+            None => pipe,
+        };
         let launcher = self.fixture_root.join("Brave Stack Tabs Preview.exe");
         images.launcher.verify_observed(&launcher)?;
+        lease.check()?;
         let args = [OsStr::new("--window-position=80,80"), OsStr::new(&argument)];
         let job = OwnedJob::spawn(&launcher, &args, self.fixture_root)?;
         let result = self.exchange(
@@ -208,7 +216,8 @@ impl RuntimeTabPreview<'_> {
         );
         // Even a refused/failed exchange ends only the owned isolated job.
         let drained = job.stop(Duration::from_secs(5));
-        result.and(drained)?;
+        drained?;
+        result?;
         assert_phase(
             coordinator
                 .check_deadline(lease.check()?)
@@ -223,9 +232,9 @@ impl RuntimeTabPreview<'_> {
 
     fn exchange(
         &self,
-        pipe: ActivationPipe,
+        pipe: ActivationPipe<'_>,
         offer: TabPackageOffer,
-        context: Exchange<'_>,
+        context: Exchange<'_, '_>,
     ) -> io::Result<()> {
         let Exchange {
             job,
@@ -234,7 +243,9 @@ impl RuntimeTabPreview<'_> {
             profile,
             lease,
         } = context;
+        lease.check()?;
         pipe.accept()?;
+        lease.check()?;
         let pid = pipe.peer_pid()?;
         let peer = PeerProcess::open(pid)?;
         attest_browser(
@@ -248,8 +259,10 @@ impl RuntimeTabPreview<'_> {
         if pipe.peer_pid()? != pid || !live_in_job(job, &peer)? {
             return Err(io::Error::other("attested browser pipe peer changed"));
         }
+        lease.check()?;
         let mut channel = RuntimeTabChannel::host(pipe)?;
         channel.expect(Control::Ready)?;
+        lease.check()?;
         channel.send(Control::Ping)?;
         channel.expect(Control::Pong)?;
         assert_phase(
@@ -287,6 +300,7 @@ impl RuntimeTabPreview<'_> {
             coordinator.request_stop().map_err(state_error)?,
             Phase::StopRequired(Fallback::UserStop),
         )?;
+        lease.check()?;
         channel.send(Control::Stop)?;
         channel.expect(Control::Stopped)?;
         lease.check()?;
@@ -309,36 +323,6 @@ fn rendezvous() -> io::Result<([u8; 32], String)> {
         std::str::from_utf8(&token).map_err(io::Error::other)?
     );
     Ok((token, argument))
-}
-
-fn await_acceptance(job: &OwnedJob, profile: &Path, lease: &mut Lease) -> io::Result<()> {
-    use std::io::Read;
-    let trace = profile.join("native-drag-trace.log");
-    loop {
-        lease.check()?;
-        job.verify_owned()?;
-        if trace.try_exists()? {
-            checked_regular_file(&trace).map_err(io::Error::other)?;
-            let mut log = Vec::new();
-            fs::File::open(&trace)?
-                .take(262_145)
-                .read_to_end(&mut log)?;
-            if log.len() > 262_144 {
-                return Err(io::Error::other("preview trace exceeds limit"));
-            }
-            for line in log.split(|&byte| byte == b'\n').map(<[u8]>::trim_ascii) {
-                if line == b"stack-sdk test: waiting for authenticated stock restoration" {
-                    // This is a readiness signal only. Verified restoration
-                    // is independently acknowledged on the attested channel.
-                    return Ok(());
-                }
-                if line == b"stack-sdk test: native checks timed out" {
-                    return Err(io::Error::other("native visual checks timed out"));
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }
 
 fn assert_phase(actual: Phase, expected: Phase) -> io::Result<()> {

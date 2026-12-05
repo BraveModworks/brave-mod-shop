@@ -80,3 +80,92 @@ fn cancels_a_pending_write_at_deadline() -> io::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn clock_checks_do_not_abort_a_valid_pending_accept() -> io::Result<()> {
+    let token = token();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let server = ActivationPipe::create(&token, deadline)?
+        .with_lease_clock(Rc::new(LeaseClock::new(now, now + 30)?))?;
+    let (release, keep_open) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        let pipe = ActivationPipe::connect(&token, deadline)?;
+        let pid = pipe.peer_pid()?;
+        let _ = keep_open.recv_timeout(Duration::from_secs(5));
+        Ok::<u32, io::Error>(pid)
+    });
+    server.accept()?;
+    release.send(()).expect("release client");
+    assert_eq!(client.join().expect("client thread")?, std::process::id());
+    Ok(())
+}
+
+#[test]
+fn expired_lease_refuses_transport_before_accept() -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let pipe = ActivationPipe::create(&token(), deadline)?;
+    assert!(LeaseClock::new(0, 1)
+        .and_then(|clock| pipe.with_lease_clock(Rc::new(clock)))
+        .is_err());
+    Ok(())
+}
+
+#[test]
+fn pending_io_checks_package_guard_and_refuses_after_revocation() -> io::Result<()> {
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(8);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let calls = std::cell::Cell::new(0);
+    let guard = || {
+        calls.set(calls.get() + 1);
+        if calls.get() > 1 {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "test lease revoked",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let server = ActivationPipe::create(&token(), deadline)?
+        .with_lease_clock(Rc::new(LeaseClock::new(now, now + 30)?))?
+        .with_guard(&guard)?;
+    assert_eq!(
+        server.accept().unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert!(server.accept().is_err());
+    Ok(())
+}
+
+#[test]
+fn panicking_guard_cancels_pending_io_without_unwinding() -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let calls = std::cell::Cell::new(0);
+    let guard = || {
+        calls.set(calls.get() + 1);
+        assert_eq!(calls.get(), 1, "synthetic callback panic");
+        Ok(())
+    };
+    let server = ActivationPipe::create(&token(), deadline)?
+        .with_lease_clock(Rc::new(LeaseClock::new(now, now + 30)?))?
+        .with_guard(&guard)?;
+    assert_eq!(
+        server.accept().unwrap_err().to_string(),
+        "activation package guard panicked"
+    );
+    assert!(server.accept().is_err());
+    Ok(())
+}

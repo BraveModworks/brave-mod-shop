@@ -86,8 +86,14 @@ accepting Activate. Ready acknowledges successful application; Stop requires
 verified restoration before Stopped. Disconnect or refusal retires the
 session. The Windows pipe rejects remote peers, binds to kernel-reported
 process IDs, and bounds I/O using a monotonic deadline. The controller also
-checks wall-clock expiry at lifecycle transitions and during its observation
-loop. It stops only the owned job on failure, retaining recovery.
+checks wall-clock expiry and rollback at lifecycle transitions, during its
+observation loop and at bounded intervals while pipe I/O is pending. For a
+catalog-backed qualification, the same controller holds the verified package
+lease and checks its local trust checkpoint and bytes at these boundaries.
+Pending I/O checks never extend the original monotonic deadline. A guard
+failure cancels and drains the specific overlapped operation; the controller
+stops only the owned job on failure, retaining recovery. This is local lease
+validation, not a live remote revocation subscription.
 
 This authenticates possession of a session key; it is not peer process
 identity attestation, confidentiality or authorization of browser operations.

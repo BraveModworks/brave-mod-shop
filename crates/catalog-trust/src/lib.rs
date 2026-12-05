@@ -18,6 +18,8 @@ pub use catalog::{
     CatalogSnapshot, CatalogStatus, CatalogUpdate, Category, InstalledCatalogMod,
     OfflineCatalogView, TestCatalogReview, TestCompatibility, UpdateFinding,
 };
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+pub use install::RuntimeTabFixture;
 pub use install::{
     InstallRequest, InstallStoreStatus, IsolatedPreviewLease, OfflineInstallStore,
     PreviewLeaseRequest, RemoveRequest, StoredTestPackage,

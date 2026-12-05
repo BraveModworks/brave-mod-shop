@@ -105,7 +105,35 @@ from explicitly reviewed pins. It does not provision release trust.
 
 The isolated catalog store can lease exact installed bytes after a
 separate activation confirmation and a fresh authenticated catalog
-selection. That lease is not native activation authority. Connecting the
+selection. On Windows, the opt-in `bms-catalog-trust/isolated-tab-preview`
+feature connects that lease to the isolated qualification controller through
+`IsolatedPreviewLease::verify_runtime_tab_preview`. The controller receives
+the package bytes, digest and expiry from the verified lease, not from a
+second caller-supplied selection. The lease remains held until shutdown;
+its local trust checkpoint and package bytes are revalidated at lifecycle
+transitions and while the pipe or observation loop is pending. Expiry,
+clock rollback or a failed guard retires the owned session. A failed drain
+is an error and does not clear recovery.
+
+For an offline, operator-prepared qualification fixture:
+
+```sh
+cargo run --locked -p bms-catalog-trust --features isolated-tab-preview --example catalog_runtime_tab_qualification -- <trusted-config.json> <offline-mirror.json> --approve-exact-preview
+```
+
+The trusted configuration names the dedicated existing test install store,
+independently obtained catalog root, reviewed fixture directory and Brave
+version, executable and launcher SHA-256 pins, signed registry payload and
+signature, independently pinned registry public key, recovery-state
+directory, and the exact separately confirmed catalog selection. The
+optional first-time state initialization is explicit; it does not reset
+existing recovery state. The offline mirror supplies metadata and package
+bytes, not signing authority. No remote revocation polling is performed
+during this offline lease: known authenticated revocations and the signed
+expiry are enforced locally.
+
+This example remains a qualification caller, not an installer or desktop
+enable command. A lease is not native activation authority. Connecting the
 desktop install/enable lifecycle to a qualified controller, production
 trust provisioning and qualification of multiple exact browser builds
 remain release gates. Ordinary profiles and unsupported builds must not

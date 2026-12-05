@@ -4,6 +4,7 @@ use std::{
     mem::size_of,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::{null, null_mut},
+    rc::Rc,
     time::Instant,
 };
 use windows_sys::Win32::{
@@ -28,18 +29,45 @@ use windows_sys::Win32::{
     },
 };
 
+mod clock;
 mod security;
+pub(crate) use clock::{check_guard, LeaseClock};
+use clock::{GuardCheck, CHECK_INTERVAL_MS};
 use security::user_descriptor;
 
 const PIPE_BUFFER: u32 = 4096;
 
-pub(crate) struct ActivationPipe {
+/// The caller's buffers and event must outlive this guard. On any early
+/// return or panic, drain the specific operation before they go out of scope.
+struct PendingOperation<'a> {
+    pipe: HANDLE,
+    op: &'a OVERLAPPED,
+    armed: bool,
+}
+
+impl Drop for PendingOperation<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut count = 0;
+            // SAFETY: this guard is dropped before the operation, event and
+            // caller's buffers; the blocking result drains cancellation.
+            unsafe {
+                CancelIoEx(self.pipe, self.op);
+                GetOverlappedResult(self.pipe, self.op, &mut count, 1);
+            }
+        }
+    }
+}
+
+pub(crate) struct ActivationPipe<'g> {
     handle: OwnedHandle,
     deadline: Instant,
     server: bool,
+    clock: Option<Rc<LeaseClock>>,
+    guard: Option<GuardCheck<'g>>,
 }
 
-impl ActivationPipe {
+impl<'g> ActivationPipe<'g> {
     pub(crate) fn create(token: &[u8; 32], deadline: Instant) -> io::Result<Self> {
         remaining(deadline)?;
         let name = pipe_name(token)?;
@@ -66,6 +94,8 @@ impl ActivationPipe {
             handle: handle(raw)?,
             deadline,
             server: true,
+            clock: None,
+            guard: None,
         })
     }
 
@@ -88,7 +118,42 @@ impl ActivationPipe {
             handle: handle(raw)?,
             deadline,
             server: false,
+            clock: None,
+            guard: None,
         })
+    }
+
+    /// Keep a signed lease's expiry and observed clock floor enforceable even
+    /// if the peer stalls after activation. Never extend the monotonic limit.
+    pub(crate) fn with_lease_clock(mut self, clock: Rc<LeaseClock>) -> io::Result<Self> {
+        if !self.server {
+            return Err(io::Error::other("expected lease-owning pipe server"));
+        }
+        clock.check()?;
+        self.clock = Some(clock);
+        Ok(self)
+    }
+
+    pub(crate) fn with_guard(mut self, guard: &'g dyn Fn() -> io::Result<()>) -> io::Result<Self> {
+        if !self.server || self.clock.is_none() {
+            return Err(io::Error::other("expected lease-owning pipe server"));
+        }
+        self.guard = Some(GuardCheck::new(guard)?);
+        Ok(self)
+    }
+
+    fn wait_budget(&self) -> io::Result<u32> {
+        let budget = remaining(self.deadline)?;
+        if let Some(clock) = &self.clock {
+            clock.check()?;
+            if let Some(guard) = &self.guard {
+                guard.check()?;
+                clock.check()?;
+            }
+            Ok(remaining(self.deadline)?.min(CHECK_INTERVAL_MS))
+        } else {
+            Ok(budget)
+        }
     }
 
     pub(crate) fn accept(&self) -> io::Result<()> {
@@ -133,7 +198,7 @@ impl ActivationPipe {
         &self,
         start: impl FnOnce(HANDLE, &mut OVERLAPPED, &mut u32) -> i32,
     ) -> io::Result<usize> {
-        remaining(self.deadline)?;
+        self.wait_budget()?;
         // SAFETY: unnamed, noninheritable, manual-reset event used by this operation alone.
         let event = handle(unsafe { CreateEventW(null(), 1, 0, null()) })?;
         let pipe = self.handle.as_raw_handle();
@@ -147,27 +212,41 @@ impl ActivationPipe {
             if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
                 return Err(error);
             }
-            let millis = remaining(self.deadline).unwrap_or(0);
-            // SAFETY: op, the event and the caller's buffers stay live until the
-            // kernel completes this specific request, including after timeout.
-            if unsafe { GetOverlappedResultEx(pipe, &op, &mut count, millis, 0) } == 0 {
-                let error = io::Error::last_os_error();
-                unsafe {
-                    CancelIoEx(pipe, &op);
-                    GetOverlappedResult(pipe, &op, &mut count, 1);
+            let mut pending = PendingOperation {
+                pipe,
+                op: &op,
+                armed: true,
+            };
+            self.wait_pending(pipe, &op, &mut count)?;
+            pending.armed = false;
+        }
+        self.wait_budget()?;
+        Ok(count as usize)
+    }
+
+    fn wait_pending(&self, pipe: HANDLE, op: &OVERLAPPED, count: &mut u32) -> io::Result<()> {
+        loop {
+            let millis = self.wait_budget()?;
+            // SAFETY: the caller owns the pending operation and all buffers,
+            // and drains it on every error from this method.
+            if unsafe { GetOverlappedResultEx(pipe, op, count, millis, 0) } != 0 {
+                return Ok(());
+            }
+            let error = io::Error::last_os_error();
+            match error.raw_os_error().map(|value| value as u32) {
+                Some(WAIT_TIMEOUT | ERROR_IO_INCOMPLETE) if self.clock.is_some() => {
+                    // This is a bounded clock-check interval, not a new
+                    // operation or deadline. Refuse on expiry or rollback.
+                    continue;
                 }
-                return match error.raw_os_error().map(|value| value as u32) {
-                    Some(WAIT_TIMEOUT | ERROR_IO_INCOMPLETE) => Err(timed_out()),
-                    _ => Err(error),
-                };
+                Some(WAIT_TIMEOUT | ERROR_IO_INCOMPLETE) => return Err(timed_out()),
+                _ => return Err(error),
             }
         }
-        remaining(self.deadline)?;
-        Ok(count as usize)
     }
 }
 
-impl Read for ActivationPipe {
+impl Read for ActivationPipe<'_> {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
         if data.is_empty() {
             return Ok(0);
@@ -183,7 +262,7 @@ impl Read for ActivationPipe {
     }
 }
 
-impl Write for ActivationPipe {
+impl Write for ActivationPipe<'_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         if data.is_empty() {
             return Ok(0);

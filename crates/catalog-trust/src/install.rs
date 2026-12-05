@@ -3,6 +3,8 @@
 mod paths;
 mod preview;
 
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+pub use preview::RuntimeTabFixture;
 pub use preview::{IsolatedPreviewLease, PreviewLeaseRequest};
 
 use crate::{
