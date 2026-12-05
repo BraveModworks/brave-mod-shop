@@ -239,7 +239,7 @@ fn project_cached(record: &CachedCatalog, summary: &TrustCacheSummary) -> Result
     })
 }
 
-fn freshness(record: &CachedCatalog, revision: u64, now: Timestamp) -> Result<()> {
+pub(crate) fn freshness(record: &CachedCatalog, revision: u64, now: Timestamp) -> Result<()> {
     let signed_at = record
         .verified_at()
         .parse::<Timestamp>()

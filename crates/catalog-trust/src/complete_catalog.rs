@@ -1,8 +1,8 @@
 //! Verify every package in the authenticated offline test catalogue.
 use crate::{
     catalog::ReviewedTarget, metadata::check_repository, mirror::Mirror, refuse, selected_target,
-    targets::Index, CatalogEntry, OfflineVerifier, PackageCheck, Result, ReviewedProvenance,
-    VerifiedContents,
+    targets::Index, CacheBinding, CatalogEntry, OfflineVerifier, PackageCheck, Result,
+    ReviewedProvenance, VerifiedContents,
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -16,6 +16,7 @@ pub struct AuthenticatedRevocations {
     pub(super) root_version: u64,
     pub(super) root_sha256: String,
     pub(super) sha256: Vec<String>,
+    pub(super) binding: CacheBinding,
 }
 
 impl AuthenticatedRevocations {
@@ -34,6 +35,14 @@ impl AuthenticatedRevocations {
     pub fn sha256(&self) -> &[String] {
         &self.sha256
     }
+
+    pub fn cache_instance_id(&self) -> &str {
+        self.binding.cache_instance_id()
+    }
+
+    pub fn checkpoint_revision(&self) -> u64 {
+        self.binding.checkpoint_revision()
+    }
 }
 
 /// A complete offline test refresh gives consumers the policy separately so
@@ -51,6 +60,12 @@ impl CompleteCatalogRefresh {
 
 /// One authenticated index and every unrevoked reviewed package it names.
 pub struct VerifiedTestCatalog {
+    data: CatalogData,
+    binding: CacheBinding,
+}
+
+// Internal, pre-commit verification data cannot escape as a verified catalog.
+pub(super) struct CatalogData {
     revision: u64,
     root_version: u64,
     index_sha256: String,
@@ -61,27 +76,35 @@ pub struct VerifiedTestCatalog {
 
 impl VerifiedTestCatalog {
     pub fn revision(&self) -> u64 {
-        self.revision
+        self.data.revision
     }
 
     pub fn root_version(&self) -> u64 {
-        self.root_version
+        self.data.root_version
     }
 
     pub fn index_sha256(&self) -> &str {
-        &self.index_sha256
+        &self.data.index_sha256
     }
 
     pub fn verified_at(&self) -> Timestamp {
-        self.verified_at
+        self.data.verified_at
     }
 
     pub fn expires_at(&self) -> Timestamp {
-        self.expires_at
+        self.data.expires_at
     }
 
     pub fn entries(&self) -> &[VerifiedCatalogEntry] {
-        &self.entries
+        &self.data.entries
+    }
+
+    pub fn cache_instance_id(&self) -> &str {
+        self.binding.cache_instance_id()
+    }
+
+    pub fn checkpoint_revision(&self) -> u64 {
+        self.binding.checkpoint_revision()
     }
 }
 
@@ -130,7 +153,10 @@ impl OfflineVerifier {
             .refresh_inner(files, PackageCheck::Complete, false, None)
             .await?;
         let catalog = refresh.data.and_then(|data| match data.contents {
-            VerifiedContents::Complete(catalog) => Ok(catalog),
+            VerifiedContents::Complete(data) => Ok(VerifiedTestCatalog {
+                data,
+                binding: refresh.revocations.binding.clone(),
+            }),
             _ => Err(refuse("complete catalog not verified")),
         });
         Ok(CompleteCatalogRefresh {
@@ -190,7 +216,7 @@ pub(super) async fn verify(
     mirror: &Mirror,
     index: &Index,
     revoked: &[String],
-) -> Result<VerifiedTestCatalog> {
+) -> Result<CatalogData> {
     let (_, mut reviewed) = crate::catalog::reviewed_targets(&index.bytes, Some(repo), revoked)?;
     reviewed.retain(|target| !target.entry.review.revoked);
     check_inventory(repo, &reviewed, revoked)?;
@@ -206,7 +232,7 @@ pub(super) async fn verify(
     if verified_at >= expires_at {
         return Err(refuse("signed catalog metadata expired"));
     }
-    Ok(VerifiedTestCatalog {
+    Ok(CatalogData {
         revision: index.revision,
         root_version: repo.root().signed.version.get(),
         index_sha256: index.sha256.clone(),

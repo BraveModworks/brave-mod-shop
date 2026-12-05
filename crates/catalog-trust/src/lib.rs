@@ -22,13 +22,17 @@ pub use catalog::{
 pub use complete_catalog::{
     AuthenticatedRevocations, CompleteCatalogRefresh, VerifiedCatalogEntry, VerifiedTestCatalog,
 };
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+pub use install::RuntimeTabFixture;
 pub use install::{
-    InstallRequest, InstallStoreStatus, OfflineInstallStore, RemoveRequest, StoredTestPackage,
+    InstallRequest, InstallStoreStatus, IsolatedPreviewLease, OfflineInstallStore,
+    PreviewLeaseRequest, RemoveRequest, StoredTestPackage,
 };
 pub use marketplace::MarketplacePackages;
 pub use selected_target::VerifiedTestPackage;
 pub use selection::{review::ReviewedProvenance, InstalledFloor, PackageRequest};
 
+pub use bms_manager::trust_cache::CacheBinding;
 use bms_manager::trust_cache::TrustCache;
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
@@ -104,7 +108,7 @@ enum PackageCheck<'a> {
 enum VerifiedContents {
     IndexOnly,
     Selected(VerifiedTestPackage),
-    Complete(VerifiedTestCatalog),
+    Complete(complete_catalog::CatalogData),
 }
 
 struct RefreshData {
@@ -153,6 +157,12 @@ impl OfflineVerifier {
             last_catalog: None,
             catalog_problem: None,
         }
+    }
+
+    /// Validate the local cache identity and committed checkpoint before a
+    /// refresh. This is a staging correlation token, not current trust.
+    pub fn cache_binding(&self) -> Result<CacheBinding> {
+        self.cache.binding().map_err(manager_error)
     }
 
     /// Read and authenticate an immutable offline fixture using upstream TUF.
@@ -281,6 +291,7 @@ impl OfflineVerifier {
                 revision,
                 root_version,
                 root_sha256: digest(&self.pin),
+                binding: state.binding().clone(),
                 sha256: state.revoked_sha256,
             },
             cache_revision: state.revision,

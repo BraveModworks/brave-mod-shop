@@ -66,9 +66,14 @@ fixture build and the package digest from the immutable release.
     -BraveSha256 $braveHash -ChromeSha256 $chromeHash -BraveBuild $build
 ```
 
-The script checks that the module embeds the exact declarative bundle, starts
-the fixture with a fresh profile and waits for ordered observations from the
-live browser. The observations cover the second row, count badge, collapse,
+The legacy mode checks that the module embeds the exact declarative bundle.
+For a runtime-selected fixture, additionally supply `-RuntimeSupervisor`
+and `-SupervisorSha256` with the independently reviewed supervisor executable
+and its SHA-256 digest. This mode refuses an adapter containing the package
+bytes and transfers the exact package through the authenticated isolated
+controller. It requires verified retirement and a drained owned job. Both
+modes start the fixture with a fresh profile and wait for nine ordered
+observations from the live browser. The observations cover the second row, count badge, collapse,
 remembered selection, drag and transfer behavior, and stock restoration. The
 motion result reports either a completed animation or that the fixture respected
 the Windows motion preference. The JSON report binds the observations to the

@@ -173,6 +173,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if fixture.selection.is_some() || fixture.catalog_operation.is_some() {
             return Err("ambiguous complete catalogue fixture operation".into());
         }
+        let before = verifier.cache_binding()?;
         let refresh = runtime.block_on(verifier.verify_complete_test_catalog(files))?;
         let (policy, catalog) = refresh.into_parts();
         let data = match catalog {
@@ -192,6 +193,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .collect();
                 json!({
                     "indexSha256": catalog.index_sha256(),
+                    "cacheInstanceId": catalog.cache_instance_id(),
+                    "checkpointRevision": catalog.checkpoint_revision(),
                     "verifiedAt": catalog.verified_at().to_string(),
                     "expiresAt": catalog.expires_at().to_string(),
                     "entries": entries,
@@ -205,6 +208,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "revision": policy.revision(),
                 "rootVersion": policy.root_version(),
                 "rootSha256": policy.root_sha256(),
+                "cacheInstanceId": policy.cache_instance_id(),
+                "checkpointRevision": policy.checkpoint_revision(),
+                "previousCacheInstanceId": before.cache_instance_id(),
+                "previousCheckpointRevision": before.checkpoint_revision(),
                 "revokedSha256": policy.sha256(),
                 "catalog": data,
             })

@@ -119,6 +119,7 @@ version = "0.1.0"
 dependencies = [
  "bms-manager",
  "bms-sdk",
+ "bms-supervisor",
  "futures-util",
  "hex",
  "icu_properties",
@@ -146,6 +147,7 @@ version = "0.1.0"
 dependencies = [
  "bms-sdk",
  "image",
+ "ring",
  "semver",
  "serde",
  "serde_json",
@@ -159,6 +161,7 @@ version = "0.1.0"
 dependencies = [
  "bms-broker",
  "bms-sdk",
+ "bms-supervisor",
  "ring",
 ]
 

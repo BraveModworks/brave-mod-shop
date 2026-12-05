@@ -130,6 +130,20 @@ an index or package fails verification. Consumers can persist these denials
 without accepting partial catalogue data. Compatibility stays unverified and
 the interface grants only offline test trust.
 
+`OfflineVerifier::cache_binding()` validates the protected cache before a
+refresh and returns a read-only `CacheBinding`. Its
+`cache_instance_id()` and `checkpoint_revision()` getters identify the
+local cache and the last committed checkpoint. Both
+`AuthenticatedRevocations` and `VerifiedTestCatalog` expose the same getters
+after a successful durable commit, even if the signed targets version has
+not changed. A policy-only result still carries the committed binding.
+Consumers must match both values before associating independently retained
+policy and catalog data, enforce their own durable monotonic floors and
+expiry, and reject a different instance. This binding is not current
+authorization and does not defend against privileged full-store rollback.
+See [native trust cache](native-trust-cache.md) for identity and legacy-cache
+refusal.
+
 ## Marketplace metadata transport
 
 The qualification host can call `refresh_marketplace_catalog` and
@@ -215,7 +229,19 @@ fails; omission from a later policy cannot restore eligibility.
 
 All stored packages remain disabled. Cached inventory, including a successful
 install, is not a freshness assertion, consent to activate or authority to
-launch Brave. The binding and unkeyed local checkpoints assume protected,
+launch Brave. The isolated test store's `lease_isolated_preview` and
+`lease_marketplace_preview` operations require separate explicit consent,
+refresh the exact catalog selection and return a lease borrowing the
+store exclusively. Reading the leased package revalidates the checkpoint,
+revocations, expiry and immutable local bytes. A trusted controller must
+hold the lease through verified retirement and stop by its expiry. The
+Windows-only `isolated-tab-preview` feature supplies a dedicated
+[qualification caller](native-tab-session.md#opt-in-windows-qualification)
+that passes the verified bytes and a lease guard to the isolated supervisor.
+It requires independently reviewed fixture and registry pins and does not
+activate ordinary browser profiles. The lease supplies no slot or process
+authorization, and no desktop activation endpoint consumes it yet. The
+binding and unkeyed local checkpoints assume protected,
 single-writer storage and do not defend against wholesale privileged local
 rollback. Production still requires authenticated root distribution, reviewed
 intermediate-refresh recovery, transport, complete catalog/presentation

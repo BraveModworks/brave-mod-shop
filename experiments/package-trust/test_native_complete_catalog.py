@@ -73,7 +73,13 @@ class NativeCompleteCatalogTests(unittest.TestCase):
         self.assertEqual(result["revision"], 1)
         self.assertEqual(result["rootVersion"], 1)
         self.assertEqual(result["rootSha256"], sha(self.repo.pinned_root))
+        self.assertRegex(result["cacheInstanceId"], r"^[0-9a-f]{64}$")
+        self.assertEqual(result["previousCacheInstanceId"], result["cacheInstanceId"])
+        self.assertEqual(result["previousCheckpointRevision"], 1)
+        self.assertEqual(result["checkpointRevision"], 2)
         catalog = result["catalog"]
+        self.assertEqual(catalog["cacheInstanceId"], result["cacheInstanceId"])
+        self.assertEqual(catalog["checkpointRevision"], result["checkpointRevision"])
         self.assertEqual(catalog["indexSha256"], signed_index)
         self.assertLess(datetime.fromisoformat(catalog["verifiedAt"]),
                         datetime.fromisoformat(catalog["expiresAt"]))
@@ -89,18 +95,26 @@ class NativeCompleteCatalogTests(unittest.TestCase):
 
     def test_refused_snapshot_still_checkpoints_policy_and_no_partial_package(self):
         self.publish(1)
-        self.check()
+        initial = self.check()
         denied = sha(self.compact_bytes)
         self.publish(2, revoked=(denied,))
         chooser_path = hashed_target(self.chooser["packageTarget"], self.chooser_bytes)
         self.repo.fetcher.files.pop(chooser_path)
         result = self.check("open")
+        self.assertEqual(result["cacheInstanceId"], initial["cacheInstanceId"])
+        self.assertEqual(result["previousCacheInstanceId"], initial["cacheInstanceId"])
+        self.assertEqual(result["previousCheckpointRevision"], 2)
+        self.assertEqual(result["checkpointRevision"], 3)
         self.assertEqual(result["revokedSha256"], [denied])
         self.assertIn("error", result["catalog"])
         self.assertNotIn("entries", result["catalog"])
 
         self.publish(3)
         recovered = self.check("open")
+        self.assertEqual(recovered["cacheInstanceId"], initial["cacheInstanceId"])
+        self.assertEqual(recovered["previousCheckpointRevision"], 3)
+        self.assertEqual(recovered["checkpointRevision"], 4)
+        self.assertEqual(recovered["catalog"]["checkpointRevision"], 4)
         self.assertEqual(recovered["revokedSha256"], [denied])
         self.assertEqual([entry["sha256"] for entry in recovered["catalog"]["entries"]],
                          [sha(self.chooser_bytes)])

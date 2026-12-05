@@ -12,8 +12,12 @@ crate-type = ["staticlib", "rlib"]
 bms-sdk = { workspace = true }
 bms-broker = { path = "../broker" }
 
+[target.'cfg(windows)'.dependencies]
+bms-supervisor = { path = "../supervisor", optional = true, features = ["isolated-tab-preview"] }
+
 [dev-dependencies]
 ring = "=0.17.14"
 
 [features]
 synthetic-row-preview = []
+runtime-tab-preview = ["dep:bms-supervisor"]

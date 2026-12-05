@@ -34,6 +34,7 @@ pub enum RegistryError {
     UnsupportedBuild,
     UnsupportedAbi,
     AdapterMismatch,
+    PreviewBindingMismatch,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +55,16 @@ struct Adapter {
     browser: Browser,
     adapter_size: u64,
     adapter_sha256: String,
+    supervised_preview: Option<SupervisedPreviewBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SupervisedPreviewBinding {
+    #[serde(deserialize_with = "deserialize_sha256")]
+    launcher_sha256: [u8; 32],
+    #[serde(deserialize_with = "deserialize_sha256")]
+    supervisor_sha256: [u8; 32],
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,6 +98,24 @@ fn canonical_hex(s: &str, len: usize) -> bool {
     s.len() == len
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+}
+
+fn deserialize_sha256<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[u8; 32], D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if !canonical_hex(&value, 64) {
+        return Err(serde::de::Error::custom(
+            "expected a canonical SHA-256 digest",
+        ));
+    }
+    let mut digest = [0; 32];
+    for (index, byte) in digest.iter_mut().enumerate() {
+        let start = 2 * index;
+        *byte =
+            u8::from_str_radix(&value[start..start + 2], 16).map_err(serde::de::Error::custom)?;
+    }
+    Ok(digest)
 }
 
 fn valid_id(s: &str) -> bool {
@@ -138,6 +167,31 @@ pub(crate) struct PreviewPlan {
     pub(crate) adapter_id: String,
     browser_sha256: String,
     adapter_sha256: String,
+    supervised_preview: Option<SupervisedPreviewBinding>,
+}
+
+#[cfg(any(all(windows, feature = "isolated-tab-preview"), test))]
+impl PreviewPlan {
+    #[cfg(test)]
+    pub(crate) fn require_legacy(&self) -> Result<(), RegistryError> {
+        if self.supervised_preview.is_some() {
+            return Err(RegistryError::PreviewBindingMismatch);
+        }
+        Ok(())
+    }
+
+    /// Require an explicit signed binding for the selected launcher. The
+    /// controller must independently verify the supervisor's returned digest.
+    pub(crate) fn require_supervised(
+        &self,
+        launcher_sha256: [u8; 32],
+    ) -> Result<[u8; 32], RegistryError> {
+        self.supervised_preview
+            .as_ref()
+            .filter(|binding| binding.launcher_sha256 == launcher_sha256)
+            .map(|binding| binding.supervisor_sha256)
+            .ok_or(RegistryError::PreviewBindingMismatch)
+    }
 }
 
 /// Authenticated metadata, not an activation authorization. A host supplies the
@@ -216,6 +270,11 @@ impl VerifiedRegistry {
         self.wire.adapters.len()
     }
 
+    #[cfg(all(windows, feature = "isolated-tab-preview"))]
+    pub(crate) fn expires_at(&self) -> u64 {
+        self.wire.expires_at_unix
+    }
+
     pub(crate) fn check_time(&self, now: u64) -> Result<(), RegistryError> {
         if now < self.wire.issued_at_unix {
             Err(RegistryError::NotYetValid)
@@ -233,6 +292,15 @@ impl VerifiedRegistry {
         image: &ImageIdentity,
         now: u64,
     ) -> Result<AdapterArtifact<'_>, RegistryError> {
+        let entry = self.entry_for(image, now)?;
+        Ok(AdapterArtifact {
+            id: &entry.id,
+            size: entry.adapter_size,
+            sha256: &entry.adapter_sha256,
+        })
+    }
+
+    fn entry_for(&self, image: &ImageIdentity, now: u64) -> Result<&Adapter, RegistryError> {
         self.check_time(now)?;
         let entry = self
             .wire
@@ -243,11 +311,7 @@ impl VerifiedRegistry {
         if entry.abi != HOST_ABI {
             return Err(RegistryError::UnsupportedAbi);
         }
-        Ok(AdapterArtifact {
-            id: &entry.id,
-            size: entry.adapter_size,
-            sha256: &entry.adapter_sha256,
-        })
+        Ok(entry)
     }
 
     pub(crate) fn plan(
@@ -256,17 +320,113 @@ impl VerifiedRegistry {
         adapter_bytes: &[u8],
         now: u64,
     ) -> Result<PreviewPlan, RegistryError> {
-        let artifact = self.approved_adapter(image, now)?;
-        if adapter_bytes.len() as u64 != artifact.size
-            || digest_hex(adapter_bytes) != artifact.sha256
+        let entry = self.entry_for(image, now)?;
+        if adapter_bytes.len() as u64 != entry.adapter_size
+            || digest_hex(adapter_bytes) != entry.adapter_sha256
         {
             return Err(RegistryError::AdapterMismatch);
         }
         Ok(PreviewPlan {
             checkpoint: self.checkpoint,
-            adapter_id: artifact.id.to_owned(),
+            adapter_id: entry.id.clone(),
             browser_sha256: image.sha256.clone(),
-            adapter_sha256: artifact.sha256.to_owned(),
+            adapter_sha256: entry.adapter_sha256.clone(),
+            supervised_preview: entry.supervised_preview.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bms_compatibility::CodeView;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use serde_json::{json, Value};
+
+    fn signed_plan(binding: Option<Value>) -> Result<PreviewPlan, RegistryError> {
+        let adapter = b"synthetic adapter fixture";
+        let image = ImageIdentity {
+            codeview: CodeView {
+                machine: 0x8664,
+                pdb: "chrome.dll.pdb".into(),
+                guid: "AB".repeat(16),
+                age: 1,
+            },
+            size: 42_000,
+            sha256: "CD".repeat(32),
+        };
+        let mut entry = json!({
+            "id": "test-adapter",
+            "abi": 1,
+            "browser": {
+                "machine": image.codeview.machine,
+                "pdb": image.codeview.pdb,
+                "guid": image.codeview.guid,
+                "age": image.codeview.age,
+                "size": image.size,
+                "sha256": image.sha256,
+            },
+            "adapter_size": adapter.len(),
+            "adapter_sha256": digest_hex(adapter),
+        });
+        if let Some(binding) = binding {
+            entry["supervised_preview"] = binding;
+        }
+        let payload = serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "sequence": 1,
+            "issued_at_unix": 50,
+            "expires_at_unix": 100,
+            "adapters": [entry],
+        }))
+        .unwrap();
+        let key = Ed25519KeyPair::from_seed_unchecked(&[17; 32]).unwrap();
+        let signature = key.sign(&[SIGNING_DOMAIN, &payload].concat());
+        let registry = VerifiedRegistry::verify(
+            &payload,
+            signature.as_ref(),
+            key.public_key().as_ref().try_into().unwrap(),
+            60,
+            None,
+        )?;
+        let artifact = registry.approved_adapter(&image, 60)?;
+        assert_eq!(artifact.id, "test-adapter");
+        assert_eq!(artifact.size, adapter.len() as u64);
+        assert_eq!(artifact.sha256, digest_hex(adapter));
+        registry.plan(&image, adapter, 60)
+    }
+
+    #[test]
+    fn supervised_and_legacy_admission_require_their_own_signed_bindings() {
+        let legacy = signed_plan(None).unwrap();
+        assert_eq!(legacy.require_legacy(), Ok(()));
+        assert_eq!(
+            legacy.require_supervised([0xAB; 32]),
+            Err(RegistryError::PreviewBindingMismatch)
+        );
+
+        let supervised = signed_plan(Some(json!({
+            "launcher_sha256": "AB".repeat(32),
+            "supervisor_sha256": "CD".repeat(32),
+        })))
+        .unwrap();
+        assert_eq!(
+            supervised.require_legacy(),
+            Err(RegistryError::PreviewBindingMismatch)
+        );
+        assert_eq!(
+            supervised.require_supervised([0xCD; 32]),
+            Err(RegistryError::PreviewBindingMismatch)
+        );
+        assert_eq!(supervised.require_supervised([0xAB; 32]), Ok([0xCD; 32]));
+    }
+
+    #[test]
+    fn signed_supervisor_binding_rejects_malformed_digests() {
+        let plan = signed_plan(Some(json!({
+            "launcher_sha256": "AB".repeat(32),
+            "supervisor_sha256": "CD",
+        })));
+        assert_eq!(plan, Err(RegistryError::InvalidSchema));
     }
 }

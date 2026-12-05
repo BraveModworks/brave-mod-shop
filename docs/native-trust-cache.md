@@ -15,9 +15,17 @@ The root pin hash identifies the original trust domain, not the rotated root.
 A later root-distribution migration needs an explicit reviewed protocol.
 
 The cache holds an exclusive writer lock, a checksummed atomic
-`checkpoint.json` and a separate `metadata` directory. The checkpoint binds
+`checkpoint.json`, an immutable `cache-instance` identity marker and a separate
+`metadata` directory. The checkpoint binds
 the exact regular-file inventory (canonical names, sizes and SHA-256 hashes),
-original root pin and monotonic known revocation set. The initial checkpoint
+original root pin, cache instance identity and monotonic known revocation set.
+Explicit initialization generates a 256-bit identity with the operating
+system's cryptographic random source; both the marker and schema-2 checkpoint
+must agree on its 64-character lowercase hexadecimal encoding. A missing,
+changed or invalid identity refuses opening, recovery and subsequent reads.
+Older schema-1 caches without an identity are refused and preserved; they
+require an explicitly reviewed migration, not automatic reinitialization.
+The initial checkpoint
 is empty. A complete refresh requires root, timestamp, snapshot, targets
 and latest-known-time files. Only flat canonical versioned delegated role
 names are supported; the native adapter must require consistent snapshots.
@@ -27,7 +35,11 @@ or resetting of revocation history occurs. JSON role and clock envelope
 checks are corruption guards, not a TUF parser or signature check.
 
 1. `TrustCache::open` and `summary` validate the inventory and original root
-   binding before returning anything. The summary only describes cached
+   and instance binding before returning anything. `TrustCache::binding`
+   returns the read-only instance ID and committed checkpoint revision after
+   the same checks. The revision starts at 1 and increases exactly once per
+   successful checkpoint commit; unchanged abort/recovery retains it.
+   The summary only describes cached
    integrity/revocations; it never grants current authorization.
 2. `begin_refresh` writes and flushes a marker bound to the existing
    checkpoint before handing a datastore path to the trusted verifier.
@@ -65,7 +77,8 @@ telemetry, network calls or webview path input are involved.
 bootstrap, same-pin reopen, locking, durable interruption, explicit unchanged
 recovery, unchanged abort,
 monotonic revocations, malformed/missing/changed metadata, invalid filename,
-size, pin and marker refusal. These are synthetic storage fixtures, not
+size, pin and marker refusal, independent cache identities, restart continuity
+and changed/missing/legacy identity refusal. These are synthetic storage fixtures, not
 signed repository verification. The independent Python TUF reference remains
 the interoperability oracle.
 
