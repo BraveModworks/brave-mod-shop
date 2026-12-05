@@ -162,7 +162,13 @@ only follows canonical metadata names and the two fixed target names. A
 missing index still lets the verifier authenticate and retain current
 revocations. HTTPS supplies bytes to the existing pinned-root verifier.
 Qualification still uses the test catalog profile and a disabled install store.
-The desktop UI and production registry require their own integration.
+The optional desktop [native signed test qualification](../apps/manager/README.md#signed-test-qualification)
+uses this same offline store. It verifies exact package bytes before native
+confirmation, checks the unchanged protected trust and installed index
+revisions, and re-verifies current mirror bytes after consent. Removal
+binds confirmation to the installed package index and exact digest, including
+known-revoked packages. Normal desktop discovery, production registry and
+public lifecycle controls remain separate.
 
 The library runs inside the exclusive, durable pending-refresh guard from
 [the trust cache](native-trust-cache.md). It is dropped before the metadata

@@ -10,6 +10,8 @@ mod installer;
 mod marketplace;
 mod preview_settings;
 mod projects;
+#[cfg(feature = "signed-test-qualification")]
+mod signed_qualification;
 
 use projects::Projects;
 
@@ -522,6 +524,25 @@ fn reset_preference_group(
 
 pub fn run() {
     let context = tauri::generate_context!();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--signed-test-qualification")
+    {
+        #[cfg(feature = "signed-test-qualification")]
+        {
+            if let Err(error) = signed_qualification::run(&args[1..], context) {
+                eprintln!("Signed test qualification refused: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(not(feature = "signed-test-qualification"))]
+        {
+            eprintln!("Signed test qualification is not enabled in this build.");
+            std::process::exit(1);
+        }
+    }
     // The same signed binary is the Windows installer when saved as a "-setup" EXE.
     #[cfg(windows)]
     if let Some(mode) = installer::mode() {

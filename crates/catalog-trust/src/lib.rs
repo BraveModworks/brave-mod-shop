@@ -25,8 +25,8 @@ pub use complete_catalog::{
 #[cfg(all(windows, feature = "isolated-tab-preview"))]
 pub use install::RuntimeTabFixture;
 pub use install::{
-    InstallRequest, InstallStoreStatus, IsolatedPreviewLease, OfflineInstallStore,
-    PreviewLeaseRequest, RemoveRequest, StoredTestPackage,
+    InstallRequest, InstallReview, InstallStoreStatus, IsolatedPreviewLease, OfflineInstallStore,
+    PackageReview, PreviewLeaseRequest, RemovalReview, RemoveRequest, StoredTestPackage,
 };
 pub use marketplace::MarketplacePackages;
 pub use selected_target::VerifiedTestPackage;
