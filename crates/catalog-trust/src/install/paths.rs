@@ -1,6 +1,6 @@
 //! Fixed, purpose-bound offline installation namespace. Never repair or
 //! silently reinitialize a damaged or incomplete store.
-use crate::{digest, refuse, Result};
+use crate::{digest, refuse, release_profile::Profile, Result};
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{Read, Write},
@@ -10,7 +10,6 @@ use std::{
 pub(super) const TRUST: &str = "trust";
 pub(super) const PACKAGES: &str = "packages";
 const BINDING: &str = "store-binding";
-const PURPOSE: &str = "bms-offline-install-v1";
 
 fn is_link(info: &Metadata) -> bool {
     #[cfg(windows)]
@@ -53,8 +52,8 @@ fn check_root(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn binding(pin: &[u8]) -> Vec<u8> {
-    format!("{PURPOSE}\n{}\n", digest(pin)).into_bytes()
+fn binding(pin: &[u8], profile: Profile) -> Vec<u8> {
+    format!("{}\n{}\n", profile.store_purpose(), digest(pin)).into_bytes()
 }
 
 pub(super) fn prepare(root: &Path) -> Result<()> {
@@ -72,13 +71,13 @@ pub(super) fn prepare(root: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn seal(root: &Path, pin: &[u8]) -> Result<()> {
+pub(super) fn seal(root: &Path, pin: &[u8], profile: Profile) -> Result<()> {
     OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(root.join(BINDING))
         .and_then(|mut file| {
-            file.write_all(&binding(pin))?;
+            file.write_all(&binding(pin, profile))?;
             file.sync_all()
         })
         .map_err(|_| refuse("cannot bind install store to root"))?;
@@ -89,14 +88,14 @@ pub(super) fn seal(root: &Path, pin: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn validate(root: &Path, pin: &[u8]) -> Result<()> {
+pub(super) fn validate(root: &Path, pin: &[u8], profile: Profile) -> Result<()> {
     check_root(root)?;
     for name in [TRUST, PACKAGES] {
         regular(&root.join(name), true)?;
     }
     let path = root.join(BINDING);
     regular(&path, false)?;
-    let expected = binding(pin);
+    let expected = binding(pin, profile);
     let mut actual = Vec::new();
     File::open(path)
         .and_then(|file| {
