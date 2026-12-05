@@ -64,9 +64,16 @@ controller must select a compatible, independently qualified peer.
 The host's [tab policy session](native-tab-session.md) admits the exact
 package outside the protocol and retires on malformed input, disconnect
 or revocation. An initial authenticated ready capture yields the package's
-drag presentation preferences; callbacks before ready and duplicate
-ready captures are refused. An authenticated restore response is not evidence that
-the native views have actually been restored.
+drag presentation preferences. READY is model-free (all payload fields,
+including the revision, are zero except the version, event and lifetime).
+An explicit CANCEL is also model-free but may carry a revision. A drag
+or drop with no hit uses zero hit and target fields, a known source and
+a valid fresh model; it clears dwell without retiring the session.
+Invalid encodings or models cannot masquerade as cancellation.
+Callbacks before ready and duplicate ready captures are refused.
+DISABLE is terminal after header validation, independent of model state.
+An authenticated restore response is not evidence that the native views
+have actually been restored.
 
 This authenticates possession of a session key; it is not peer process
 identity attestation, confidentiality or authorization of browser operations.

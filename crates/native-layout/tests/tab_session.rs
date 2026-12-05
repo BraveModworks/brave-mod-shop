@@ -1,6 +1,6 @@
 use bms_broker::{
     native_command_runtime::{RuntimeError, Scope},
-    tab_group_values::{Decision, Frame, Item, DISABLE, RESTORE},
+    tab_group_values::{Decision, Frame, Item, CAPTURE_BYTES, DISABLE, RESTORE},
 };
 use bms_native_layout::{
     row_policy::{PolicyMember, PolicyObservation},
@@ -257,4 +257,71 @@ fn wire_round_trip_preserves_bounded_capture_and_decision() {
     assert_eq!(Frame::from_wire(&input.to_wire()), input);
     let decision = Decision::effect(17, 10, 4, 2);
     assert_eq!(Decision::from_wire(&decision.to_wire()), decision);
+}
+
+#[test]
+fn malformed_drag_cannot_hide_an_invalid_model_or_preserve_row_authority() {
+    for event in [5, 6] {
+        for (hit, target, subject, bad_model) in [
+            (99, 2, 1, true),
+            (99, 2, 1, false),
+            (0, 0, 1, true),
+            (0, 0, 0, false),
+            (0, 0, 99, false),
+            (1, 0, 1, false),
+            (1, 2, 0, false),
+        ] {
+            let mut host = session(false, SCOPE);
+            assert_eq!(host.plan_rows(SCOPE, &rows()).accepted, 1);
+            let mut input = frame(SCOPE);
+            input.event = event;
+            input.hit = hit;
+            input.target = target;
+            input.subject = subject;
+            if bad_model {
+                input.count = 129;
+            }
+            assert_eq!(host.plan_groups(&input, 1).unwrap().kind, RESTORE);
+            assert_eq!(host.plan_rows(SCOPE, &rows()), Response::default());
+        }
+    }
+}
+
+#[test]
+fn no_hit_and_explicit_cancel_clear_dwell_without_retiring_valid_session() {
+    for explicit in [false, true] {
+        let mut host = session(false, SCOPE);
+        let mut input = frame(SCOPE);
+        input.event = 5;
+        input.hit = 1;
+        input.target = 2;
+        assert_eq!(host.plan_groups(&input, 1).unwrap().kind, 2);
+        let cancel = if explicit {
+            let mut cancel = Frame::from_wire(&[0; CAPTURE_BYTES]);
+            cancel.version = 1;
+            cancel.lifetime = SCOPE.target_generation;
+            cancel.revision = input.revision;
+            cancel
+        } else {
+            Frame {
+                hit: 0,
+                target: 0,
+                ..input
+            }
+        };
+        assert_eq!(host.plan_groups(&cancel, 2), Some(Decision::default()));
+        input.event = 6;
+        input.at_ms = 500;
+        assert_eq!(host.plan_groups(&input, 3), Some(Decision::default()));
+        assert_eq!(host.plan_rows(SCOPE, &rows()).accepted, 1);
+    }
+}
+
+#[test]
+fn cancel_with_nonempty_payload_retires_instead_of_skipping_validation() {
+    let mut host = session(false, SCOPE);
+    let mut input = frame(SCOPE);
+    input.event = 0;
+    assert_eq!(host.plan_groups(&input, 1).unwrap().kind, RESTORE);
+    assert_eq!(host.plan_rows(SCOPE, &rows()), Response::default());
 }

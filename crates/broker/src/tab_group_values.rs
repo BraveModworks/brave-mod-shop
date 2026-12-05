@@ -70,6 +70,29 @@ const _: () = {
 };
 
 impl Frame {
+    /// READY and explicit CANCEL are control captures, not tab observations.
+    /// CANCEL may carry a revision; READY starts with revision zero.
+    fn empty_control_payload(&self) -> bool {
+        self.at_ms == 0
+            && self.flags == 0
+            && self.count == 0
+            && self.group_count == 0
+            && self.active == 0
+            && self.subject == 0
+            && self.target == 0
+            && self.hit == 0
+            && self.remembered == 0
+            && self
+                .tabs
+                .iter()
+                .chain(&self.groups)
+                .all(|item| *item == Item::default())
+    }
+
+    pub fn valid_ready(&self) -> bool {
+        self.event == READY && self.revision == 0 && self.empty_control_payload()
+    }
+
     fn model(&self) -> Option<TabGroupModel> {
         let tabs = items(&self.tabs, self.count, 3)?
             .iter()
@@ -195,7 +218,7 @@ fn event(frame: &Frame) -> Option<TabGroupEvent> {
     let subject = NonZeroU32::new(frame.subject);
     let remembered = NonZeroU32::new(frame.remembered);
     match frame.event {
-        CANCEL => Some(TabGroupEvent::CancelDrag),
+        CANCEL if frame.empty_control_payload() => Some(TabGroupEvent::CancelDrag),
         COLLAPSE => Some(TabGroupEvent::ModelChanged),
         ACTIVATE => Some(TabGroupEvent::HeaderActivated {
             group: subject?,
@@ -206,6 +229,9 @@ fn event(frame: &Frame) -> Option<TabGroupEvent> {
             remembered,
         }),
         UNGROUP => Some(TabGroupEvent::Ungroup(subject?)),
+        DRAG | DROP if frame.hit == 0 && frame.target == 0 => {
+            Some(TabGroupEvent::DragOutside(subject?))
+        }
         DRAG => Some(TabGroupEvent::DragSample(frame.sample()?)),
         DROP => Some(TabGroupEvent::Drop(frame.sample()?)),
         _ => None,
@@ -258,11 +284,7 @@ impl Frame {
             return None;
         }
         let frame = self;
-        let event = match event(frame) {
-            Some(event) => event,
-            None if matches!(frame.event, DRAG | DROP) => TabGroupEvent::CancelDrag,
-            None => return None,
-        };
+        let event = event(frame).unwrap_or(TabGroupEvent::MalformedCapture);
         let model = frame.model();
         let callback = TabGroupCallback {
             scope,

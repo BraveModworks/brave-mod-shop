@@ -11,6 +11,11 @@ pub enum TabGroupEvent {
     DragSample(DragSample),
     Drop(DragSample),
     CancelDrag,
+    /// A valid drag capture with no hit target. Validate the model before
+    /// clearing the gesture; an unavailable model retires the session.
+    DragOutside(TabId),
+    /// A decoder rejected the capture. Retire only the authenticated scope.
+    MalformedCapture,
     ModelChanged,
     HeaderActivated {
         group: GroupId,
@@ -247,6 +252,14 @@ impl TabGroupRuntime {
                     GroupDrop::Apply(intent) => Some(TabGroupEffect::Action(intent)),
                 }
             }
+            TabGroupEvent::DragOutside(source) => {
+                if !model.tabs.iter().any(|tab| tab.id == source) {
+                    return Err(RuntimeError::Retired);
+                }
+                self.cancel_drag();
+                None
+            }
+            TabGroupEvent::MalformedCapture => return Err(RuntimeError::Retired),
             TabGroupEvent::CancelDrag => None,
             TabGroupEvent::ModelChanged if self.dragging => None,
             TabGroupEvent::ModelChanged => {

@@ -1,6 +1,6 @@
 use bms_broker::{
     native_command_runtime::{RuntimeError, Scope},
-    tab_group_values::{Decision, Frame, Item, AVAILABLE, DISABLE, READY, RESTORE},
+    tab_group_values::{Decision, Frame, Item, AVAILABLE, CAPTURE_BYTES, DISABLE, READY, RESTORE},
 };
 use bms_sdk::pack_directory;
 use bms_supervisor::{
@@ -75,11 +75,17 @@ fn send(host: &mut TabGroupBridge, adapter: &mut BridgeEndpoint, frame: Frame) -
     }
 }
 
-fn ready(host: &mut TabGroupBridge, adapter: &mut BridgeEndpoint) {
-    let mut frame = capture();
+fn ready_frame() -> Frame {
+    let mut frame = Frame::from_wire(&[0; CAPTURE_BYTES]);
+    frame.version = 1;
+    frame.lifetime = SCOPE.target_generation;
     frame.event = READY;
+    frame
+}
+
+fn ready(host: &mut TabGroupBridge, adapter: &mut BridgeEndpoint) {
     assert_eq!(
-        send(host, adapter, frame),
+        send(host, adapter, ready_frame()),
         Decision::effect(AVAILABLE, 0, 0, 3)
     );
 }
@@ -142,13 +148,73 @@ fn invalid_model_returns_authenticated_restore_not_a_mutation() {
 }
 
 #[test]
+fn malformed_drag_and_invalid_no_hit_model_retire_authenticated_session() {
+    for event in [5, 6] {
+        for (hit, target, subject, bad_model) in [
+            (99, 2, 1, true),
+            (99, 2, 1, false),
+            (0, 0, 1, true),
+            (0, 0, 0, false),
+            (0, 0, 99, false),
+            (1, 0, 1, false),
+            (1, 2, 0, false),
+        ] {
+            let (mut host, mut adapter) = pair();
+            ready(&mut host, &mut adapter);
+            let mut frame = capture();
+            frame.event = event;
+            frame.hit = hit;
+            frame.target = target;
+            frame.subject = subject;
+            if bad_model {
+                frame.tabs[0].id = 0;
+            }
+            assert_eq!(send(&mut host, &mut adapter, frame).kind, RESTORE);
+            assert!(host.is_retired());
+        }
+    }
+}
+
+#[test]
+fn ready_requires_canonical_model_free_payload() {
+    for bad in [
+        Frame {
+            revision: 1,
+            ..ready_frame()
+        },
+        Frame {
+            flags: 1,
+            ..ready_frame()
+        },
+        Frame {
+            count: 129,
+            ..ready_frame()
+        },
+        Frame {
+            event: READY,
+            ..capture()
+        },
+    ] {
+        let (mut host, mut adapter) = pair();
+        let packet = adapter
+            .encode_message(BridgeMessage::Capture(Box::new(bad)))
+            .unwrap();
+        assert_eq!(
+            host.receive(&packet),
+            Err(TabGroupBridgeError::CaptureRefused)
+        );
+        assert!(host.is_retired());
+    }
+}
+
+#[test]
 fn callback_before_ready_or_duplicate_ready_is_terminal() {
     for duplicate in [false, true] {
         let (mut host, mut adapter) = pair();
         let mut frame = capture();
         if duplicate {
             ready(&mut host, &mut adapter);
-            frame.event = READY;
+            frame = ready_frame();
         }
         let packet = adapter
             .encode_message(BridgeMessage::Capture(Box::new(frame)))

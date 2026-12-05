@@ -83,7 +83,7 @@ impl TabGroupBridge {
             return Err(TabGroupBridgeError::CaptureRefused);
         }
         let decision = match (self.phase, frame.event) {
-            (Phase::AwaitingReady, READY) => {
+            (Phase::AwaitingReady, READY) if frame.valid_ready() => {
                 self.phase = Phase::Active;
                 Decision::effect(AVAILABLE, 0, 0, self.runtime.drag_presentation_flags())
             }
