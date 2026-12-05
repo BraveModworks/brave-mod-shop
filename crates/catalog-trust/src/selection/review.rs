@@ -1,6 +1,6 @@
 //! Installation-critical review fields. Listing content is never rendered.
 use super::{string, MAX_BUNDLE};
-use crate::{digest, refuse, valid_digest, Result};
+use crate::{digest, refuse, release_profile::Profile, valid_digest, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -54,6 +54,14 @@ struct Review {
     license_reviewed: bool,
     source_reviewed: bool,
     decision: String,
+    #[serde(default, deserialize_with = "present_digest")]
+    review_evidence_sha256: Option<String>,
+}
+
+fn present_digest<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 
 fn canonical_digest(value: &Value) -> Result<String> {
@@ -63,7 +71,7 @@ fn canonical_digest(value: &Value) -> Result<String> {
     Ok(digest(&bytes))
 }
 
-fn require_review(entry: &Entry, preview: &Preview) -> Result<()> {
+fn require_review(entry: &Entry, preview: &Preview, profile: Profile) -> Result<()> {
     let r = &entry.review;
     let safe_number = |n| (1..=9_007_199_254_740_991).contains(&n);
     let repository = string(&preview.listing, "repository")?;
@@ -84,7 +92,15 @@ fn require_review(entry: &Entry, preview: &Preview) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     manifest_caps.sort_unstable();
     if r.schema_version != 1
-        || r.decision != "accept-test-only"
+        || !match profile {
+            Profile::Test => r.decision == "accept-test-only" && r.review_evidence_sha256.is_none(),
+            Profile::Release => {
+                r.decision == "accept-release"
+                    && r.review_evidence_sha256.as_deref().is_some_and(|digest| {
+                        valid_digest(digest) && !digest.bytes().all(|b| b == b'0')
+                    })
+            }
+        }
         || !r.license_reviewed
         || !r.source_reviewed
         || r.repository != repository
@@ -113,14 +129,17 @@ fn require_review(entry: &Entry, preview: &Preview) -> Result<()> {
     Ok(())
 }
 
-fn require_format(preview: &Preview, review: &Review) -> Result<()> {
+fn require_format(preview: &Preview, review: &Review, profile: Profile) -> Result<()> {
     let m = &preview.manifest;
     let a = &preview.artifact;
     let (path, slot, review_kind, caps) = match a.format.as_str() {
         "BMSDEV01" => (
             "layout.json",
             "tab-strip",
-            "synthetic-catalog-review",
+            match profile {
+                Profile::Test => "synthetic-catalog-review",
+                Profile::Release => "release-catalog-review",
+            },
             if m.get("settingsSchema").is_some() {
                 vec!["settings.local", "ui.layout.tabs"]
             } else if review.approved_capabilities == TAB_GROUP_CAPABILITIES {
@@ -132,7 +151,10 @@ fn require_format(preview: &Preview, review: &Review) -> Result<()> {
         "BMSDEV02" => (
             "file-chooser.json",
             "file-chooser",
-            "synthetic-host-chooser-review",
+            match profile {
+                Profile::Test => "synthetic-host-chooser-review",
+                Profile::Release => "release-host-chooser-review",
+            },
             vec!["ui.file-chooser"],
         ),
         _ => return Err(refuse("unsupported selected catalog package format")),
@@ -185,18 +207,19 @@ pub(crate) struct ReviewedEntry {
     pub(crate) preview: Preview,
     pub(crate) provenance: ReviewedProvenance,
     pub(crate) approved_capabilities: Vec<String>,
+    pub(crate) review_evidence_sha256: Option<String>,
 }
 
-pub(crate) fn parse(raw: Value) -> Result<ReviewedEntry> {
+pub(crate) fn parse(raw: Value, profile: Profile) -> Result<ReviewedEntry> {
     let entry: Entry =
         serde_json::from_value(raw).map_err(|_| refuse("invalid selected catalog entry"))?;
     let preview: Preview = serde_json::from_value(entry.preview.clone())
         .map_err(|_| refuse("invalid selected catalog preview"))?;
     if entry.activation_authorized || !entry.verified_brave_builds.is_empty() {
-        return Err(refuse("test catalog must not authorize native activation"));
+        return Err(refuse("catalog must not authorize native activation"));
     }
-    require_review(&entry, &preview)?;
-    require_format(&preview, &entry.review)?;
+    require_review(&entry, &preview, profile)?;
+    require_format(&preview, &entry.review, profile)?;
     Ok(ReviewedEntry {
         package_target: entry.package_target,
         preview,
@@ -208,5 +231,6 @@ pub(crate) fn parse(raw: Value) -> Result<ReviewedEntry> {
             asset_id: entry.review.asset_id,
         },
         approved_capabilities: entry.review.approved_capabilities,
+        review_evidence_sha256: entry.review.review_evidence_sha256,
     })
 }

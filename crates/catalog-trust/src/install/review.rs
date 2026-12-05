@@ -1,6 +1,6 @@
 //! Native host confirmation data, derived from verified bytes and the locked store.
 use super::{package_error, InstallRequest, OfflineInstallStore, RemoveRequest};
-use crate::{manager_error, refuse, Result};
+use crate::{manager_error, refuse, MarketplacePackages, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -66,11 +66,35 @@ impl OfflineInstallStore {
         id: String,
         package_sha256: String,
     ) -> Result<InstallReview> {
+        self.review_install_with_source(files, index_sha256, id, package_sha256, None)
+            .await
+    }
+
+    pub(crate) async fn review_marketplace_install(
+        &mut self,
+        index_sha256: String,
+        id: String,
+        package_sha256: String,
+        marketplace: &MarketplacePackages,
+    ) -> Result<InstallReview> {
+        let files = marketplace.catalog_files(&self.verifier.pin).await?;
+        self.review_install_with_source(files, index_sha256, id, package_sha256, Some(marketplace))
+            .await
+    }
+
+    async fn review_install_with_source(
+        &mut self,
+        files: BTreeMap<String, Vec<u8>>,
+        index_sha256: String,
+        id: String,
+        package_sha256: String,
+        marketplace: Option<&MarketplacePackages>,
+    ) -> Result<InstallReview> {
         self.check_packages()?;
         let request = self.package_selection(index_sha256.clone(), id, package_sha256);
         let verified = self
             .verifier
-            .verify_package(files, &request, true, None)
+            .verify_package(files, &request, true, marketplace)
             .await?;
         self.verifier.catalog_problem = None;
         let package = bms_sdk::verify_package(verified.bytes())
@@ -96,13 +120,38 @@ impl OfflineInstallStore {
         review: InstallReview,
         confirmed: bool,
     ) -> Result<()> {
+        self.install_reviewed_with_source(files, review, confirmed, None)
+            .await
+    }
+
+    pub(crate) async fn install_marketplace_reviewed(
+        &mut self,
+        review: InstallReview,
+        confirmed: bool,
+        marketplace: &MarketplacePackages,
+    ) -> Result<()> {
+        if !confirmed {
+            return Err(refuse("missing native installation consent"));
+        }
+        let files = marketplace.catalog_files(&self.verifier.pin).await?;
+        self.install_reviewed_with_source(files, review, confirmed, Some(marketplace))
+            .await
+    }
+
+    async fn install_reviewed_with_source(
+        &mut self,
+        files: BTreeMap<String, Vec<u8>>,
+        review: InstallReview,
+        confirmed: bool,
+        marketplace: Option<&MarketplacePackages>,
+    ) -> Result<()> {
         if !confirmed
             || review.scope != self.review_scope
             || self.review_revisions()? != review.revisions
         {
             return Err(refuse("missing or stale native installation consent"));
         }
-        self.install(
+        self.install_with_source(
             files,
             InstallRequest {
                 index_sha256: review.index_sha256,
@@ -110,6 +159,7 @@ impl OfflineInstallStore {
                 package_sha256: review.package.package_sha256,
                 confirmed: true,
             },
+            marketplace,
         )
         .await
     }

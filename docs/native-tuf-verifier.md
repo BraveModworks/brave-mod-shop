@@ -264,3 +264,7 @@ The disabled installation regression suite also exercises a BMSDEV02 file
 chooser from discovery through exact consent, persisted policy inspection,
 explicit update, removal and sticky revocation. A tab review cannot authorize
 a chooser install. Successful offline inspection is not native activation.
+
+For the separate release trust and exact-consent installation APIs, see
+[Release catalog trust boundary](release-catalog.md). That profile does
+not make the test catalog a release catalog or enable native activation.
