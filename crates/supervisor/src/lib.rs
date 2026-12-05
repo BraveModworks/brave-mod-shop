@@ -37,9 +37,9 @@ pub use registry::{AdapterArtifact, Checkpoint, RegistryError, VerifiedRegistry,
 pub use runtime_tab_adapter::{run_runtime_tab_adapter, RuntimeTabAction};
 #[cfg(windows)]
 pub use stock_identity::StockImages;
-#[cfg(all(windows, feature = "isolated-tab-preview"))]
-pub use stock_process::RuntimeTabPreview;
 #[cfg(windows)]
 pub use stock_process::{CheckedStockSession, StockExitOutcome, StockRunMode, StockSession};
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+pub use stock_process::{InteractivePreviewControl, InteractivePreviewState, RuntimeTabPreview};
 pub use tab_group_bridge::{TabGroupBridge, TabGroupBridgeError};
 pub use tab_package_offer::{TabPackageOffer, MAX_TAB_PACKAGE_BYTES};

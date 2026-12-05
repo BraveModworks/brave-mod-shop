@@ -56,6 +56,15 @@ pub(crate) struct LeaseClock {
 }
 
 impl LeaseClock {
+    pub(crate) fn remaining(&self) -> io::Result<Duration> {
+        let now = self.check()?;
+        // The signed clock uses whole seconds. Round down rather than
+        // grant an additional partial second of authorization.
+        Ok(Duration::from_secs(
+            self.expiry.saturating_sub(now).saturating_sub(1),
+        ))
+    }
+
     pub(crate) fn new(floor: u64, expiry: u64) -> io::Result<Self> {
         let clock = Self {
             latest: Cell::new(floor),
