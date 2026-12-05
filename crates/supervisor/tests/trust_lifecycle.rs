@@ -269,6 +269,56 @@ fn rejects_duplicate_entries_and_browser_hashes() {
 }
 
 #[test]
+fn reuses_one_adapter_only_for_approved_browser_images() {
+    let old = image();
+    let mut updated = image();
+    updated.sha256 = "AB".repeat(32);
+    let mut unknown = image();
+    unknown.sha256 = "EF".repeat(32);
+    let mut supervisor = supervisor();
+    let checkpoint = accept(&mut supervisor, &manifest(1), NOW).unwrap();
+    assert_eq!(
+        supervisor.prepare(LaunchMode::IsolatedPreview, Some(input(&updated)), NOW),
+        Ok(Phase::StockOnly(Fallback::RegistryRejected(
+            RegistryError::UnsupportedBuild
+        )))
+    );
+
+    let mut updated_entry = entry();
+    updated_entry["id"] = json!("test-adapter-updated-build");
+    updated_entry["browser"]["sha256"] = json!(updated.sha256);
+    let mut m = manifest(2);
+    m["adapters"] = json!([entry(), updated_entry]);
+    let registry = verify(&m, NOW, Some(checkpoint)).unwrap();
+    let old_artifact = registry.approved_adapter(&old, NOW).unwrap();
+    let artifact = registry.approved_adapter(&updated, NOW).unwrap();
+    assert_eq!(old_artifact.id, "test-adapter");
+    assert_eq!(artifact.id, "test-adapter-updated-build");
+    assert_eq!(old_artifact.sha256, artifact.sha256);
+    assert_eq!(artifact.sha256, hash_hex(ADAPTER));
+    assert_eq!(old_artifact.size, artifact.size);
+    assert_eq!(artifact.size, ADAPTER.len() as u64);
+    assert_eq!(
+        registry.approved_adapter(&unknown, NOW),
+        Err(RegistryError::UnsupportedBuild)
+    );
+    accept(&mut supervisor, &m, NOW).unwrap();
+    assert_eq!(
+        supervisor.prepare(LaunchMode::IsolatedPreview, Some(input(&old)), NOW),
+        Ok(Phase::Prepared)
+    );
+    assert_eq!(
+        supervisor.begin_simulated_start(input(&updated), NOW),
+        Ok(Phase::StockOnly(Fallback::RegistryChanged))
+    );
+    assert_eq!(
+        supervisor.prepare(LaunchMode::IsolatedPreview, Some(input(&updated)), NOW),
+        Ok(Phase::Prepared)
+    );
+    assert_eq!(supervisor.planned_adapter(), Some(artifact.id));
+}
+
+#[test]
 fn rejects_too_many_entries() {
     let mut m = manifest(1);
     m["adapters"] = json!(vec![entry(); 129]);

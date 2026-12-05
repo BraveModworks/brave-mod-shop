@@ -14,6 +14,8 @@ JSON fields:
 
 Check the signature before decoding metadata. The checkpoint includes the sequence and SHA-256 of exact payload bytes, rejecting lower sequences and conflicting payloads at the same sequence. Identical current metadata can be retried. Invalid replacement clears the usable registry without lowering the checkpoint. An unsupported ABI or browser image, changed exact image identity, or different adapter bytes cannot produce a prepared preview plan. The reference diagnostic remains separate from this trust model.
 
+Each signed entry approves one exact browser image and has its own ID. A first-party registry can approve the same adapter artifact for another image by adding a separate entry with the same adapter ABI, size and digest. The installed mod package can stay at the same version. The host can look up the approved artifact for the observed image and use its digest to find cached bytes. Preview preparation checks their size and digest again. If an update changes the image identity, the new image needs its own approval even when it can use the existing artifact. The registry wire format is unchanged.
+
 This is a small prototype protocol, not a complete signed update framework. Persistent anti-rollback storage, trustworthy time, root/key provisioning, threshold roles, rotation, revocation delivery, signing operations and independent review are separate release gates. An attacker controlling the trusted native signing key can authorize malicious metadata. No real private signing key is stored in source; tests use a synthetic key only.
 
 ## Lifecycle
