@@ -1,6 +1,5 @@
-//! Bounded, authenticated control frames for a future first-party bridge.
-//! No transport, peer process attestation, key distribution, browser data,
-//! arbitrary commands or native loading are implemented here.
+//! Bounded, authenticated control and tab-group frames.
+use bms_broker::tab_group_values::{Decision, Frame, CAPTURE_BYTES};
 use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
@@ -8,8 +7,18 @@ use ring::{
 
 const MAGIC: &[u8; 4] = b"BMSB";
 const VERSION: u8 = 1;
-const HEADER_LEN: usize = 32;
+pub(crate) const HEADER_LEN: usize = 32;
 pub const FRAME_LEN: usize = 64;
+const TAG_LEN: usize = FRAME_LEN - HEADER_LEN;
+const CAPTURE: u8 = 7;
+const DECISION: u8 = 8;
+pub(crate) const MAX_MESSAGE_BYTES: usize = FRAME_LEN + CAPTURE_BYTES;
+
+pub enum BridgeMessage {
+    Control(Control),
+    Capture(Box<Frame>),
+    Decision(Decision),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -117,11 +126,44 @@ impl BridgeEndpoint {
         self.closed = true;
     }
 
+    pub(crate) fn received_sequence(&self) -> u64 {
+        self.received
+    }
+
     pub fn encode(&mut self, control: Control) -> Result<[u8; FRAME_LEN], ProtocolError> {
+        let frame = self.header(control as u8, control.sender())?;
+        let mut output = [0; FRAME_LEN];
+        output[..HEADER_LEN].copy_from_slice(&frame);
+        let tag = hmac::sign(&self.key, &frame);
+        output[HEADER_LEN..].copy_from_slice(tag.as_ref());
+        Ok(output)
+    }
+
+    pub fn encode_message(&mut self, message: BridgeMessage) -> Result<Vec<u8>, ProtocolError> {
+        let (header, bytes) = match message {
+            BridgeMessage::Control(control) => return self.encode(control).map(Vec::from),
+            BridgeMessage::Capture(frame) => (
+                self.header(CAPTURE, Role::Adapter)?,
+                frame.to_wire().to_vec(),
+            ),
+            BridgeMessage::Decision(decision) => (
+                self.header(DECISION, Role::Host)?,
+                decision.to_wire().to_vec(),
+            ),
+        };
+        let mut wire = Vec::with_capacity(FRAME_LEN + bytes.len());
+        wire.extend_from_slice(&header);
+        wire.extend_from_slice(&bytes);
+        let tag = hmac::sign(&self.key, &wire);
+        wire.extend_from_slice(tag.as_ref());
+        Ok(wire)
+    }
+
+    fn header(&mut self, message: u8, sender: Role) -> Result<[u8; HEADER_LEN], ProtocolError> {
         if self.closed {
             return Err(ProtocolError::Closed);
         }
-        if control.sender() != self.role {
+        if sender != self.role {
             self.close();
             return Err(ProtocolError::WrongDirection);
         }
@@ -129,21 +171,33 @@ impl BridgeEndpoint {
             self.close();
             return Err(ProtocolError::SequenceExhausted);
         };
-        let mut frame = [0u8; FRAME_LEN];
+        let mut frame = [0; HEADER_LEN];
         frame[..4].copy_from_slice(MAGIC);
         frame[4] = VERSION;
         frame[5] = self.role.wire();
-        frame[6] = control as u8;
+        frame[6] = message;
         // Byte 7 is reserved, must remain zero.
         frame[8..24].copy_from_slice(&self.session);
         frame[24..32].copy_from_slice(&seq.to_be_bytes());
-        let tag = hmac::sign(&self.key, &frame[..HEADER_LEN]);
-        frame[HEADER_LEN..].copy_from_slice(tag.as_ref());
         self.sent = seq;
         Ok(frame)
     }
 
     pub fn decode(&mut self, frame: &[u8]) -> Result<Control, ProtocolError> {
+        if frame.len() != FRAME_LEN {
+            if self.closed {
+                return Err(ProtocolError::Closed);
+            }
+            self.close();
+            return Err(ProtocolError::BadLength);
+        }
+        match self.decode_message(frame)? {
+            BridgeMessage::Control(control) => Ok(control),
+            _ => unreachable!("value messages have a different fixed size"),
+        }
+    }
+
+    pub fn decode_message(&mut self, frame: &[u8]) -> Result<BridgeMessage, ProtocolError> {
         if self.closed {
             return Err(ProtocolError::Closed);
         }
@@ -154,13 +208,12 @@ impl BridgeEndpoint {
         result
     }
 
-    fn decode_inner(&mut self, frame: &[u8]) -> Result<Control, ProtocolError> {
-        if frame.len() != FRAME_LEN {
+    fn decode_inner(&mut self, frame: &[u8]) -> Result<BridgeMessage, ProtocolError> {
+        if !(FRAME_LEN..=MAX_MESSAGE_BYTES).contains(&frame.len()) {
             return Err(ProtocolError::BadLength);
         }
-        // Authenticate the entire fixed header before interpreting fields.
-        hmac::verify(&self.key, &frame[..HEADER_LEN], &frame[HEADER_LEN..])
-            .map_err(|_| ProtocolError::BadAuthentication)?;
+        let (signed, tag) = frame.split_at(frame.len() - TAG_LEN);
+        hmac::verify(&self.key, signed, tag).map_err(|_| ProtocolError::BadAuthentication)?;
         if &frame[..4] != MAGIC || frame[4] != VERSION || frame[7] != 0 {
             return Err(ProtocolError::BadHeader);
         }
@@ -170,10 +223,26 @@ impl BridgeEndpoint {
         if frame[5] != self.role.peer().wire() {
             return Err(ProtocolError::WrongDirection);
         }
-        let control = Control::from_byte(frame[6]).ok_or(ProtocolError::UnknownControl)?;
-        if control.sender() != self.role.peer() {
-            return Err(ProtocolError::WrongDirection);
-        }
+        let payload = &signed[HEADER_LEN..];
+        let message = match frame[6] {
+            CAPTURE if self.role == Role::Host => BridgeMessage::Capture(Box::new(
+                Frame::from_wire(payload.try_into().map_err(|_| ProtocolError::BadLength)?),
+            )),
+            DECISION if self.role == Role::Adapter => BridgeMessage::Decision(Decision::from_wire(
+                payload.try_into().map_err(|_| ProtocolError::BadLength)?,
+            )),
+            CAPTURE | DECISION => return Err(ProtocolError::WrongDirection),
+            value => {
+                let control = Control::from_byte(value).ok_or(ProtocolError::UnknownControl)?;
+                if !payload.is_empty() {
+                    return Err(ProtocolError::BadLength);
+                }
+                if control.sender() != self.role.peer() {
+                    return Err(ProtocolError::WrongDirection);
+                }
+                BridgeMessage::Control(control)
+            }
+        };
         let seq = u64::from_be_bytes(frame[24..32].try_into().expect("fixed header"));
         let expected = self
             .received
@@ -183,6 +252,6 @@ impl BridgeEndpoint {
             return Err(ProtocolError::WrongSequence);
         }
         self.received = seq;
-        Ok(control)
+        Ok(message)
     }
 }

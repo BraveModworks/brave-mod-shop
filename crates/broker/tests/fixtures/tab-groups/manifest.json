@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "org.example.tab-groups",
+  "name": "Tab groups",
+  "version": "0.1.0",
+  "sdk": ">=0.1.0 <0.2.0",
+  "entry": {
+    "kind": "declarative",
+    "path": "layout.json"
+  },
+  "capabilities": [
+    "ui.layout.tabs",
+    "ui.layout.rows",
+    "ui.tab-groups"
+  ],
+  "slots": [
+    {
+      "id": "tab-strip",
+      "mode": "exclusive"
+    }
+  ],
+  "license": "MIT"
+}

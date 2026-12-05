@@ -1,0 +1,12 @@
+{
+  "tabHeightPx": 32,
+  "tabGapPx": 2,
+  "rowPolicy": {
+    "version": 1,
+    "rules": [{"group": "ungrouped", "minMembers": 1, "row": 1}]
+  },
+  "tabGroupPolicy": {
+    "version": 1,
+    "drag": {"dwellMs": 500}
+  }
+}

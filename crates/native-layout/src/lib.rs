@@ -2,6 +2,7 @@
 //! browser access API. No pointers, allocation ownership, or strings cross
 //! this interface. The native caller must establish its own UI lifetime.
 pub mod row_policy;
+pub mod tab_session;
 
 use bms_sdk::row_layout::{plan_rows, RowIntent, RowItem};
 pub const CAPACITY: usize = 32;

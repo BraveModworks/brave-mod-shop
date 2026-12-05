@@ -8,6 +8,7 @@ mod lifecycle;
 #[cfg(windows)]
 mod native_peer_smoke;
 mod registry;
+mod tab_group_bridge;
 pub use bms_sdk::row_layout;
 #[cfg(windows)]
 mod stock_identity;
@@ -15,7 +16,7 @@ mod stock_identity;
 mod stock_process;
 
 pub use bridge_protocol::{
-    generate_material, BridgeEndpoint, Control, ProtocolError, Role, FRAME_LEN,
+    generate_material, BridgeEndpoint, BridgeMessage, Control, ProtocolError, Role, FRAME_LEN,
 };
 pub use coordinator::{Coordinator, CoordinatorError};
 pub use host_state::{HostStore, StateError};
@@ -27,3 +28,4 @@ pub use registry::{AdapterArtifact, Checkpoint, RegistryError, VerifiedRegistry,
 pub use stock_identity::StockImages;
 #[cfg(windows)]
 pub use stock_process::{CheckedStockSession, StockExitOutcome, StockRunMode, StockSession};
+pub use tab_group_bridge::{TabGroupBridge, TabGroupBridgeError};

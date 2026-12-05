@@ -10,6 +10,10 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 bms-sdk = { workspace = true }
+bms-broker = { path = "../broker" }
+
+[dev-dependencies]
+ring = "=0.17.14"
 
 [features]
 synthetic-row-preview = []

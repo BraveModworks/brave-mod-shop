@@ -10,6 +10,14 @@ The initial [native baseline diagnostic](native-baseline.md) reads the AMD64 PE 
 
 Official stable Brave on Windows x64 first. Compatibility must bind to exact image identity, architecture, build/channel, adapter ABI and audited native invariants, not just version strings. Independently verify browser files and signed adapter metadata at startup. Official symbols are optional development inputs when available; cache them in an approved build workspace, do not redistribute browser binaries or symbols without permission. No guessed offsets or unverified automatic adaptation. Unknown/changed build disables native integration; maintain a stock-browser path. Never disable Brave updates.
 
+Browser-specific adapter updates are separate from mod package updates.
+The [runtime-selected tab policy session](native-tab-session.md) consumes
+approved SDK package bytes without compiling the package into the adapter.
+Within supported SDK/schema versions, authors should not need to rebuild
+or republish a package because Brave changes. Qualification must verify
+the same unchanged package on each supported exact browser build; portable
+planning tests alone are not browser compatibility evidence.
+
 ## Migration order
 
 1. Capture an immutable source baseline and isolated acceptance evidence; inspect unmerged fixes and preserve them. Audit dependency licenses and source provenance before reuse.

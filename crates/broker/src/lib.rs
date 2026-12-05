@@ -16,8 +16,10 @@ mod hook_events;
 pub mod native_command_runtime;
 mod native_recovery;
 mod native_rows;
+pub mod native_tab_group_runtime;
 mod protocol;
 mod row_claims;
+pub mod tab_group_values;
 mod worker;
 pub use channel::{ChannelError, GuestChannel, HostChannel, MAX_PACKET_BYTES};
 pub use native_recovery::{

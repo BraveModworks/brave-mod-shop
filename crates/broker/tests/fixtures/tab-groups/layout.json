@@ -1,0 +1,32 @@
+{
+  "tabHeightPx": 32,
+  "tabGapPx": 2,
+  "rowPolicy": {
+    "version": 1,
+    "rules": [
+      {
+        "group": "activeGroup",
+        "minMembers": 2,
+        "row": 1
+      }
+    ]
+  },
+  "tabGroupPolicy": {
+    "version": 1,
+    "drag": {
+      "dwellMs": 250,
+      "reorderMembers": true,
+      "unstackToPrimary": true,
+      "dissolveUnnamedSingleton": true,
+      "holdOtherTabs": true,
+      "animateMemberReorder": true
+    },
+    "collapseInactive": true,
+    "restoreLastActive": true,
+    "ungroup": true,
+    "appearance": {
+      "memberCount": true,
+      "representative": true
+    }
+  }
+}
