@@ -133,7 +133,13 @@ if ($runtime) {
     $state = Join-Path $root 'runtime-qualification-state'
     if (Test-Path -LiteralPath $state) { throw 'Use fresh supervisor state.' }
     & $RuntimeSupervisor $root $BraveBuild (Get-RegularLocalItem $Package).FullName $PackageSha256 $LauncherSha256 $AdapterSha256 $BraveSha256 $ChromeSha256 $SupervisorSha256 $state | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'Authenticated runtime qualification failed.' }
+    $controllerExitCode = $LASTEXITCODE
+    if ($controllerExitCode -eq -1073741515) {
+        throw 'The qualification controller could not load a required DLL (0xC0000135). Check the Microsoft Visual C++ x64 runtime in the offline guest.'
+    }
+    if ($controllerExitCode -ne 0) {
+        throw "Authenticated runtime qualification failed with process exit code $controllerExitCode."
+    }
     $matched = @(Get-OrderedObservations)
     if ($matched.Count -ne $expected.Count) { throw 'Runtime fixture did not produce all ordered observations.' }
     if (@(Get-FixtureBrowser).Count) { throw 'Supervisor did not drain its owned fixture.' }

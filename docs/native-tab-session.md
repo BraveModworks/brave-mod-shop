@@ -93,7 +93,13 @@ cargo test --locked -p bms-supervisor --features isolated-tab-preview
 cargo test --locked -p bms-native-layout --features runtime-tab-preview
 ```
 
-In an interactive offline Windows x64 Hyper-V guest, use
+A clean Windows x64 guest needs the Microsoft Visual C++ x64 runtime if the
+qualification controller imports it. Provision the runtime from verified
+Microsoft media before starting the offline configuration. Windows reports
+a missing DLL as process exit code 0xC0000135 before the controller can
+write a browser trace.
+
+In an interactive offline Windows x64 guest, use
 `tools/measure-tab-group-compatibility.ps1` with its exact browser,
 launcher, adapter and package pins, plus `-RuntimeSupervisor` and
 `-SupervisorSha256`. Use a fresh fixture with reviewed synthetic pages
