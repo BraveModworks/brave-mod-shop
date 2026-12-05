@@ -116,8 +116,24 @@ try {
     if ($matched.Count -ne $expected.Count) { throw 'Native fixture did not produce the complete ordered observations.' }
     if (!@(Get-FixtureBrowser).Count) { throw 'The fixture browser exited before stock restoration could be confirmed.' }
 } finally {
-    if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id }
-    Get-FixtureBrowser | ForEach-Object { Stop-Process -Id $_.ProcessId }
+    if ($process -and !$process.HasExited) {
+        Stop-Process -InputObject $process -ErrorAction SilentlyContinue
+        if (!$process.WaitForExit(5000)) { throw 'Fixture launcher did not exit.' }
+    }
+
+    foreach ($browser in (Get-FixtureBrowser)) {
+        $running = Get-Process -Id $browser.ProcessId -ErrorAction SilentlyContinue
+        if ($running -and $running.Path -in $brave, $testImage) {
+            # Closing the browser can also retire its workers before this call.
+            Stop-Process -InputObject $running -ErrorAction SilentlyContinue
+        }
+    }
+
+    $cleanupTimer = [Diagnostics.Stopwatch]::StartNew()
+    while (@(Get-FixtureBrowser).Count) {
+        if ($cleanupTimer.ElapsedMilliseconds -gt 5000) { throw 'Fixture browser processes did not exit.' }
+        Start-Sleep -Milliseconds 100
+    }
 }
 
 [ordered]@{
