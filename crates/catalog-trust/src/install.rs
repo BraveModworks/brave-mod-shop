@@ -2,10 +2,12 @@
 //! to this coordinator; no unsigned import or activation endpoint is exposed.
 mod paths;
 mod preview;
+mod review;
 
 #[cfg(all(windows, feature = "isolated-tab-preview"))]
 pub use preview::RuntimeTabFixture;
 pub use preview::{IsolatedPreviewLease, PreviewLeaseRequest};
+pub use review::{InstallReview, PackageReview, RemovalReview};
 
 use crate::{
     manager_error, metadata, refuse, CatalogUpdate, InstalledCatalogMod, InstalledFloor,
@@ -65,6 +67,7 @@ pub struct InstallStoreStatus {
 pub struct OfflineInstallStore {
     verifier: OfflineVerifier,
     packages: PreviewManager,
+    review_scope: uuid::Uuid,
 }
 
 impl OfflineInstallStore {
@@ -77,7 +80,11 @@ impl OfflineInstallStore {
         // A crash before this marker leaves an incomplete store, not a new
         // installation. Opening it must fail rather than discard any floors.
         paths::seal(root, &pin)?;
-        Ok(Self { verifier, packages })
+        Ok(Self {
+            verifier,
+            packages,
+            review_scope: uuid::Uuid::new_v4(),
+        })
     }
 
     pub fn open(root: &Path, pin: Vec<u8>) -> Result<Self> {
@@ -116,7 +123,11 @@ impl OfflineInstallStore {
         paths::validate(root, &pin)?;
         let verifier = open_verifier(&root.join(paths::TRUST), pin)?;
         let packages = open_packages(&root.join(paths::PACKAGES)).map_err(package_error)?;
-        Ok(Self { verifier, packages })
+        Ok(Self {
+            verifier,
+            packages,
+            review_scope: uuid::Uuid::new_v4(),
+        })
     }
 
     fn check_packages(&self) -> Result<()> {

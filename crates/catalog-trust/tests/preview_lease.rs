@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 use uuid::Uuid;
 
+#[path = "preview_lease/review.rs"]
+mod review;
+
 #[derive(Deserialize)]
 struct SignedFixture {
     root: String,

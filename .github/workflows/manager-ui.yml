@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/manager/**'
       - 'crates/manager/**'
+      - 'crates/catalog-trust/**'
       - 'sdk'
       - '.gitmodules'
       - '.github/workflows/sdk-source.yml'
@@ -47,3 +48,7 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Check opt-in native signed qualification
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked --features signed-test-qualification -- -D warnings
+      - name: Test isolated qualification provisioning
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --features signed-test-qualification signed_qualification
