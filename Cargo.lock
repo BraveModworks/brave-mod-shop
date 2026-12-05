@@ -159,6 +159,7 @@ version = "0.1.0"
 dependencies = [
  "bms-broker",
  "bms-sdk",
+ "bms-supervisor",
  "ring",
 ]
 

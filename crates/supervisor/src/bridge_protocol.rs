@@ -1,4 +1,5 @@
 //! Bounded, authenticated control and tab-group frames.
+use crate::tab_package_offer::TabPackageOffer;
 use bms_broker::tab_group_values::{Decision, Frame, CAPTURE_BYTES};
 use ring::{
     hmac,
@@ -12,12 +13,14 @@ pub const FRAME_LEN: usize = 64;
 const TAG_LEN: usize = FRAME_LEN - HEADER_LEN;
 const CAPTURE: u8 = 7;
 const DECISION: u8 = 8;
+const OFFER: u8 = 10;
 pub(crate) const MAX_MESSAGE_BYTES: usize = FRAME_LEN + CAPTURE_BYTES;
 
 pub enum BridgeMessage {
     Control(Control),
     Capture(Box<Frame>),
     Decision(Decision),
+    PackageOffer(TabPackageOffer),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +38,7 @@ pub enum Control {
     Pong = 4,
     Stopped = 5,
     Fault = 6,
+    Activate = 9,
 }
 
 impl Control {
@@ -46,12 +50,13 @@ impl Control {
             4 => Self::Pong,
             5 => Self::Stopped,
             6 => Self::Fault,
+            9 => Self::Activate,
             _ => return None,
         })
     }
     fn sender(self) -> Role {
         match self {
-            Self::Ping | Self::Stop => Role::Host,
+            Self::Ping | Self::Stop | Self::Activate => Role::Host,
             _ => Role::Adapter,
         }
     }
@@ -150,6 +155,9 @@ impl BridgeEndpoint {
                 self.header(DECISION, Role::Host)?,
                 decision.to_wire().to_vec(),
             ),
+            BridgeMessage::PackageOffer(offer) => {
+                (self.header(OFFER, Role::Host)?, offer.to_wire().to_vec())
+            }
         };
         let mut wire = Vec::with_capacity(FRAME_LEN + bytes.len());
         wire.extend_from_slice(&header);
@@ -231,7 +239,12 @@ impl BridgeEndpoint {
             DECISION if self.role == Role::Adapter => BridgeMessage::Decision(Decision::from_wire(
                 payload.try_into().map_err(|_| ProtocolError::BadLength)?,
             )),
-            CAPTURE | DECISION => return Err(ProtocolError::WrongDirection),
+            OFFER if self.role == Role::Adapter => {
+                BridgeMessage::PackageOffer(TabPackageOffer::from_wire(
+                    payload.try_into().map_err(|_| ProtocolError::BadLength)?,
+                )?)
+            }
+            CAPTURE | DECISION | OFFER => return Err(ProtocolError::WrongDirection),
             value => {
                 let control = Control::from_byte(value).ok_or(ProtocolError::UnknownControl)?;
                 if !payload.is_empty() {

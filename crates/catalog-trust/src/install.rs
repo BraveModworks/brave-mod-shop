@@ -1,6 +1,9 @@
 //! Offline signed installation transaction. The package store is private
 //! to this coordinator; no unsigned import or activation endpoint is exposed.
 mod paths;
+mod preview;
+
+pub use preview::{IsolatedPreviewLease, PreviewLeaseRequest};
 
 use crate::{
     manager_error, metadata, refuse, CatalogUpdate, InstalledCatalogMod, InstalledFloor,
@@ -123,6 +126,28 @@ impl OfflineInstallStore {
         self.packages.verify_indexed_state().map_err(package_error)
     }
 
+    fn package_selection(
+        &self,
+        index_sha256: String,
+        id: String,
+        package_sha256: String,
+    ) -> PackageRequest {
+        let installed_floor = self
+            .packages
+            .preview_floor(&id)
+            .map(|entry| InstalledFloor {
+                id: entry.id.clone(),
+                version: entry.version.clone(),
+                sha256: entry.sha256.clone(),
+            });
+        PackageRequest {
+            index_sha256,
+            id,
+            package_sha256,
+            installed_floor,
+        }
+    }
+
     /// Refresh current signed metadata and package bytes while retaining both
     /// exclusive writers. Trust commits first, then the immutable object and
     /// package index. Interruption between commits cannot authorize anything;
@@ -173,20 +198,8 @@ impl OfflineInstallStore {
             return Err(refuse("explicit offline installation consent required"));
         }
         self.check_packages()?;
-        let installed_floor =
-            self.packages
-                .preview_floor(&request.id)
-                .map(|entry| InstalledFloor {
-                    id: entry.id.clone(),
-                    version: entry.version.clone(),
-                    sha256: entry.sha256.clone(),
-                });
-        let selection = PackageRequest {
-            index_sha256: request.index_sha256,
-            id: request.id,
-            package_sha256: request.package_sha256,
-            installed_floor,
-        };
+        let selection =
+            self.package_selection(request.index_sha256, request.id, request.package_sha256);
         let verified = self
             .verifier
             .verify_package(files, &selection, true, marketplace)

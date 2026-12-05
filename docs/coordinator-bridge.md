@@ -4,7 +4,8 @@ Development-only. The coordinator owns the local trust store and the simulated
 supervisor together. The control protocol and synthetic pipe example exchange
 no browsing data and expose no shell commands or general message payloads.
 The host can also evaluate authenticated tab-group captures against an approved
-package. No mod activation or actual Brave bridge is implemented.
+package. The opt-in Windows qualification controller uses the authenticated
+package/lifecycle extension below; no production activation is enabled.
 
 ## Transition ordering
 
@@ -47,7 +48,8 @@ Every control frame is exactly 64 bytes. Byte offsets are zero-based:
 | 24-31 | Direction-local sequence, unsigned 64-bit big-endian, starting at 1 |
 | 32-63 | HMAC-SHA256 over bytes 0-31 |
 
-Host may send Ping or Stop; adapter may send Ready, Pong, Stopped or Fault.
+Host may send Ping or Stop (and Activate=9 for the compatible isolated
+runtime peer); adapter may send Ready, Pong, Stopped or Fault.
 An endpoint accepts only the expected peer direction and next sequence.
 The full header is authenticated before decoding. Invalid length, tag,
 session, version, direction, control or sequence permanently closes the
@@ -75,13 +77,26 @@ DISABLE is terminal after header validation, independent of model state.
 An authenticated restore response is not evidence that the native views
 have actually been restored.
 
+Kind 10 is a host-only package offer with a fixed 64-byte payload:
+little-endian version and length (32 bits each), profile, window and target
+generation (64 bits each), and a 32-byte SHA-256 digest. The header and offer
+are authenticated before reading the bounded package body (maximum 512 KiB).
+The adapter checks the exact length, digest, scope and SDK package before
+accepting Activate. Ready acknowledges successful application; Stop requires
+verified restoration before Stopped. Disconnect or refusal retires the
+session. The Windows pipe rejects remote peers, binds to kernel-reported
+process IDs, and bounds I/O using a monotonic deadline. The controller also
+checks wall-clock expiry at lifecycle transitions and during its observation
+loop. It stops only the owned job on failure, retaining recovery.
+
 This authenticates possession of a session key; it is not peer process
 identity attestation, confidentiality or authorization of browser operations.
 Production transport must bind keys to verified owned peers through a
 private channel, enforce access controls, bounded reads/deadlines and
 protocol lifecycle ordering, and revoke the connection on process exit.
 Keys must never be logged, persisted in catalog/state or placed in command
-lines or environment variables. No native C++ implementation is enabled.
+lines or environment variables. This development transport does not itself
+confer production trust or establish compatibility with any browser release.
 
 ## Validation
 

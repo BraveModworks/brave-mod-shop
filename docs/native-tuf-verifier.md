@@ -198,7 +198,14 @@ fails; omission from a later policy cannot restore eligibility.
 
 All stored packages remain disabled. Cached inventory, including a successful
 install, is not a freshness assertion, consent to activate or authority to
-launch Brave. The binding and unkeyed local checkpoints assume protected,
+launch Brave. The isolated test store's `lease_isolated_preview` and
+`lease_marketplace_preview` operations require separate explicit consent,
+refresh the exact catalog selection and return a lease borrowing the
+store exclusively. Reading the leased package revalidates the checkpoint,
+revocations, expiry and immutable local bytes. A trusted controller must
+hold the lease through verified retirement and stop by its expiry. The
+lease supplies no slot or process authorization, and no desktop activation
+endpoint consumes it yet. The binding and unkeyed local checkpoints assume protected,
 single-writer storage and do not defend against wholesale privileged local
 rollback. Production still requires authenticated root distribution, reviewed
 intermediate-refresh recovery, transport, complete catalog/presentation

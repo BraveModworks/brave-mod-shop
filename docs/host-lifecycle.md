@@ -1,13 +1,15 @@
 # Persistent host lifecycle prototype
 
 The supervisor now provides two independent building blocks: a durable local
-host store and a Windows-only stock-process controller. Native activation remains
+host store and a Windows-only stock-process controller. Production activation remains
 disabled; no state value or simulated acknowledgement grants authority to load
 an adapter.
 
 The [coordinator and bridge protocol](coordinator-bridge.md) connect the durable
 store to the simulated lifecycle and establish authenticated control messages.
-They do not connect a native adapter to Brave.
+The separate opt-in [isolated tab qualification controller](native-tab-session.md)
+binds its private channel to measured peers and requires authenticated
+restoration and job drain. It is not a desktop activation endpoint.
 
 The [verified stock lifecycle](verified-stock-lifecycle.md) adds live
 root-process ownership, pinned file identities, read-only loaded-module

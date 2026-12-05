@@ -5,6 +5,9 @@ use std::fs::OpenOptions;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
+mod executable;
+pub use executable::{read_executable_layout, ExecutableSection};
+
 const AMD64: u16 = 0x8664;
 const MAX_IMAGE: u64 = 2 * 1024 * 1024 * 1024;
 const DEBUG_ENTRY_SIZE: usize = 28;
@@ -125,14 +128,19 @@ fn map_rva(sections: &[u8], rva: u32, length: usize) -> Result<u64, ProbeError> 
             continue;
         }
         if found.replace(raw_start + delta).is_some() {
-            return Err(ProbeError::Invalid("ambiguous debug RVA"));
+            return Err(ProbeError::Invalid("ambiguous image RVA"));
         }
     }
-    found.ok_or(ProbeError::Invalid("debug RVA not backed by file data"))
+    found.ok_or(ProbeError::Invalid("image RVA not backed by file data"))
 }
 
-/// Parse only the bounded PE and RSDS debug metadata. Never maps or executes an image.
-pub fn read_codeview(reader: &mut (impl Read + Seek), size: u64) -> Result<CodeView, ProbeError> {
+struct PeHeaders {
+    characteristics: u16,
+    optional: Vec<u8>,
+    sections: Vec<u8>,
+}
+
+fn read_pe_headers(reader: &mut (impl Read + Seek), size: u64) -> Result<PeHeaders, ProbeError> {
     if size > MAX_IMAGE {
         return Err(ProbeError::Invalid("image exceeds inspection size limit"));
     }
@@ -157,11 +165,29 @@ pub fn read_codeview(reader: &mut (impl Read + Seek), size: u64) -> Result<CodeV
     if !(1..=96).contains(&count) || !(168..=4096).contains(&opt_len) {
         return Err(ProbeError::Invalid("invalid PE header sizes"));
     }
-    if u16_at(&coff, 22) & 0x2000 == 0 {
+    let optional = read_range(reader, size, pe + 24, opt_len)?;
+    if u16_at(&optional, 0) != 0x20b {
+        return Err(ProbeError::Invalid("expected PE32+ optional header"));
+    }
+    let sections = read_range(reader, size, pe + 24 + opt_len as u64, count * 40)?;
+    Ok(PeHeaders {
+        characteristics: u16_at(&coff, 22),
+        optional,
+        sections,
+    })
+}
+
+/// Parse only the bounded PE and RSDS debug metadata. Never maps or executes an image.
+pub fn read_codeview(reader: &mut (impl Read + Seek), size: u64) -> Result<CodeView, ProbeError> {
+    let PeHeaders {
+        characteristics,
+        optional: opt,
+        sections,
+    } = read_pe_headers(reader, size)?;
+    if characteristics & 0x2000 == 0 {
         return Err(ProbeError::Invalid("expected DLL image"));
     }
-    let opt = read_range(reader, size, pe + 24, opt_len)?;
-    if u16_at(&opt, 0) != 0x20b || u32_at(&opt, 108) <= 6 {
+    if u32_at(&opt, 108) <= 6 {
         return Err(ProbeError::Invalid("expected PE32+ debug directory"));
     }
     let debug_rva = u32_at(&opt, 160);
@@ -173,7 +199,6 @@ pub fn read_codeview(reader: &mut (impl Read + Seek), size: u64) -> Result<CodeV
     {
         return Err(ProbeError::Invalid("invalid debug directory"));
     }
-    let sections = read_range(reader, size, pe + 24 + opt_len as u64, count * 40)?;
     let debug_offset = map_rva(&sections, debug_rva, debug_size)?;
     let entries = read_range(reader, size, debug_offset, debug_size)?;
     let mut result = None;
@@ -235,7 +260,7 @@ pub fn read_codeview(reader: &mut (impl Read + Seek), size: u64) -> Result<CodeV
             hex_upper(&record[12..20])
         );
         let identity = CodeView {
-            machine,
+            machine: AMD64,
             pdb: String::from_utf8(basename.to_vec())
                 .map_err(|_| ProbeError::Invalid("non-ASCII PDB basename"))?,
             guid,

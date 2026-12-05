@@ -19,7 +19,8 @@ pub use catalog::{
     OfflineCatalogView, TestCatalogReview, TestCompatibility, UpdateFinding,
 };
 pub use install::{
-    InstallRequest, InstallStoreStatus, OfflineInstallStore, RemoveRequest, StoredTestPackage,
+    InstallRequest, InstallStoreStatus, IsolatedPreviewLease, OfflineInstallStore,
+    PreviewLeaseRequest, RemoveRequest, StoredTestPackage,
 };
 pub use marketplace::MarketplacePackages;
 pub use selected_target::VerifiedTestPackage;

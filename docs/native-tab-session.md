@@ -68,8 +68,45 @@ and check that another package can select a different policy. Authenticated
 capture/decision tests cover malformed models, direction, replay and
 tampering.
 
-These tests do not start Brave or demonstrate live compatibility. The
-first-party native UI adapter, authenticated OS transport, manager package
-activation, stock restoration and live qualification on multiple exact
-Brave builds remain separate work. The mod contract and public SDK package
-format are unchanged.
+These tests do not start Brave or demonstrate live compatibility. The mod
+contract and public SDK package format are unchanged.
+
+## Opt-in Windows qualification
+
+The `runtime-tab-preview` feature exports the development ABI in
+`native/layout-abi/bms_runtime_tab_v1.h`. A trusted adapter admits a
+runtime-selected, digest-checked package once on its owning UI thread,
+uses that session for row and group decisions, and retires it permanently
+on disable or malformed group captures. The adapter must independently
+verify native restoration. No package is compiled into this mode.
+
+The supervisor's `isolated-tab-preview` feature implements an owned
+disposable-fixture controller, local authenticated pipe, peer image
+measurements, signed launcher/supervisor binding, bounded package transfer,
+and recovery latch. The qualification executable is separate from the
+desktop manager and release builds:
+
+```sh
+cargo build --locked --release -p bms-supervisor --features isolated-tab-preview --example runtime_tab_qualification
+cargo build --locked --release -p bms-native-layout --features runtime-tab-preview
+cargo test --locked -p bms-supervisor --features isolated-tab-preview
+cargo test --locked -p bms-native-layout --features runtime-tab-preview
+```
+
+In an interactive offline Windows x64 Hyper-V guest, use
+`tools/measure-tab-group-compatibility.ps1` with its exact browser,
+launcher, adapter and package pins, plus `-RuntimeSupervisor` and
+`-SupervisorSha256`. Use a fresh fixture with reviewed synthetic pages
+and a separately reviewed adapter and supervisor. The script refuses an
+adapter containing the package in runtime mode and requires all nine
+ordered observations and authenticated restoration with the owned job
+drained. The qualification executable creates a short-lived test registry
+from explicitly reviewed pins. It does not provision release trust.
+
+The isolated catalog store can lease exact installed bytes after a
+separate activation confirmation and a fresh authenticated catalog
+selection. That lease is not native activation authority. Connecting the
+desktop install/enable lifecycle to a qualified controller, production
+trust provisioning and qualification of multiple exact browser builds
+remain release gates. Ordinary profiles and unsupported builds must not
+be modified.

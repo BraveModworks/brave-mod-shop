@@ -1,6 +1,10 @@
 # Adapter registry and supervisor foundation
 
-**Development-only control plane.** No production keys, signed native adapters, native loader, modified-browser process launch, mapped-image attestation, IPC, guest runtime or daily-profile support are enabled. A simulated Running state is not a real browser session. See [persistent host lifecycle](host-lifecycle.md) for the separate stock-only Windows controller and durable state prototype.
+**Development-only control plane.** No production trust or daily-profile
+support is enabled. The opt-in [isolated tab qualification controller](native-tab-session.md)
+adds a bounded Windows fixture launch and peer measurement path; it does not
+approve a browser build. A simulated Running state is not a real browser session.
+See [persistent host lifecycle](host-lifecycle.md) for the stock-only controller.
 
 ## Signed first-party registry v1
 
@@ -14,7 +18,17 @@ JSON fields:
 
 Check the signature before decoding metadata. The checkpoint includes the sequence and SHA-256 of exact payload bytes, rejecting lower sequences and conflicting payloads at the same sequence. Identical current metadata can be retried. Invalid replacement clears the usable registry without lowering the checkpoint. An unsupported ABI or browser image, changed exact image identity, or different adapter bytes cannot produce a prepared preview plan. The reference diagnostic remains separate from this trust model.
 
-Each signed entry approves one exact browser image and has its own ID. A first-party registry can approve the same adapter artifact for another image by adding a separate entry with the same adapter ABI, size and digest. The installed mod package can stay at the same version. The host can look up the approved artifact for the observed image and use its digest to find cached bytes. Preview preparation checks their size and digest again. If an update changes the image identity, the new image needs its own approval even when it can use the existing artifact. The registry wire format is unchanged.
+Each signed entry approves one exact browser image and has its own ID. A first-party registry can approve the same adapter artifact for another image by adding a separate entry with the same adapter ABI, size and digest. The installed mod package can stay at the same version. The host can look up the approved artifact for the observed image and use its digest to find cached bytes. Preview preparation checks their size and digest again. If an update changes the image identity, the new image needs its own approval even when it can use the existing artifact.
+
+The optional `supervised_preview` object contains exactly
+`launcher_sha256` and `supervisor_sha256` (both 64 uppercase hexadecimal
+digits). Isolated supervised launch requires this signed binding as well as
+the exact browser and adapter identity. Older entries without the binding
+remain valid metadata but cannot authorize supervised preview. The controller
+pins the actual files and measures the executable mappings in the retained
+owned peer before activation. Measurements assume cooperating trusted
+first-party code remains in its pre-activation state; they are not an atomic
+snapshot or a general code-integrity guarantee.
 
 This is a small prototype protocol, not a complete signed update framework. Persistent anti-rollback storage, trustworthy time, root/key provisioning, threshold roles, rotation, revocation delivery, signing operations and independent review are separate release gates. An attacker controlling the trusted native signing key can authorize malicious metadata. No real private signing key is stored in source; tests use a synthetic key only.
 
@@ -26,7 +40,7 @@ This is a small prototype protocol, not a complete signed update framework. Pers
 - User stop -> stop required -> simulated stop confirmation -> idle. Runtime fault or security invalidation -> stop required -> recovery required. Explicit acknowledgment can clear the latch only after stop confirmation.
 - Stock-only remains available during recovery; it never clears the latch. The host must persist the checkpoint and recovery latch atomically before real activation. The [durable coordinator](coordinator-bridge.md) enforces this ordering for simulated transitions, not for an actual native process.
 
-The future trusted host must obtain fresh measurements from protected file handles and independently verify the real process/mapped image, trusted module bytes, IPC peer and isolated profile. Values passed to this model are not OS attestations. Do not wire simulated acknowledgments directly to a process launcher. A disposable profile prevents accidents but is not a security boundary against native code. A separate stock smoke test has exercised job-owned process launch and forced shutdown; modified-browser startup and graceful shutdown remain unverified.
+The trusted host must obtain fresh measurements from protected file handles and independently verify the real process/mapped image, trusted module bytes, IPC peer and isolated profile. Values passed to this model are not OS attestations. Do not wire simulated acknowledgments directly to a process launcher. A disposable profile prevents accidents but is not a security boundary against native code. The optional isolated controller requires authenticated stop acknowledgment and job drain before clearing recovery. Live qualification remains a separate evidence requirement.
 
 ## Verification
 

@@ -1,13 +1,15 @@
 //! Read-only identity evidence for an explicitly selected stock test image.
 //! Assumes a trusted local directory and independently supplied expected hashes.
-//! File identity and module path evidence are not in-memory code attestation.
+//! The owned stock controller can additionally measure its executable mappings.
 use crate::host_state::{checked_directory, checked_regular_file};
 use bms_compatibility::{inspect_reader, ImageIdentity};
 use ring::digest;
+#[cfg(feature = "isolated-tab-preview")]
+use std::time::Instant;
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
 };
@@ -62,6 +64,34 @@ impl PinnedFile {
         Ok(Self { path, file, id })
     }
 
+    #[cfg(feature = "isolated-tab-preview")]
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    #[cfg(feature = "isolated-tab-preview")]
+    pub(crate) fn browser_identity(&mut self) -> io::Result<ImageIdentity> {
+        self.file.seek(SeekFrom::Start(0))?;
+        let size = self.file.metadata()?.len();
+        inspect_reader(&mut self.file, size).map_err(io::Error::other)
+    }
+
+    #[cfg(feature = "isolated-tab-preview")]
+    pub(crate) fn adapter_bytes(&mut self) -> io::Result<Vec<u8>> {
+        self.file.seek(SeekFrom::Start(0))?;
+        let size = self.file.metadata()?.len();
+        if !(1..=64 * 1024 * 1024).contains(&size) {
+            return Err(invalid("adapter image exceeds supported size"));
+        }
+        let mut bytes = vec![0; size as usize];
+        self.file.read_exact(&mut bytes)?;
+        let mut trailing = [0];
+        if self.file.read(&mut trailing)? != 0 {
+            return Err(invalid("adapter image changed during inspection"));
+        }
+        Ok(bytes)
+    }
+
     pub(crate) fn verify_observed(&self, observed: &Path) -> io::Result<()> {
         if fs::canonicalize(observed)? != self.path {
             return Err(invalid("observed image path differs"));
@@ -80,9 +110,25 @@ impl PinnedFile {
         }
         Ok(image)
     }
+
+    /// Check the pinned image against the kernel mapping and its executable bytes.
+    #[cfg(feature = "isolated-tab-preview")]
+    pub(crate) fn verify_mapping(
+        &self,
+        process: HANDLE,
+        base: usize,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        let reader = open_read_only(self.path())?;
+        if file_id(&reader)? != self.id {
+            return Err(invalid("pinned module identity changed"));
+        }
+        crate::mapped_image::verify_executable(reader, process, base, deadline)
+    }
 }
 
 fn sha256(file: &mut File) -> io::Result<[u8; 32]> {
+    file.seek(SeekFrom::Start(0))?;
     let size = file.metadata()?.len();
     if size == 0 || size > 64 * 1024 * 1024 {
         return Err(invalid("launcher image exceeds supported size"));
@@ -182,6 +228,20 @@ mod tests {
         pinned.verify_observed(&a).unwrap();
         assert!(pinned.verify_observed(&b).is_err());
         assert!(fs::write(&a, b"changed").is_err());
+    }
+
+    #[cfg(feature = "isolated-tab-preview")]
+    #[test]
+    fn pinned_adapter_reads_are_repeatable() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("adapter.dll");
+        let bytes = b"synthetic adapter fixture";
+        fs::write(&path, bytes).unwrap();
+        let expected = digest::digest(&digest::SHA256, bytes);
+        let mut pinned =
+            PinnedFile::verify_sha256(&path, expected.as_ref().try_into().unwrap()).unwrap();
+        assert_eq!(pinned.adapter_bytes().unwrap(), bytes);
+        assert_eq!(pinned.adapter_bytes().unwrap(), bytes);
     }
 
     #[test]

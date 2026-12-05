@@ -1,14 +1,23 @@
 //! Development-only trust and lifecycle components.
-//! The Windows stock controller can launch a disposable unmodified browser;
-//! native activation and daily-profile support remain disabled.
+//! The Windows controllers support stock and opt-in isolated qualification;
+//! production activation and daily-profile support remain disabled.
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+mod activation_pipe;
 mod bridge_protocol;
 mod coordinator;
 mod host_state;
 mod lifecycle;
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+mod mapped_image;
 #[cfg(windows)]
 mod native_peer_smoke;
 mod registry;
+#[cfg(any(all(windows, feature = "isolated-tab-preview"), test))]
+mod runtime_tab_adapter;
+#[cfg(any(all(windows, feature = "isolated-tab-preview"), test))]
+mod runtime_tab_channel;
 mod tab_group_bridge;
+mod tab_package_offer;
 pub use bms_sdk::row_layout;
 #[cfg(windows)]
 mod stock_identity;
@@ -24,8 +33,13 @@ pub use lifecycle::{Fallback, LaunchMode, Phase, PreviewInput, Supervisor, Trans
 #[cfg(windows)]
 pub use native_peer_smoke::verify_native_peer_fixture;
 pub use registry::{AdapterArtifact, Checkpoint, RegistryError, VerifiedRegistry, SIGNING_DOMAIN};
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+pub use runtime_tab_adapter::{run_runtime_tab_adapter, RuntimeTabAction};
 #[cfg(windows)]
 pub use stock_identity::StockImages;
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+pub use stock_process::RuntimeTabPreview;
 #[cfg(windows)]
 pub use stock_process::{CheckedStockSession, StockExitOutcome, StockRunMode, StockSession};
 pub use tab_group_bridge::{TabGroupBridge, TabGroupBridgeError};
+pub use tab_package_offer::{TabPackageOffer, MAX_TAB_PACKAGE_BYTES};
