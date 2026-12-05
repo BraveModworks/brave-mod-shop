@@ -22,7 +22,7 @@ pub(crate) struct Mirror {
     files: Arc<BTreeMap<String, Bytes>>,
     requests: Arc<AtomicUsize>,
     refused: Arc<AtomicBool>,
-    package: Arc<OnceLock<(String, String)>>,
+    packages: Arc<OnceLock<BTreeMap<String, String>>>,
 }
 
 impl fmt::Debug for Mirror {
@@ -82,7 +82,7 @@ impl Mirror {
             files: Arc::new(bounded),
             requests: Arc::new(AtomicUsize::new(0)),
             refused: Arc::new(AtomicBool::new(false)),
-            package: Arc::new(OnceLock::new()),
+            packages: Arc::new(OnceLock::new()),
         })
     }
 
@@ -95,19 +95,32 @@ impl Mirror {
 
     // Only called after the current signed index, exact selection, publisher
     // role and revocation checks have passed. Never accept an arbitrary path.
-    pub(crate) fn permit_package(&self, selected: &crate::selection::Selected) -> Result<()> {
-        let request = format!("targets/{}.{}", selected.sha256, selected.target);
-        let stored = format!(
-            "targets/mods/{}/{}.{}.bms",
-            selected.id, selected.sha256, selected.version
-        );
-        self.package
-            .set((request, stored))
+    pub(crate) fn permit_packages<'a>(
+        &self,
+        selected: impl IntoIterator<Item = &'a crate::selection::Selected>,
+    ) -> Result<()> {
+        let paths = selected.into_iter().map(|selected| {
+            let request = format!("targets/{}.{}", selected.sha256, selected.target);
+            let stored = format!(
+                "targets/mods/{}/{}.{}.bms",
+                selected.id, selected.sha256, selected.version
+            );
+            (request, stored)
+        });
+        self.packages
+            .set(paths.collect())
             .map_err(|_| refuse("offline package read scope already assigned"))
     }
 
     fn get(&self, url: &Url) -> Result<Option<Bytes>> {
-        if self.requests.fetch_add(1, Ordering::Relaxed) >= MAX_REQUESTS {
+        // The metadata budget remains independent of the authenticated package
+        // set. Complete reads grant up to one additional fetch per reviewed target.
+        let limit = MAX_REQUESTS
+            + self
+                .packages
+                .get()
+                .map_or(0, |packages| packages.len().saturating_sub(1));
+        if self.requests.fetch_add(1, Ordering::Relaxed) >= limit {
             return Err(refuse("offline transport request budget exhausted"));
         }
         if url.scheme() != "https"
@@ -140,10 +153,10 @@ impl Mirror {
         }
         let path = fixture_target_path(path)
             .or_else(|| {
-                self.package
+                self.packages
                     .get()
-                    .filter(|(request, _)| request == path)
-                    .map(|(_, stored)| stored.clone())
+                    .and_then(|packages| packages.get(path))
+                    .cloned()
             })
             .ok_or_else(|| refuse("target outside offline read scope"))?;
         self.files

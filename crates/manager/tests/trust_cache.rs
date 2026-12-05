@@ -49,6 +49,9 @@ fn explicit_initialization_and_successful_refresh_survive_reopen() {
     let root = fixture();
     let mut cache = TrustCache::initialize(root.path(), PIN).unwrap();
     assert_eq!(cache.summary().unwrap().revision, 1);
+    let initial = cache.binding().unwrap();
+    assert_eq!(initial.checkpoint_revision(), 1);
+    assert_eq!(initial.cache_instance_id().len(), 64);
     assert!(TrustCache::open(root.path(), PIN).is_err());
     let refresh = cache.begin_refresh().unwrap();
     assert!(root.path().join("refresh.pending").is_file());
@@ -56,16 +59,27 @@ fn explicit_initialization_and_successful_refresh_survive_reopen() {
     write_roles(&dir, 1);
     let summary = refresh.commit(&[B.into(), A.into(), A.into()]).unwrap();
     assert_eq!(summary.revision, 2);
+    assert_eq!(summary.binding().checkpoint_revision(), 2);
+    assert_eq!(
+        summary.binding().cache_instance_id(),
+        initial.cache_instance_id()
+    );
     assert_eq!(summary.revoked_sha256, [A, B]);
     assert!(!root.path().join("refresh.pending").exists());
     drop(cache);
     assert!(TrustCache::open(root.path(), OTHER_PIN).is_err());
     let mut cache = TrustCache::open(root.path(), PIN).unwrap();
     assert_eq!(cache.summary().unwrap(), summary);
+    assert_eq!(&cache.binding().unwrap(), summary.binding());
     let refresh = cache.begin_refresh().unwrap();
     write_roles(&refresh.metadata_dir(), 2);
     let next = refresh.commit(&[]).unwrap();
     assert_eq!(next.revision, 3);
+    assert_eq!(next.binding().checkpoint_revision(), 3);
+    assert_eq!(
+        next.binding().cache_instance_id(),
+        initial.cache_instance_id()
+    );
     assert_eq!(next.revoked_sha256, [A, B]);
     drop(cache);
     assert_eq!(
@@ -75,6 +89,87 @@ fn explicit_initialization_and_successful_refresh_survive_reopen() {
             .unwrap(),
         next
     );
+}
+
+#[test]
+fn cache_identity_is_independent_and_checkpoint_bound() {
+    let first = fixture();
+    let second = fixture();
+    let a = TrustCache::initialize(first.path(), PIN)
+        .unwrap()
+        .binding()
+        .unwrap();
+    let b = TrustCache::initialize(second.path(), PIN)
+        .unwrap()
+        .binding()
+        .unwrap();
+    assert_ne!(a.cache_instance_id(), b.cache_instance_id());
+    // Both checkpoints are otherwise valid at revision 1 under the same pin.
+    // Swapping just the checkpoint must not silently change the cache identity.
+    fs::copy(
+        second.path().join("checkpoint.json"),
+        first.path().join("checkpoint.json"),
+    )
+    .unwrap();
+    assert!(TrustCache::open(first.path(), PIN).is_err());
+    assert!(TrustCache::initialize(first.path(), PIN).is_err());
+    assert_eq!(
+        fs::read(first.path().join("cache-instance")).unwrap(),
+        a.cache_instance_id().as_bytes()
+    );
+}
+
+#[test]
+fn missing_changed_or_legacy_identity_fails_closed() {
+    for failure in ["missing", "changed", "legacy"] {
+        let root = fixture();
+        let cache = committed(root.path());
+        let marker = root.path().join("cache-instance");
+        let checkpoint = root.path().join("checkpoint.json");
+        match failure {
+            "missing" => fs::remove_file(&marker).unwrap(),
+            "changed" => fs::write(&marker, B).unwrap(),
+            "legacy" => {
+                let mut snapshot: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&checkpoint).unwrap()).unwrap();
+                snapshot["state"]["schema_version"] = serde_json::json!(1);
+                snapshot["state"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("cache_instance_id");
+                fs::write(&checkpoint, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert!(cache.binding().is_err(), "{failure}");
+        assert!(cache.summary().is_err(), "{failure}");
+        drop(cache);
+        assert!(TrustCache::open(root.path(), PIN).is_err(), "{failure}");
+        assert!(
+            TrustCache::recover_unchanged(root.path(), PIN).is_err(),
+            "{failure}"
+        );
+        assert!(
+            TrustCache::initialize(root.path(), PIN).is_err(),
+            "{failure}"
+        );
+        if failure == "missing" {
+            assert!(!marker.exists());
+        }
+    }
+}
+
+#[test]
+fn identity_change_during_refresh_keeps_recovery_blocked() {
+    let root = fixture();
+    let mut cache = committed(root.path());
+    let refresh = cache.begin_refresh().unwrap();
+    fs::write(root.path().join("cache-instance"), B).unwrap();
+    assert!(refresh.abort_unchanged().is_err());
+    assert!(cache.binding().is_err());
+    drop(cache);
+    assert!(TrustCache::recover_unchanged(root.path(), PIN).is_err());
+    assert!(root.path().join("refresh.pending").is_file());
 }
 
 #[test]

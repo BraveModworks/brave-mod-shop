@@ -89,7 +89,10 @@ pub(crate) async fn read(
     check_publisher(repo, &selected)?;
     let bytes = match marketplace {
         Some(source) => source.fetch(&selected).await?,
-        None => read_mirror(repo, mirror, &selected).await?,
+        None => {
+            mirror.permit_packages([&selected])?;
+            read_mirror(repo, mirror, &selected).await?
+        }
     };
     selected.verify_bytes(&bytes)?;
     Ok(VerifiedTestPackage {
@@ -100,9 +103,12 @@ pub(crate) async fn read(
     })
 }
 
-async fn read_mirror(repo: &Repository, mirror: &Mirror, selected: &Selected) -> Result<Vec<u8>> {
+pub(crate) async fn read_mirror(
+    repo: &Repository,
+    mirror: &Mirror,
+    selected: &Selected,
+) -> Result<Vec<u8>> {
     let name = target_name(selected)?;
-    mirror.permit_package(selected)?;
     let bytes = repo
         .read_target(&name)
         .await

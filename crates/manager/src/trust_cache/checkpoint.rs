@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, path::Path};
 
 const FILE_NAME: &str = "checkpoint.json";
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 // A canonical UTF-8 JSON index may double in size when escaped as a string.
 const MAX_CHECKPOINT_BYTES: usize = 512 * 1024 + 2 * MAX_CATALOG_BYTES;
 const MAX_CATALOG_BYTES: usize = 1024 * 1024;
@@ -21,6 +21,7 @@ pub(super) struct Checkpoint {
     schema_version: u32,
     pub(super) revision: u64,
     pub(super) pin_sha256: String,
+    pub(super) cache_instance_id: String,
     pub(super) files: Vec<FileRecord>,
     pub(super) revoked_sha256: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,11 +79,12 @@ impl CachedCatalog {
 }
 
 impl Checkpoint {
-    pub(super) fn initial(pin_sha256: String) -> Self {
+    pub(super) fn initial(pin_sha256: String, cache_instance_id: String) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
             revision: 1,
             pin_sha256,
+            cache_instance_id,
             files: Vec::new(),
             revoked_sha256: Vec::new(),
             catalog: None,
@@ -117,6 +119,7 @@ impl Checkpoint {
             schema_version: SCHEMA_VERSION,
             revision,
             pin_sha256: self.pin_sha256.clone(),
+            cache_instance_id: self.cache_instance_id.clone(),
             files,
             revoked_sha256: revoked_sha256.into_iter().collect(),
             catalog,
@@ -129,6 +132,7 @@ impl Checkpoint {
         if self.schema_version != SCHEMA_VERSION
             || self.revision == 0
             || !valid_digest(&self.pin_sha256)
+            || !super::identity::valid(&self.cache_instance_id)
             || self.revoked_sha256.len() > MAX_REVOKED
             || self.revoked_sha256.iter().any(|hash| !valid_digest(hash))
             || self
