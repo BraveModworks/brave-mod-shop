@@ -113,6 +113,23 @@ and bounds the version, ticket and package responses. The verifier checks the
 downloaded length, SHA-256, full manifest and SDK bundle before committing the
 disabled install.
 
+## Complete offline registry input
+
+A trusted offline caller can use `verify_complete_test_catalog` to verify all
+unrevoked entries in one pinned-root refresh. Every package must be present
+in the bounded offline mirror and satisfy the signed listing and review,
+exact delegated publisher scope, length, digest, manifest and SDK checks.
+A signed delegated target absent from the reviewed index must already be
+revoked. Each successful result contains the index revision and digest, root
+version, trusted verification and expiry times, and immutable package bytes
+with their reviewed listing, manifest and provider identities.
+
+The result also returns the authenticated cumulative revocation policy after
+the protected trust checkpoint commits. A valid policy can advance even when
+an index or package fails verification. Consumers can persist these denials
+without accepting partial catalogue data. Compatibility stays unverified and
+the interface grants only offline test trust.
+
 ## Marketplace metadata transport
 
 The qualification host can call `refresh_marketplace_catalog` and

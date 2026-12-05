@@ -25,6 +25,8 @@ struct Fixture {
     #[serde(default)]
     store_operation: Option<StoreOperation>,
     #[serde(default)]
+    complete_catalog: bool,
+    #[serde(default)]
     catalog_operation: Option<CatalogOperation>,
 }
 
@@ -151,7 +153,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let directory = PathBuf::from(path);
     if let Some(operation) = fixture.store_operation {
-        if fixture.selection.is_some() || fixture.catalog_operation.is_some() {
+        if fixture.selection.is_some()
+            || fixture.catalog_operation.is_some()
+            || fixture.complete_catalog
+        {
             return Err("ambiguous fixture operation".into());
         }
         return store(mode, &directory, pin, files, operation);
@@ -164,6 +169,48 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("expected explicit init or open".into());
     };
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    if fixture.complete_catalog {
+        if fixture.selection.is_some() || fixture.catalog_operation.is_some() {
+            return Err("ambiguous complete catalogue fixture operation".into());
+        }
+        let refresh = runtime.block_on(verifier.verify_complete_test_catalog(files))?;
+        let (policy, catalog) = refresh.into_parts();
+        let data = match catalog {
+            Ok(catalog) => {
+                let entries: Vec<_> = catalog
+                    .entries()
+                    .iter()
+                    .map(|entry| {
+                        json!({
+                            "id": entry.listing().id,
+                            "target": entry.target_path(),
+                            "sha256": sha2_hex(entry.bytes()),
+                            "assetId": entry.provenance().asset_id,
+                            "compatibility": entry.listing().review.compatibility,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "indexSha256": catalog.index_sha256(),
+                    "verifiedAt": catalog.verified_at().to_string(),
+                    "expiresAt": catalog.expires_at().to_string(),
+                    "entries": entries,
+                })
+            }
+            Err(error) => json!({ "error": error.to_string() }),
+        };
+        println!(
+            "{}",
+            json!({
+                "revision": policy.revision(),
+                "rootVersion": policy.root_version(),
+                "rootSha256": policy.root_sha256(),
+                "revokedSha256": policy.sha256(),
+                "catalog": data,
+            })
+        );
+        return Ok(());
+    }
     if let Some(operation) = fixture.catalog_operation {
         if fixture.selection.is_some() || (!operation.refresh && !files.is_empty()) {
             return Err("ambiguous catalog fixture operation".into());
@@ -207,6 +254,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
     );
     Ok(())
+}
+
+fn sha2_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn main() -> ExitCode {
