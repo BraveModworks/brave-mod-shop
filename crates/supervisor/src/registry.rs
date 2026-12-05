@@ -65,6 +65,8 @@ struct SupervisedPreviewBinding {
     launcher_sha256: [u8; 32],
     #[serde(deserialize_with = "deserialize_sha256")]
     supervisor_sha256: [u8; 32],
+    #[serde(default)]
+    interactive: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -185,10 +187,13 @@ impl PreviewPlan {
     pub(crate) fn require_supervised(
         &self,
         launcher_sha256: [u8; 32],
+        interactive: bool,
     ) -> Result<[u8; 32], RegistryError> {
         self.supervised_preview
             .as_ref()
-            .filter(|binding| binding.launcher_sha256 == launcher_sha256)
+            .filter(|binding| {
+                binding.launcher_sha256 == launcher_sha256 && binding.interactive == interactive
+            })
             .map(|binding| binding.supervisor_sha256)
             .ok_or(RegistryError::PreviewBindingMismatch)
     }
@@ -401,7 +406,7 @@ mod tests {
         let legacy = signed_plan(None).unwrap();
         assert_eq!(legacy.require_legacy(), Ok(()));
         assert_eq!(
-            legacy.require_supervised([0xAB; 32]),
+            legacy.require_supervised([0xAB; 32], false),
             Err(RegistryError::PreviewBindingMismatch)
         );
 
@@ -415,10 +420,31 @@ mod tests {
             Err(RegistryError::PreviewBindingMismatch)
         );
         assert_eq!(
-            supervised.require_supervised([0xCD; 32]),
+            supervised.require_supervised([0xCD; 32], false),
             Err(RegistryError::PreviewBindingMismatch)
         );
-        assert_eq!(supervised.require_supervised([0xAB; 32]), Ok([0xCD; 32]));
+        assert_eq!(
+            supervised.require_supervised([0xAB; 32], false),
+            Ok([0xCD; 32])
+        );
+        assert_eq!(
+            supervised.require_supervised([0xAB; 32], true),
+            Err(RegistryError::PreviewBindingMismatch)
+        );
+        let interactive = signed_plan(Some(json!({
+            "launcher_sha256": "AB".repeat(32),
+            "supervisor_sha256": "CD".repeat(32),
+            "interactive": true,
+        })))
+        .unwrap();
+        assert_eq!(
+            interactive.require_supervised([0xAB; 32], true),
+            Ok([0xCD; 32])
+        );
+        assert_eq!(
+            interactive.require_supervised([0xAB; 32], false),
+            Err(RegistryError::PreviewBindingMismatch)
+        );
     }
 
     #[test]
