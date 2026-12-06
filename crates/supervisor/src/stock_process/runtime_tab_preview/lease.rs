@@ -51,6 +51,14 @@ impl<'a> Lease<'a> {
         self.deadline
     }
 
+    pub(super) fn remaining(&mut self) -> io::Result<Duration> {
+        self.poll()?;
+        Ok(self
+            .clock
+            .remaining()?
+            .min(self.deadline.saturating_duration_since(Instant::now())))
+    }
+
     pub(super) fn clock(&self) -> Rc<LeaseClock> {
         Rc::clone(&self.clock)
     }

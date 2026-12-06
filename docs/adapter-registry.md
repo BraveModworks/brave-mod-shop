@@ -20,9 +20,12 @@ Check the signature before decoding metadata. The checkpoint includes the sequen
 
 Each signed entry approves one exact browser image and has its own ID. A first-party registry can approve the same adapter artifact for another image by adding a separate entry with the same adapter ABI, size and digest. The installed mod package can stay at the same version. The host can look up the approved artifact for the observed image and use its digest to find cached bytes. Preview preparation checks their size and digest again. If an update changes the image identity, the new image needs its own approval even when it can use the existing artifact.
 
-The optional `supervised_preview` object contains exactly
+The optional `supervised_preview` object contains
 `launcher_sha256` and `supervisor_sha256` (both 64 uppercase hexadecimal
-digits). Isolated supervised launch requires this signed binding as well as
+digits) and an optional boolean `interactive` (default false). The signed
+interactive mode is only for operator-controlled disposable fixtures;
+automated and interactive bindings cannot be used interchangeably.
+Isolated supervised launch requires this signed binding as well as
 the exact browser and adapter identity. Older entries without the binding
 remain valid metadata but cannot authorize supervised preview. The controller
 pins the actual files and measures the executable mappings in the retained

@@ -13,8 +13,11 @@ use bms_broker::native_command_runtime::Scope;
 use std::{ffi::OsStr, io, path::Path, time::Duration};
 
 mod fixture;
+mod interactive;
 mod lease;
-use fixture::{await_acceptance, validate_fixture};
+use fixture::validate_fixture;
+use interactive::RunMode;
+pub use interactive::{InteractivePreviewControl, InteractivePreviewState};
 use lease::{unix_now, Lease};
 
 /// All paths, pins, scope and the consented digest come from the trusted
@@ -49,6 +52,7 @@ struct Exchange<'a, 'guard> {
     coordinator: &'a mut Coordinator,
     profile: &'a Path,
     lease: &'a mut Lease<'guard>,
+    mode: RunMode<'a>,
 }
 
 impl RuntimeTabPreview<'_> {
@@ -69,7 +73,7 @@ impl RuntimeTabPreview<'_> {
     /// Run the automated first-party isolated fixture once. Its verified
     /// stock acknowledgment and drained job are both needed to clear recovery.
     pub fn verify(&self, timeout: Duration) -> io::Result<()> {
-        self.verify_inner(timeout, None)
+        self.verify_inner(timeout, None, RunMode::Qualification)
     }
 
     /// Run the isolated fixture while a trusted first-party caller retains
@@ -80,13 +84,33 @@ impl RuntimeTabPreview<'_> {
         timeout: Duration,
         guard: &dyn Fn() -> io::Result<()>,
     ) -> io::Result<()> {
-        self.verify_inner(timeout, Some(guard))
+        self.verify_inner(timeout, Some(guard), RunMode::Qualification)
+    }
+
+    /// Run a separately signed interactive test fixture. Stop is requested by
+    /// a trusted host and succeeds only after authenticated restoration and
+    /// the owned job drain. No ordinary profile or production grant is added.
+    pub fn run_interactive_with_guard(
+        &self,
+        timeout: Duration,
+        guard: &dyn Fn() -> io::Result<()>,
+        control: &InteractivePreviewControl,
+    ) -> io::Result<()> {
+        let session = control.begin()?;
+        let check = || {
+            control.check_before_activation()?;
+            guard()
+        };
+        let result = self.verify_inner(timeout, Some(&check), RunMode::Interactive(control));
+        session.finish(&result);
+        result
     }
 
     fn verify_inner(
         &self,
         timeout: Duration,
         guard: Option<&dyn Fn() -> io::Result<()>>,
+        mode: RunMode<'_>,
     ) -> io::Result<()> {
         let profile = validate_fixture(self.fixture_root, self.brave_version)?;
         let offer =
@@ -107,8 +131,9 @@ impl RuntimeTabPreview<'_> {
             timeout,
             guard,
         )?;
-        let (images, mut coordinator) = self.admit(&registry, &mut lease)?;
-        let result = self.run_owned(&images, &mut coordinator, offer, &profile, &mut lease);
+        mode.check_start(&mut lease)?;
+        let (images, mut coordinator) = self.admit(&registry, &mut lease, mode)?;
+        let result = self.run_owned(&images, &mut coordinator, offer, &profile, &mut lease, mode);
         if result.is_err() {
             let _ = coordinator.runtime_fault();
         }
@@ -119,6 +144,7 @@ impl RuntimeTabPreview<'_> {
         &self,
         registry: &VerifiedRegistry,
         lease: &mut Lease<'_>,
+        mode: RunMode<'_>,
     ) -> io::Result<(Images, Coordinator)> {
         let launcher = PinnedFile::verify_sha256(
             &self.fixture_root.join("Brave Stack Tabs Preview.exe"),
@@ -140,7 +166,7 @@ impl RuntimeTabPreview<'_> {
             .plan(&image, &adapter_bytes, now)
             .map_err(registry_error)?;
         let supervisor_pin = plan
-            .require_supervised(self.launcher_sha256)
+            .require_supervised(self.launcher_sha256, mode.interactive())
             .map_err(registry_error)?;
         let supervisor = PinnedFile::verify_sha256(&std::env::current_exe()?, supervisor_pin)?;
         let store = HostStore::open_existing(self.state_directory, self.trusted_registry_key)
@@ -189,6 +215,7 @@ impl RuntimeTabPreview<'_> {
         offer: TabPackageOffer,
         profile: &Path,
         lease: &mut Lease<'_>,
+        mode: RunMode<'_>,
     ) -> io::Result<()> {
         let (token, argument) = rendezvous()?;
         lease.check()?;
@@ -212,6 +239,7 @@ impl RuntimeTabPreview<'_> {
                 coordinator,
                 profile,
                 lease,
+                mode,
             },
         );
         // Even a refused/failed exchange ends only the owned isolated job.
@@ -242,6 +270,7 @@ impl RuntimeTabPreview<'_> {
             coordinator,
             profile,
             lease,
+            mode,
         } = context;
         lease.check()?;
         pipe.accept()?;
@@ -281,6 +310,7 @@ impl RuntimeTabPreview<'_> {
                 .map_err(state_error)?,
             Phase::Starting,
         )?;
+        mode.before_activate(lease)?;
         channel.send(Control::Activate)?;
         channel.expect(Control::Ready)?;
         assert_phase(
@@ -289,7 +319,7 @@ impl RuntimeTabPreview<'_> {
                 .map_err(state_error)?,
             Phase::Running,
         )?;
-        await_acceptance(job, profile, lease)?;
+        mode.await_stop(job, profile, lease)?;
         assert_phase(
             coordinator
                 .check_deadline(lease.check()?)

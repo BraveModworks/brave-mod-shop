@@ -57,6 +57,8 @@ export class Installer {
   tasks = $state<Task[]>([]);
   log = $state<LogLine[]>([]);
   running = $state(false);
+  closingAutomatically = $state(false);
+  closePrompt = $state<Message | null>(null);
   complete = $state(false);
   failure = $state<Failure | null>(null);
   kept = $state(0);
@@ -109,7 +111,15 @@ export class Installer {
     }
   }
 
-  async run() {
+  async resolveRunning(automatic: boolean) {
+    this.step = this.runStep;
+    await this.run(automatic);
+  }
+
+  async run(closeRunning = false) {
+    if (this.running) return;
+    this.closePrompt = null;
+    this.closingAutomatically = closeRunning;
     const list = this.mode === 'install' ? INSTALL_TASKS : UNINSTALL_TASKS.filter(([id]) => id !== 'data' || this.removeData);
     this.tasks = list.map(([id, label]) => ({ id, label, state: 'pending', detail: null, values: {}, fraction: 0 }));
     this.failure = null;
@@ -120,24 +130,31 @@ export class Installer {
     channel.onmessage = (e) => this.onProgress(e);
     try {
       if (this.mode === 'install') {
-        await invoke<string>('installer_install', { dir: this.location, desktop: this.desktop, onEvent: channel });
+        await invoke<string>('installer_install', { dir: this.location, desktop: this.desktop, closeRunning, onEvent: channel });
       } else {
         this.kept = await invoke<number>('installer_uninstall', { removeData: this.removeData, onEvent: channel });
       }
       this.complete = true;
     } catch (e) {
       const failure = asFailure(e);
+      if (this.mode === 'install' && ['installer.running', 'installer.closeFailed', 'installer.closeCheckFailed'].includes(failure.key)) {
+        this.closePrompt = failure.key;
+        this.step = 1;
+        return;
+      }
       this.failure = failure;
       const task = this.tasks.find((t) => t.id === failure.task);
       if (task) Object.assign(task, { state: 'failed', detail: failure.key, values: {} });
       this.log.push({ at: new Date(), label: task?.label ?? 'installer.taskCheck', detail: failure.key, values: {}, error: failure.error, tone: 'err' });
     } finally {
       this.running = false;
+      this.closingAutomatically = false;
       this.seconds = Math.max(1, Math.round((performance.now() - started) / 1000));
     }
   }
 
   private onProgress(e: Progress) {
+    this.closingAutomatically = false;
     const task = this.tasks.find((t) => t.id === e.task);
     if (!task) return;
     task.fraction = e.fraction;

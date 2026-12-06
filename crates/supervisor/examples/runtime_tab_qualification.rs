@@ -3,7 +3,7 @@
 #[cfg(all(windows, feature = "isolated-tab-preview"))]
 mod qualification {
     use bms_broker::native_command_runtime::Scope;
-    use bms_supervisor::{HostStore, RuntimeTabPreview, SIGNING_DOMAIN};
+    use bms_supervisor::{HostStore, InteractivePreviewControl, RuntimeTabPreview, SIGNING_DOMAIN};
     use ring::{
         digest::{digest, SHA256},
         rand::SystemRandom,
@@ -12,8 +12,9 @@ mod qualification {
     use serde_json::json;
     use std::{
         fs,
-        io::{self, Read},
+        io::{self, IsTerminal, Read},
         path::{Path, PathBuf},
+        sync::Arc,
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
@@ -66,13 +67,15 @@ mod qualification {
         chrome_pin: [u8; 32],
         supervisor_pin: [u8; 32],
         state: PathBuf,
+        interactive: bool,
     }
 
     impl Inputs {
         fn read() -> io::Result<Self> {
             let args: Vec<_> = std::env::args_os().skip(1).collect();
-            if args.len() != 10 {
-                return Err(io::Error::other("usage: runtime_tab_qualification <fixture-dir> <Brave-version> <package> <package-sha256> <launcher-sha256> <adapter-sha256> <brave-sha256> <chrome-sha256> <supervisor-sha256> <new-state-dir>"));
+            let interactive = args.len() == 11 && args[10] == "--interactive";
+            if args.len() != 10 && !interactive {
+                return Err(io::Error::other("usage: runtime_tab_qualification <fixture-dir> <Brave-version> <package> <package-sha256> <launcher-sha256> <adapter-sha256> <brave-sha256> <chrome-sha256> <supervisor-sha256> <new-state-dir> [--interactive]"));
             }
             let text = |index: usize| {
                 args[index]
@@ -105,6 +108,7 @@ mod qualification {
                 chrome_pin: hash(text(7)?)?,
                 supervisor_pin: hash(text(8)?)?,
                 state: PathBuf::from(&args[9]),
+                interactive,
             })
         }
 
@@ -141,7 +145,8 @@ mod qualification {
                     "adapter_size": adapter.len(), "adapter_sha256": hex(&self.adapter_pin),
                     "supervised_preview": {
                         "launcher_sha256": hex(&self.launcher_pin),
-                        "supervisor_sha256": hex(&self.supervisor_pin)
+                        "supervisor_sha256": hex(&self.supervisor_pin),
+                        "interactive": self.interactive
                     }
                 }]
             }))
@@ -151,6 +156,11 @@ mod qualification {
 
     pub fn run() -> io::Result<()> {
         let input = Inputs::read()?;
+        if input.interactive && !io::stdin().is_terminal() {
+            return Err(io::Error::other(
+                "interactive qualification requires an operator console",
+            ));
+        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
@@ -171,7 +181,7 @@ mod qualification {
             .map_err(|_| io::Error::other("scope random source unavailable"))?;
         unused.fill(0);
         let lifetime = u64::from_le_bytes(random[..8].try_into().unwrap()).max(1);
-        RuntimeTabPreview {
+        let preview = RuntimeTabPreview {
             fixture_root: &input.root,
             brave_version: &input.version,
             brave_sha256: input.brave_pin,
@@ -189,8 +199,21 @@ mod qualification {
                 target_generation: lifetime,
                 private: false,
             },
+        };
+        if input.interactive {
+            let control = Arc::new(InteractivePreviewControl::new());
+            println!("Disposable browser fixture only. Press Enter to request authenticated Stop. The session stops before its 180-second deadline.");
+            let input_control = Arc::clone(&control);
+            std::thread::Builder::new()
+                .name("operator-stop".into())
+                .spawn(move || {
+                    let _ = io::stdin().read(&mut [0u8; 1]);
+                    input_control.request_stop();
+                })?;
+            preview.run_interactive_with_guard(Duration::from_secs(180), &|| Ok(()), &control)?;
+        } else {
+            preview.verify(Duration::from_secs(180))?;
         }
-        .verify(Duration::from_secs(180))?;
         println!("runtime-selected isolated package verified; owned job drained; no production activation authority");
         Ok(())
     }
