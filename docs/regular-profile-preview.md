@@ -73,8 +73,11 @@ presentation changes retire policy. Stop or loss of the authenticated
 connection requests restoration on the owning UI thread. The retained
 process job cannot be forcibly terminated by the controller; a successful
 authenticated restoration leaves Brave open. Unverified restoration retains
-the recovery latch and requires a normal browser restart. A browser crash or
-incomplete layout restoration remains possible.
+the recovery latch and requires a normal browser restart. Once Stop begins,
+the controller allows at most ten seconds for the authenticated Stop and
+restoration acknowledgment, bounded further by the original lease. If the
+peer stalls, the controller faults and retains the recovery latch. A browser
+crash or incomplete layout restoration remains possible.
 
 The normal-profile path, including the manager-owned lifecycle, needs
 separate security review and acceptance before everyday use. Existing

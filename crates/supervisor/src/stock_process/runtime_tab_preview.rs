@@ -371,6 +371,7 @@ impl RuntimeTabPreview<'_> {
             Phase::Running,
         )?;
         mode.await_stop(job, profile, lease)?;
+        let stop_deadline = mode.stop_deadline(lease.deadline(), std::time::Instant::now());
         assert_phase(
             coordinator
                 .check_deadline(lease.check()?)
@@ -382,8 +383,7 @@ impl RuntimeTabPreview<'_> {
             Phase::StopRequired(Fallback::UserStop),
         )?;
         lease.check()?;
-        channel.send(Control::Stop)?;
-        channel.expect(Control::Stopped)?;
+        channel.stop_by(stop_deadline)?;
         lease.check()?;
         Ok(())
     }
