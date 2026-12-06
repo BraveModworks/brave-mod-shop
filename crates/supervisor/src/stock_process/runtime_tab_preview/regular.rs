@@ -25,6 +25,10 @@ use windows_sys::Win32::{
 
 /// Read process image names only. Refuse an existing Brave instance.
 pub(super) fn require_closed_brave() -> io::Result<()> {
+    require_closed(&["brave.exe"])
+}
+
+fn require_closed(names: &[&str]) -> io::Result<()> {
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if raw == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
@@ -45,7 +49,10 @@ pub(super) fn require_closed_brave() -> io::Result<()> {
             .iter()
             .position(|&word| word == 0)
             .ok_or_else(|| io::Error::other("invalid process image name"))?;
-        if std::ffi::OsString::from_wide(&entry.szExeFile[..end]).eq_ignore_ascii_case("brave.exe")
+        let name = std::ffi::OsString::from_wide(&entry.szExeFile[..end]);
+        if names
+            .iter()
+            .any(|expected| name.eq_ignore_ascii_case(expected))
         {
             return Err(io::Error::other(
                 "Exit Brave normally before enabling the regular-profile preview.",
@@ -97,6 +104,7 @@ pub(super) fn validate_regular(root: &Path, version: &str) -> io::Result<PathBuf
                 "Brave Stack Tabs Preview.exe"
                 | "native-module.dll"
                 | "stack-tabs-preview.bmsdev"
+                | "tab-policy.bmsdev"
                 | ".bms-regular-preview",
             ) => {
                 checked_regular_file(&entry.path()).map_err(io::Error::other)?;
@@ -117,6 +125,22 @@ pub(super) fn validate_regular(root: &Path, version: &str) -> io::Result<PathBuf
 }
 
 impl RuntimeTabPreview<'_> {
+    /// Read-only preflight for the trusted manager. Existing browser processes
+    /// are never forcibly closed or used as activation targets.
+    pub fn require_regular_browser_closed() -> io::Result<()> {
+        require_closed_brave()
+    }
+
+    /// Recovery is permitted only after Brave and the manager-owned workers
+    /// have exited. No process is closed by this check.
+    pub fn require_regular_recovery_idle() -> io::Result<()> {
+        require_closed(&[
+            "brave.exe",
+            "bms-regular-host.exe",
+            "Brave Stack Tabs Preview.exe",
+        ])
+    }
+
     /// Resolve the standard installed application without opening a profile.
     pub fn installed_regular_application() -> io::Result<PathBuf> {
         installed_application()

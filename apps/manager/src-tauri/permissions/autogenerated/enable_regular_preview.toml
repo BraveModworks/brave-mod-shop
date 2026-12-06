@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-enable-regular-preview"
+description = "Enables the enable_regular_preview command without any pre-configured scope."
+commands.allow = ["enable_regular_preview"]
+
+[[permission]]
+identifier = "deny-enable-regular-preview"
+description = "Denies the enable_regular_preview command without any pre-configured scope."
+commands.deny = ["enable_regular_preview"]

@@ -70,7 +70,8 @@ separation tools, not a native-code security sandbox.
 
 The opt-in [regular-profile development candidate](regular-profile-preview.md)
 uses a retained, non-terminating job and distinct authenticated registry binding.
-It is not enabled in the normal desktop manager.
+The separate manager build feature owns the runtime; ordinary manager
+builds without reviewed embedded assets remain stock/synthetic only.
 
 ## Verification
 

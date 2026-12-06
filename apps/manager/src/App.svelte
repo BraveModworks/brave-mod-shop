@@ -21,6 +21,11 @@
 
   app.load();
   const desktop = inTauri();
+  $effect(() => {
+    if (!desktop || !app.regularBusy) return;
+    const timer = setInterval(() => { if (!app.busy) void app.refreshRegular(); }, 750);
+    return () => clearInterval(timer);
+  });
 
   const mq = (q: string) => window.matchMedia(q);
   let systemLight = $state(mq('(prefers-color-scheme: light)').matches);
