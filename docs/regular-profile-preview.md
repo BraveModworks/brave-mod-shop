@@ -57,6 +57,42 @@ The host verifies the embedded asset digests before staging them. With no
 assets, the development runtime remains unavailable. This is a local
 development build contract, not production signing or publication.
 
+### Package an isolated SDK native development preview
+
+Use the dedicated package mode only for synthetic default-profile tests in
+a disposable Windows guest. Do not install it for everyday browsing or
+use a real browser profile. It is not an alpha, marketplace, or production
+release. Its separate product name is **BraveModworks SDK Native Development
+Preview**, its application data identifier is
+`community.bravemodworks.sdk-native-preview`, and its installed executable
+is `bms-manager-sdk-native-preview.exe`. The ordinary manager and developer
+preview retain their existing identities and defaults.
+
+From `apps/manager` after installing the locked frontend dependencies,
+set the following variables to the independently reviewed runtime asset
+directory, the reviewed SHA-256 of its `runtime.json`, and the intended
+output directory. Validate the input contract without building:
+
+```powershell
+./scripts/package-windows.ps1 -SdkNativePreview -RuntimeAssets $assets `
+    -RuntimeManifestSha256 $manifestPin -OutDir $output -ValidateOnly
+```
+
+After review, repeat without `-ValidateOnly` to build the separate setup.
+Use UTF-8 without a byte order mark for `runtime.json`.
+The script requires the manifest pin and checks each of the three named
+runtime binaries against the manifest, before building and before copying
+the setup. It requires a fresh build with `regular-profile-dev` and uses
+the dedicated identity; custom configurations and `-NoBuild` are refused.
+Keep the reviewed assets unchanged during packaging. Hash validation
+establishes input identity, not compatibility, release authorization or
+successful runtime restoration. Retain the source revision, reviewed
+asset hashes, setup hash and isolated guest acceptance evidence separately.
+The existing automated developer-preview packaging workflow is unchanged.
+
+Run `./scripts/test-package-windows.ps1` for the synthetic packaging
+contract tests; they do not compile or run any manager or browser.
+
 The dedicated host directory is fresh and contains only the approved
 launcher, adapter, package, marker and recovery state. Diagnostics stay in
 that directory, not in the browsing profile. Existing Brave processes are

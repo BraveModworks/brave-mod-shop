@@ -41,6 +41,9 @@ jobs:
         with:
           artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
       - run: rustup show
+      - name: Test Windows packaging contracts with synthetic assets
+        shell: powershell
+        run: ./scripts/test-package-windows.ps1
       - run: npm ci
       - run: npm run check:locales
       - run: npm run check
