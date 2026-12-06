@@ -107,7 +107,7 @@ webview. Do not package or distribute this feature in production.
 | Command palette (Ctrl K), Ctrl B, Ctrl , and Settings search (Ctrl F) | Frontend |
 
 The **Installed** screen offers an explicit upgrade for a valid legacy preview
-store. The native confirmation preserves bundles, version history, and safe
+store. The upgrade prompt preserves bundles, version history, and safe
 mode. An unreadable store is surfaced as an error. Grouped text and site-list
 values are saved in the application's preview store alongside bundle settings.
 
