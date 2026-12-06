@@ -11,6 +11,7 @@ mod marketplace;
 mod manager_updates;
 mod preview_settings;
 mod projects;
+mod prompt;
 mod regular_runtime;
 #[cfg(feature = "signed-test-qualification")]
 mod signed_qualification;
@@ -189,12 +190,7 @@ async fn migrate_preview_store(app: tauri::AppHandle, s: State<'_, Store>) -> Re
     if !needs_migration(&lock(&s)) {
         return Err("The preview store does not need migration.".into());
     }
-    let confirmed = app
-        .dialog()
-        .message("Upgrade this device’s preview store to support saved settings? Existing bundles and preview history will be preserved.")
-        .title("Upgrade preview store")
-        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
-        .blocking_show();
+    let confirmed = prompt::confirm(&app, &prompt::Prompt::migrate_store()).await?;
     if !confirmed {
         return Ok(None);
     }
@@ -614,7 +610,18 @@ pub fn run() {
                 dir: dir.unwrap_or_default(),
                 plan: Mutex::new(None),
             });
+            app.manage(prompt::Prompts::default());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::Moved(_)
+                    | tauri::WindowEvent::Resized(_)
+                    | tauri::WindowEvent::ScaleFactorChanged { .. }
+            ) {
+                prompt::follow(window);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             marketplace::marketplace_page,
@@ -655,6 +662,8 @@ pub fn run() {
             projects::project_document,
             projects::save_project_document,
             projects::export_project,
+            prompt::prompt_ready,
+            prompt::prompt_answer,
         ])
         .run(context)
         .expect("error while running the BraveModworks manager");

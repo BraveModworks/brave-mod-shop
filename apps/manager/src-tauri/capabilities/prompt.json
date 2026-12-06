@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "prompt",
+  "description": "The confirmation prompt shown over the manager: it can only report that it has drawn and send the person's answer. No window controls, manager commands, shell, filesystem or HTTP access.",
+  "windows": ["prompt-*"],
+  "permissions": [
+    "allow-prompt-ready",
+    "allow-prompt-answer"
+  ]
+}

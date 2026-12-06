@@ -1,10 +1,15 @@
 //! IPC exposes only a revision-bound SDK selection and a stop request.
-//! Consent text, native runtime assets and paths are owned by Rust.
+//! Consent prompts, native runtime assets and paths are owned by Rust.
 use super::RegularStatus;
-use crate::{lock_regular_owner, with_prefs, Prefs, Res, Store};
-use bms_manager::preferences::Locale;
+use crate::{
+    lock_regular_owner,
+    prompt::{self, Fact, Prompt, Tags, Tone},
+    Res, Store,
+};
 use tauri::State;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+/// The capabilities the regular-profile runtime applies.
+const CAPABILITIES: [&str; 3] = ["ui.layout.tabs", "ui.layout.rows", "ui.tab-groups"];
 
 #[tauri::command]
 pub(crate) async fn regular_status(s: State<'_, Store>) -> Res<RegularStatus> {
@@ -28,25 +33,43 @@ fn selection(s: &State<'_, Store>, id: &str, digest: &str, revision: u64) -> Res
         .map_err(|_| "native.selectionChanged".into())
 }
 
-fn consent_copy(locale: Locale, recover: bool) -> Res<(String, String)> {
-    let source = match locale {
-        Locale::English => include_str!("../../../src/lib/locales/en-US.json"),
-        Locale::Portuguese => include_str!("../../../src/lib/locales/pt-PT.json"),
-        Locale::Spanish => include_str!("../../../src/lib/locales/es.json"),
-        Locale::German => include_str!("../../../src/lib/locales/de.json"),
-    };
-    let catalog: serde_json::Value =
-        serde_json::from_str(source).map_err(|_| "native.startFailed")?;
-    let read = |key: &str| {
-        catalog[key]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "native.startFailed".to_string())
-    };
-    if recover {
-        Ok((read("native.recoverTitle")?, read("native.recoverBody")?))
-    } else {
-        Ok((read("native.consentTitle")?, read("native.consentBody")?))
+/// Asks before applying the exact SDK package to the regular Brave profile.
+fn consent(id: &str, version: &str, sha256: &str) -> Prompt {
+    Prompt {
+        tone: Tone::Warning,
+        title: "native.consentTitle",
+        body: "native.consentBody",
+        confirm: "native.action",
+        facts: vec![
+            Fact {
+                label: "common.package",
+                value: id.to_owned(),
+            },
+            Fact {
+                label: "common.version",
+                value: version.to_owned(),
+            },
+            Fact {
+                label: "prompt.sha256",
+                value: sha256.to_owned(),
+            },
+        ],
+        tags: Some(Tags {
+            label: "preview.capabilities",
+            items: CAPABILITIES.map(str::to_owned).to_vec(),
+        }),
+    }
+}
+
+/// Asks the person to acknowledge recovery after an unclean session.
+fn recovery() -> Prompt {
+    Prompt {
+        tone: Tone::Warning,
+        title: "native.recoverTitle",
+        body: "native.recoverBody",
+        confirm: "native.recover",
+        facts: Vec::new(),
+        tags: None,
     }
 }
 
@@ -54,22 +77,14 @@ fn consent_copy(locale: Locale, recover: bool) -> Res<(String, String)> {
 pub(crate) async fn enable_regular_preview(
     app: tauri::AppHandle,
     s: State<'_, Store>,
-    p: State<'_, Prefs>,
     id: String,
     sha256: String,
     revision: u64,
 ) -> Res<RegularStatus> {
     let version = selection(&s, &id, &sha256, revision)?;
-    let locale = with_prefs(&p, |store| {
-        store
-            .snapshot()
-            .map(|snapshot| snapshot.preferences.appearance.locale)
-            .map_err(|_| "native.startFailed".to_string())
-    })?;
-    let (title, body) = consent_copy(locale, false)?;
-    let approved = app.dialog().message(format!(
-        "{body}\n\n{id} {version}\nSHA-256: {sha256}\n\nui.layout.tabs, ui.layout.rows, ui.tab-groups"
-    )).title(title).buttons(MessageDialogButtons::OkCancel).blocking_show();
+    let approved = prompt::confirm(&app, &consent(&id, &version, &sha256))
+        .await
+        .map_err(|_| "native.startFailed")?;
     let guard = lock_regular_owner(&s)?;
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
     if !approved {
@@ -96,27 +111,48 @@ pub(crate) async fn disable_regular_preview(s: State<'_, Store>) -> Res<RegularS
 pub(crate) async fn recover_regular_preview(
     app: tauri::AppHandle,
     s: State<'_, Store>,
-    p: State<'_, Prefs>,
 ) -> Res<RegularStatus> {
     // Do not display a recovery prompt in a manager without writer ownership.
     drop(lock_regular_owner(&s)?);
-    let locale = with_prefs(&p, |store| {
-        store
-            .snapshot()
-            .map(|snapshot| snapshot.preferences.appearance.locale)
-            .map_err(|_| "native.startFailed".to_string())
-    })?;
-    let (title, body) = consent_copy(locale, true)?;
-    let approved = app
-        .dialog()
-        .message(body)
-        .title(title)
-        .buttons(MessageDialogButtons::OkCancel)
-        .blocking_show();
+    let approved = prompt::confirm(&app, &recovery())
+        .await
+        .map_err(|_| "native.startFailed")?;
     let _owner = lock_regular_owner(&s)?;
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
     if approved {
         runtime.recover()?;
     }
     Ok(runtime.status())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consent_names_the_exact_package_digest_and_capabilities() {
+        let prompt = consent("org.example.tabs", "1.2.3", "ab12");
+        assert_eq!(prompt.tone, Tone::Warning);
+        let facts: Vec<_> = prompt
+            .facts
+            .iter()
+            .map(|fact| (fact.label, fact.value.as_str()))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                ("common.package", "org.example.tabs"),
+                ("common.version", "1.2.3"),
+                ("prompt.sha256", "ab12"),
+            ]
+        );
+        assert_eq!(prompt.tags.unwrap().items, CAPABILITIES);
+    }
+
+    #[test]
+    fn regular_prompt_keys_are_in_every_catalog() {
+        for prompt in [consent("id", "1.0.0", "00"), recovery()] {
+            prompt::assert_keys_in_catalogs(&prompt);
+        }
+    }
 }

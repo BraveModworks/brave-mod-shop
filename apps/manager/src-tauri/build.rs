@@ -39,6 +39,9 @@ const COMMANDS: &[&str] = &[
     "project_document",
     "save_project_document",
     "export_project",
+    // Confirmation prompt window only (see capabilities/prompt.json).
+    "prompt_ready",
+    "prompt_answer",
     // Setup and uninstall window only (see capabilities/installer.json).
     "installer_info",
     "installer_validate",
