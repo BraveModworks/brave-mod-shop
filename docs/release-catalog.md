@@ -27,6 +27,11 @@ binding and cumulative revocations described in
 For the release profile:
 
 - The authenticated index uses `kind: "release-catalog"`.
+- Each package ID must be the canonical `github.repository.r<repository-id>`
+  matching the independently reviewed numeric GitHub repository ID. Legacy
+  IDs remain readable for offline previews and historical test fixtures;
+  they cannot be admitted under the release profile. Renames do not change
+  package identity; publisher transfers still require independent review.
 - Each exact review uses `decision: "accept-release"` and
   `kind: "release-catalog-review"` (BMSDEV01) or
   `kind: "release-host-chooser-review"` (BMSDEV02).

@@ -75,6 +75,14 @@ fn require_review(entry: &Entry, preview: &Preview, profile: Profile) -> Result<
     let r = &entry.review;
     let safe_number = |n| (1..=9_007_199_254_740_991).contains(&n);
     let repository = string(&preview.listing, "repository")?;
+    let package_id = string(&preview.manifest, "id")?;
+    // The test profile retains its historical synthetic fixtures. A release
+    // review must bind the package to the independently verified repository.
+    if matches!(profile, Profile::Release) && !package_id.starts_with("github.repository.") {
+        return Err(refuse(
+            "release catalog requires GitHub repository identity",
+        ));
+    }
     let capabilities = preview.manifest["capabilities"]
         .as_array()
         .ok_or_else(|| refuse("invalid manifest capabilities"))?;
@@ -104,10 +112,7 @@ fn require_review(entry: &Entry, preview: &Preview, profile: Profile) -> Result<
         || !r.license_reviewed
         || !r.source_reviewed
         || r.repository != repository
-        || !bms_sdk::github_repository::matches_repository_id(
-            string(&preview.manifest, "id")?,
-            r.repository_id,
-        )
+        || !bms_sdk::github_repository::matches_repository_id(package_id, r.repository_id)
         || repository.is_empty()
         || repository.len() > 141
         || ![r.repository_id, r.publisher_id, r.release_id, r.asset_id]

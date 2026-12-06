@@ -11,6 +11,8 @@ from generate_preview_lease import (
     binding, bundle, canonical, MOD_ID, reviewed_entry, role_fields, sha, target_path,
 )
 
+RELEASE_MOD_ID = "github.repository.r100"
+
 ROLE_KEYS = {
     "root": ("root-a", "root-b"),
     "targets": ("targets-a", "targets-b"),
@@ -53,8 +55,9 @@ def root(version=1, weak=False):
 
 
 def revision(number, version, *, test_profile=False, missing_review=False,
-             revoked=False, shared_publisher=False, weak_root=False):
-    manifest, package = bundle(version)
+             revoked=False, shared_publisher=False, weak_root=False,
+             mod_id=RELEASE_MOD_ID):
+    manifest, package = bundle(version, mod_id)
     entry = reviewed_entry(manifest, package)
     if not test_profile:
         entry["review"].update(kind="release-catalog-review", decision="accept-release")
@@ -70,7 +73,7 @@ def revision(number, version, *, test_profile=False, missing_review=False,
         targets={name: binding(data) for name, data in payloads.items()},
         delegations={"keys": {KEY_IDS[signer]: KEYS[signer]},
                      "roles": [dict(role_keys(signer), name="publisher",
-                                    terminating=True, paths=[f"mods/{MOD_ID}/*"])]}))
+                                    terminating=True, paths=[f"mods/{mod_id}/*"])]}))
     publisher = sign(signer, dict(role_fields("targets", number),
         targets={entry["packageTarget"]: binding(package)}))
     snapshot = sign("snapshot", dict(role_fields("snapshot", number), meta={
@@ -90,7 +93,7 @@ def revision(number, version, *, test_profile=False, missing_review=False,
 
 
 def main():
-    data = {"root": root().hex(), "id": MOD_ID, "revisions": [
+    data = {"root": root().hex(), "id": RELEASE_MOD_ID, "revisions": [
         revision(1, "1.0.0"),
         revision(2, "2.0.0"),
         revision(3, "2.0.0", missing_review=True, revoked=True),
@@ -98,6 +101,8 @@ def main():
         revision(5, "1.0.0", test_profile=True),
         revision(6, "1.0.0", shared_publisher=True),
         revision(7, "1.0.0", weak_root=True),
+        revision(8, "1.0.0", mod_id=MOD_ID),
+        revision(9, "1.0.0", mod_id="github.repository.r101"),
     ]}
     Path(__file__).with_name("release_catalog.json").write_text(
         json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")

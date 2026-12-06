@@ -134,6 +134,21 @@ fn release_catalog_is_typed_and_test_envelopes_cannot_cross_profiles() {
 }
 
 #[test]
+fn signed_release_rejects_legacy_and_mismatched_repository_ids() {
+    let f = fixture();
+    let rt = runtime();
+    for index in [7, 8] {
+        let dir = Scratch::new();
+        let mut verifier = ReleaseVerifier::initialize(&dir.0, root(&f)).unwrap();
+        let (_, catalog) = rt
+            .block_on(verifier.verify_complete_release_catalog(f.revisions[index].files()))
+            .unwrap()
+            .into_parts();
+        assert!(catalog.is_err());
+    }
+}
+
+#[test]
 fn weak_rotations_and_reused_publisher_keys_are_refused() {
     let f = fixture();
     let rt = runtime();
