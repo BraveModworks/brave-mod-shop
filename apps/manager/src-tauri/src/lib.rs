@@ -64,12 +64,25 @@ fn lock<'a>(s: &'a State<'_, Store>) -> MutexGuard<'a, Result<PreviewManager, St
     s.manager.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// Runtime polling and recovery can write durable state. Only the instance
+// holding the preview store's writer lock may perform those operations.
+fn lock_regular_owner<'a>(
+    s: &'a State<'_, Store>,
+) -> Res<MutexGuard<'a, Result<PreviewManager, StoreProblem>>> {
+    let guard = lock(s);
+    guard.as_ref().map_err(|_| "native.selectionChanged")?;
+    Ok(guard)
+}
+
 fn with<T>(s: &State<'_, Store>, f: impl FnOnce(&mut PreviewManager) -> Res<T>) -> Res<T> {
     let mut guard = lock(s);
-    if s.regular.lock().map_err(|_| "native.recovery")?.busy() {
-        return Err("native.busy".into());
-    }
-    with_open(&mut guard, f)
+    with_open(&mut guard, |manager| {
+        s.regular
+            .lock()
+            .map_err(|_| "native.recovery")?
+            .allow_mutation()?;
+        f(manager)
+    })
 }
 
 fn with_open<T>(
@@ -257,7 +270,7 @@ async fn enable_preview(s: State<'_, Store>, id: String, sha256: String) -> Res<
 
 #[tauri::command]
 async fn disable_preview(s: State<'_, Store>) -> Res<Status> {
-    let mut guard = lock(&s);
+    let mut guard = lock_regular_owner(&s)?;
     s.regular.lock().map_err(|_| "native.recovery")?.stop();
     with_open(&mut guard, |m| {
         m.disable_preview();
@@ -267,12 +280,12 @@ async fn disable_preview(s: State<'_, Store>) -> Res<Status> {
 
 #[tauri::command]
 async fn set_safe_mode(s: State<'_, Store>, on: bool) -> Res<Status> {
-    let mut guard = lock(&s);
+    let mut guard = lock_regular_owner(&s)?;
     let mut regular = s.regular.lock().map_err(|_| "native.recovery")?;
     if on {
         regular.stop();
-    } else if regular.busy() {
-        return Err("native.busy".into());
+    } else {
+        regular.allow_mutation()?;
     }
     with_open(&mut guard, |m| {
         m.set_safe_mode(on).map_err(|e| e.to_string())?;

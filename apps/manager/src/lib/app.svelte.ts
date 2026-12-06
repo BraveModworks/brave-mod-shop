@@ -68,6 +68,7 @@ class App {
   }
 
   get regularBusy() { return this.regular.id !== null; }
+  get regularBlocked() { return this.regularBusy || this.regular.phase === 'recovery'; }
   get activePreviewId() { return this.regular.id ?? this.store?.active ?? null; }
 
   async refreshRegular() {

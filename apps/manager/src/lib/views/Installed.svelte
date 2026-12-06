@@ -66,7 +66,7 @@
         {:else}{tr('installed.description')} <Pending issue="service" kind="off" />{/if}
       </p>
     </div>
-    <Button variant="outline" size="sm" disabled={app.busy || app.regularBusy || !app.store} onclick={importBundle}><FileUp aria-hidden="true" />{tr('installed.import')}</Button>
+    <Button variant="outline" size="sm" disabled={app.busy || app.regularBlocked || !app.store} onclick={importBundle}><FileUp aria-hidden="true" />{tr('installed.import')}</Button>
     <Button variant="outline" size="sm" onclick={openFolder}><FolderOpen aria-hidden="true" />{tr(inTauri() ? 'settings.openFolder' : 'installed.folder')}</Button>
     <Button variant="ghost" size="sm" onclick={pauseAll} disabled={inTauri() && (app.busy || !app.activePreviewId)}>
       <Pause aria-hidden="true" />{tr(inTauri() ? 'installed.stopPreview' : 'installed.pauseAll')}

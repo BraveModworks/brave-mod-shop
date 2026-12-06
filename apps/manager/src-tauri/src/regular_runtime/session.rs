@@ -1,11 +1,13 @@
 //! Owns the manager's private control pipe and durable recovery marker.
 //! Never terminates a browser or its process job.
 use super::{assets, RegularStatus};
+mod recovery;
+use recovery::{check_ancestors, checked_root, completed_previous, remove_acknowledged_pending};
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    os::windows::{fs::MetadataExt, process::CommandExt},
-    path::{Path, PathBuf},
+    os::windows::process::CommandExt,
+    path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -14,7 +16,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const REPARSE: u32 = 0x400;
 const NO_WINDOW: u32 = 0x0800_0000;
 
 struct Session {
@@ -49,34 +50,10 @@ impl RegularRuntime {
             Err(error) if error.kind() == io::ErrorKind::NotFound)
     }
 
-    fn completed_previous(&self) -> bool {
-        // A successful authenticated Stop remains observable even if the
-        // manager closed before it could reap the controller.
-        let Ok(name) = bounded_text(&self.pending(), 128) else {
-            return false;
-        };
-        let Some(suffix) = name.strip_prefix("session-") else {
-            return false;
-        };
-        let Some((pid, stamp)) = suffix.split_once('-') else {
-            return false;
-        };
-        if pid.is_empty()
-            || stamp.is_empty()
-            || !pid.bytes().all(|b| b.is_ascii_digit())
-            || !stamp.bytes().all(|b| b.is_ascii_digit())
-        {
-            return false;
-        }
-        let session = self.root.join(name);
-        check_ancestors(&session).is_ok()
-            && bounded_text(&session.join("runtime-complete"), 128)
-                .is_ok_and(|text| text == "authenticated-stock-restoration-v1")
-    }
-
     fn clear_completed(&mut self) {
-        if self.session.is_none()
-            && self.completed_previous()
+        if !self.fault
+            && self.session.is_none()
+            && completed_previous(&self.root)
             && fs::remove_file(self.pending()).is_ok()
         {
             self.fault = false;
@@ -94,7 +71,7 @@ impl RegularRuntime {
                 // Only the pinned supervisor's successful authenticated Stop
                 // may clear this marker. A crash or refused stop retains it.
                 self.fault = !exit.success()
-                    || !self.completed_previous()
+                    || !completed_previous(&self.root)
                     || fs::remove_file(self.pending()).is_err();
             }
             Err(_) => {
@@ -123,15 +100,12 @@ impl RegularRuntime {
         }
     }
 
-    pub fn busy(&mut self) -> bool {
+    fn busy(&mut self) -> bool {
         self.poll();
         self.session.is_some()
     }
 
-    pub fn preflight(&mut self) -> Result<(), String> {
-        if !assets::available() {
-            return Err("native.runtimeUnavailable".into());
-        }
+    pub fn allow_mutation(&mut self) -> Result<(), String> {
         if self.busy() {
             return Err("native.busy".into());
         }
@@ -139,6 +113,14 @@ impl RegularRuntime {
         if self.recovery_required() {
             return Err("native.recovery".into());
         }
+        Ok(())
+    }
+
+    pub fn preflight(&mut self) -> Result<(), String> {
+        if !assets::available() {
+            return Err("native.runtimeUnavailable".into());
+        }
+        self.allow_mutation()?;
         bms_supervisor::RuntimeTabPreview::require_regular_browser_closed()
             .map_err(|_| "native.closeBrave".to_string())
     }
@@ -257,49 +239,11 @@ impl RegularRuntime {
         check_ancestors(&self.root).map_err(|_| "native.recovery")?;
         // Retain prior session files and recovery evidence. Explicit native
         // consent and a closed browser are required before clearing the lock.
-        fs::remove_file(self.pending()).map_err(|_| "native.recovery")?;
+        remove_acknowledged_pending(&self.pending()).map_err(|_| "native.recovery")?;
         self.fault = false;
         Ok(())
     }
 }
 
-fn bounded_text(path: &Path, max: u64) -> io::Result<String> {
-    let meta = fs::symlink_metadata(path)?;
-    if !meta.is_file() || meta.file_attributes() & REPARSE != 0 || meta.len() > max {
-        return Err(io::Error::other("invalid runtime state marker"));
-    }
-    let mut text = String::new();
-    fs::File::open(path)?
-        .take(max + 1)
-        .read_to_string(&mut text)?;
-    if text.len() as u64 > max {
-        return Err(io::Error::other("runtime marker exceeds bound"));
-    }
-    Ok(text)
-}
-
-fn checked_root(path: &Path) -> io::Result<()> {
-    if !path.is_absolute() {
-        return Err(io::Error::other("relative runtime directory"));
-    }
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("missing runtime parent"))?;
-    check_ancestors(parent)?;
-    match fs::create_dir(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-    check_ancestors(path)
-}
-
-fn check_ancestors(path: &Path) -> io::Result<()> {
-    for part in path.ancestors().filter(|part| !part.as_os_str().is_empty()) {
-        let meta = fs::symlink_metadata(part)?;
-        if !meta.is_dir() || meta.file_attributes() & REPARSE != 0 {
-            return Err(io::Error::other("redirected runtime directory"));
-        }
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod tests;

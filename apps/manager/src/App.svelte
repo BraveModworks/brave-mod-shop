@@ -1,12 +1,13 @@
 <script lang="ts">
   import { app } from '$lib/app.svelte';
-  import { setLocale } from '$lib/i18n.svelte';
+  import { setLocale, tr } from '$lib/i18n.svelte';
   import TitleBar from '$lib/components/TitleBar.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import Discover from '$lib/views/Discover.svelte';
   import MarketplaceDiscover from '$lib/views/MarketplaceDiscover.svelte';
-  import { inTauri } from '$lib/api';
+  import { api, inTauri } from '$lib/api';
+  import { Button } from '$lib/components/ui/button';
   import ModDetails from '$lib/views/ModDetails.svelte';
   import Installed from '$lib/views/Installed.svelte';
   import ModSettingsPage from '$lib/views/ModSettingsPage.svelte';
@@ -61,6 +62,13 @@
 {#if setup.open}<Setup />{:else}
 <div class="flex h-full flex-col">
   <TitleBar />
+  {#if desktop && app.regular.phase === 'recovery'}
+    <div role="alert" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-warn/40 bg-warn-soft px-4 py-2.5 text-[13px]">
+      <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />
+      <p class="flex-1">{tr('native.recovery')}</p>
+      <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.runRegular(api.recoverRegular)}>{tr('native.recover')}</Button>
+    </div>
+  {/if}
   <div class="flex min-h-0 flex-1">
     {#if app.route.name !== 'settings'}<Sidebar {collapsed} />{/if}
     <main class="min-w-0 flex-1 overflow-auto bg-bg">

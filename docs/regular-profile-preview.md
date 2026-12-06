@@ -36,6 +36,14 @@ requests restoration. An authenticated completion marker allows recovery
 after a clean stop; otherwise the manager requires explicit recovery with
 Brave and the first-party workers closed. No process is forcibly closed.
 
+The instance holding the preview store writer lock also owns native
+session polling, Stop, and recovery. Other manager instances cannot
+change its recovery markers. While recovery is required, the manager
+blocks preview mutations and exposes **Recover session** in a persistent
+banner, even if the associated bundle is absent. A missing marker is not
+proof of restoration; explicit recovery still requires all relevant
+processes to have exited normally.
+
 ## Build-time runtime assets
 
 A trusted Windows manager build with `regular-profile-dev` may set

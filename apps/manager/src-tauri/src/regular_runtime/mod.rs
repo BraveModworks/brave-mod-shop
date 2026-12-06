@@ -36,8 +36,8 @@ impl RegularRuntime {
         }
     }
 
-    pub fn busy(&mut self) -> bool {
-        false
+    pub fn allow_mutation(&mut self) -> Result<(), String> {
+        Ok(())
     }
 
     pub fn preflight(&mut self) -> Result<(), String> {

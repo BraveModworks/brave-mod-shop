@@ -1,18 +1,19 @@
 //! IPC exposes only a revision-bound SDK selection and a stop request.
 //! Consent text, native runtime assets and paths are owned by Rust.
 use super::RegularStatus;
-use crate::{lock, with_prefs, Prefs, Res, Store};
+use crate::{lock_regular_owner, with_prefs, Prefs, Res, Store};
 use bms_manager::preferences::Locale;
 use tauri::State;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 #[tauri::command]
 pub(crate) async fn regular_status(s: State<'_, Store>) -> Res<RegularStatus> {
+    let _owner = lock_regular_owner(&s)?;
     Ok(s.regular.lock().map_err(|_| "native.recovery")?.status())
 }
 
 fn selection(s: &State<'_, Store>, id: &str, digest: &str, revision: u64) -> Res<String> {
-    let guard = lock(s);
+    let guard = lock_regular_owner(s)?;
     let manager = guard.as_ref().map_err(|_| "native.selectionChanged")?;
     s.regular
         .lock()
@@ -69,7 +70,7 @@ pub(crate) async fn enable_regular_preview(
     let approved = app.dialog().message(format!(
         "{body}\n\n{id} {version}\nSHA-256: {sha256}\n\nui.layout.tabs, ui.layout.rows, ui.tab-groups"
     )).title(title).buttons(MessageDialogButtons::OkCancel).blocking_show();
-    let guard = lock(&s);
+    let guard = lock_regular_owner(&s)?;
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
     if !approved {
         return Ok(runtime.status());
@@ -85,6 +86,7 @@ pub(crate) async fn enable_regular_preview(
 
 #[tauri::command]
 pub(crate) async fn disable_regular_preview(s: State<'_, Store>) -> Res<RegularStatus> {
+    let _owner = lock_regular_owner(&s)?;
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
     runtime.stop();
     Ok(runtime.status())
@@ -96,6 +98,8 @@ pub(crate) async fn recover_regular_preview(
     s: State<'_, Store>,
     p: State<'_, Prefs>,
 ) -> Res<RegularStatus> {
+    // Do not display a recovery prompt in a manager without writer ownership.
+    drop(lock_regular_owner(&s)?);
     let locale = with_prefs(&p, |store| {
         store
             .snapshot()
@@ -109,7 +113,7 @@ pub(crate) async fn recover_regular_preview(
         .title(title)
         .buttons(MessageDialogButtons::OkCancel)
         .blocking_show();
-    let _guard = lock(&s);
+    let _owner = lock_regular_owner(&s)?;
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
     if approved {
         runtime.recover()?;
