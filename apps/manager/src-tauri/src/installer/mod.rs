@@ -7,6 +7,7 @@
 //! fails. The Apps entry runs the installed manager with `--uninstall`.
 
 mod ops;
+mod running;
 mod win;
 
 use ops::{Entry, Failure, Product, System};
@@ -356,6 +357,7 @@ async fn installer_install(
     s: State<'_, Session>,
     dir: String,
     desktop: bool,
+    close_running: bool,
     on_event: Channel<ops::Event>,
 ) -> Result<String, Failure> {
     let _busy = Busy::take(&s.busy)?;
@@ -369,6 +371,8 @@ async fn installer_install(
         PathBuf::from(dir.trim()),
     );
     let exe = tauri::async_runtime::spawn_blocking(move || {
+        ops::check_location(&dir, &product.exe).map_err(|key| Failure::new("check", key, ""))?;
+        running::prepare_update(&dir.join(&product.exe), close_running)?;
         let req = ops::InstallRequest {
             product: &product,
             source: &source,
