@@ -12,6 +12,8 @@ mod mapped_image;
 #[cfg(windows)]
 mod native_peer_smoke;
 mod registry;
+#[cfg(windows)]
+mod regular_stock;
 #[cfg(any(all(windows, feature = "isolated-tab-preview"), test))]
 mod runtime_tab_adapter;
 #[cfg(any(all(windows, feature = "isolated-tab-preview"), test))]
@@ -33,6 +35,8 @@ pub use lifecycle::{Fallback, LaunchMode, Phase, PreviewInput, Supervisor, Trans
 #[cfg(windows)]
 pub use native_peer_smoke::verify_native_peer_fixture;
 pub use registry::{AdapterArtifact, Checkpoint, RegistryError, VerifiedRegistry, SIGNING_DOMAIN};
+#[cfg(windows)]
+pub use regular_stock::RegularStockSession;
 #[cfg(all(windows, feature = "isolated-tab-preview"))]
 pub use runtime_tab_adapter::{run_runtime_tab_adapter, RuntimeTabAction};
 #[cfg(windows)]
