@@ -15,10 +15,16 @@ Use a fresh Windows x64 VM snapshot and a standard user with no existing manager
 1. Record the Windows build, WebView2 runtime version or absence, source revision and build provenance. Match the setup name, byte length and SHA-256 against the build evidence with `Get-Item` and `Get-FileHash -Algorithm SHA256`.
 2. Run the setup EXE using the default destination. Confirm installation succeeds for the standard user without an elevation prompt and creates the expected Installed apps and Start menu entries. Confirm the installed program has the setup EXE's SHA-256. Exercise cancellation, an open manager during setup, and any WebView2 prerequisite errors in a fresh snapshot. If Windows already includes WebView2, record missing-runtime coverage as pending until tested in a suitable VM.
 3. Launch from the Start menu. Complete the first-run setup, verify the manager renders without an error, and confirm Installed shows zero mods before importing any package. Close and relaunch to verify setup persistence. For a development preview, confirm its executable and data directories match the preview identity and the standard manager directories are untouched.
-4. Check that the installed application directory contains the project's
+4. With the manager open, run setup again and choose Update. Confirm setup
+   asks whether to close the manager automatically or manually before changing
+   files. Cancel and confirm the manager and installed files remain unchanged.
+   Repeat with manual closure and Retry, then with automatic closure. Confirm
+   a blocked close returns to the prompt, and other installed editions and
+   Brave remain open. Check the installed executable hash after the update.
+5. Check that the installed application directory contains the project's
    Apache-2.0 license and attribution files under
    `licenses\BraveModworks`.
-5. Uninstall through Installed apps. Verify the entry, shortcuts and executable are removed. Record whether **Also remove my mods, settings and downloaded packages** was selected and whether the preview data was kept or removed as expected. Record any errors and revert to the clean snapshot when done.
+6. Uninstall through Installed apps. Verify the entry, shortcuts and executable are removed. Record whether **Also remove my mods, settings and downloaded packages** was selected and whether the preview data was kept or removed as expected. Record any errors and revert to the clean snapshot when done.
 
 ## Alpha release gates
 

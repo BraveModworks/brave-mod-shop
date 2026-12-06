@@ -34,6 +34,13 @@ build the Windows x64 setup EXE. The script prints the setup path. Use a
 standard-user Windows VM with WebView2 for the
 [setup acceptance checklist](../../docs/private-alpha-acceptance.md).
 
+Before updating an existing installation, setup checks whether its manager
+executable is running or locked. Choose **Try to close automatically** to
+request a normal Windows close, or close the manager yourself and choose
+**I've closed it - retry**. Setup waits for the manager to exit; if it is still
+open, it asks again without replacing files. No process is force-terminated,
+and setup does not close Brave or another installed edition.
+
 ## Signed test qualification
 
 Use only a disposable QA host and an independently provisioned test root.
@@ -150,6 +157,7 @@ tracks the remaining service integration and broader reset design.
 - **`src/lib/fields.ts` and `components/SchemaForm.svelte`:** one field model and form for all 12 control types, matching the SDK's grouped schema. SDK v1 fields map onto it.
 - **`src-tauri`:** its own Cargo workspace, outside the root workspace. Tauri uses WebView2 on Windows and has its own Windows workflow (`.github/workflows/manager-ui.yml`). The quality workflow verifies its Cargo lockfile SBOM separately from the root workspace.
 - **`capabilities/default.json`:** grants only this app's commands (one `allow-<command>` each) plus minimize, maximize, close and window dragging. There's no shell, filesystem, generic HTTP or opener plugin. Marketplace reads use the fixed-origin native command. The only process the app starts is File Explorer on its own store folder.
+- **`capabilities/prompt.json` and `src-tauri/src/prompt.rs`:** confirmations the manager asks before changing local state, such as upgrading the preview store, open in their own `prompt-<id>` window laid over the manager and drawn in the app's design. Rust chooses every message key and value, disables the manager until the person answers and accepts the answer only from that prompt's window. The prompt window can only report that it has drawn and send its answer; the manager webview can neither open nor answer a prompt. File pickers stay native.
 - **Untrusted input:** the webview never sends a path, and author text is rendered as text, never as HTML.
 
 ## Interface language
