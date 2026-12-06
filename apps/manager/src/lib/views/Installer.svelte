@@ -8,6 +8,7 @@
   import { getLocale, LANGUAGE_NAMES, setLocale, tr, type Locale, type Message } from '$lib/i18n.svelte';
   import { Installer, type InstallerMode } from '$lib/installer.svelte';
   import StepIcon from '$lib/components/StepIcon.svelte';
+  import CloseRunningDialog from '$lib/components/CloseRunningDialog.svelte';
   import { Button } from '$lib/components/ui/button';
   import { Switch } from '$lib/components/ui/switch';
   import * as Select from '$lib/components/ui/select';
@@ -75,6 +76,7 @@
   const subheading = $derived.by(() => {
     if (inst.failure) return inst.mode === 'install' ? t(inst.failure.rolledBack ? 'installer.rolledBack' : 'installer.rollbackFailed') : t('installer.uninstallStoppedHelp');
     if (inst.complete) return t(inst.mode === 'install' ? 'installer.installCompleteHelp' : 'installer.removeCompleteHelp');
+    if (inst.closingAutomatically) return t('installer.waitingForClose');
     return tr('setup.currentTask', { task: inst.current ? t(inst.current.label) : tr('setup.starting') });
   });
 </script>
@@ -357,6 +359,8 @@
     </footer>
   </main>
 </div>
+
+<CloseRunningDialog installer={inst} />
 
 <style>
   .rail-glow { background: radial-gradient(140% 55% at 0% 0%, var(--accent-soft), transparent 70%); }
