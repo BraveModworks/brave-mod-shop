@@ -33,7 +33,7 @@
 
 ## Downloads
 
-The [manager release repository](https://github.com/BraveModworks/manager/releases) publishes Windows installers, manager changelogs, notices and checksums. Mods are released independently in their authors' repositories, for example [Stack Tabs](https://github.com/Beelzebub2/stack-tabs/releases). Core retains implementation source and build-provenance tags; it does not bundle mods with manager installers. Read each development preview's compatibility and qualification limitations before use.
+The [shop releases](https://github.com/BraveModworks/brave-mod-shop/releases) publish Windows manager installers, release notes, notices and checksums. See the [manager changelog](apps/manager/CHANGELOG.md). Mods are released independently in their authors' repositories, for example [Stack Tabs](https://github.com/Beelzebub2/stack-tabs/releases). The shop owns its manager source, runtime and releases; installers do not bundle mods. Read each development preview's compatibility and qualification limitations before use.
 
 ## Try the SDK
 

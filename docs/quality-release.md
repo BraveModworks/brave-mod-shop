@@ -50,7 +50,7 @@ Version the host, SDK, catalog schema and adapter separately and use semver for 
 
 ## Distribution ownership
 
-Publish manager setup executables, manager-only notices and checksums, and exact build provenance in [BraveModworks/manager](https://github.com/BraveModworks/manager/releases). The manager source and shared runtime remain in core. Each distribution tag records the exact core source revision; the release repository tag identifies its release documentation. Keep manager releases independent of mod versions and do not bundle or preinstall mods.
+Publish manager setup executables, manager-only notices and checksums, and exact build provenance in [shop releases](https://github.com/BraveModworks/brave-mod-shop/releases). This repository owns the manager source, shared runtime, and release distribution. Release tags identify the exact source revision. Maintain the manager changelog in `apps/manager/CHANGELOG.md`. Keep manager releases independent of mod versions and do not bundle or preinstall mods. Use SemVer (major for breaking changes, minor for features, patch for compatible fixes); preview tags use `vMAJOR.MINOR.PATCH-sdk-preview.N`. Pre-1.0 minor releases may include explicitly documented breaking changes. Any manager update feed belongs to the shop and must preserve channel isolation and signed artifact verification.
 
 Authors publish declarative `.bmsdev` packages, version-specific changelogs and checksums in their own repositories. The shop links to or indexes independently reviewed releases. It must not publish manager-and-mod archives or grant trust based on a GitHub release alone. Preserve the existing catalog verification, compatibility, security review and acceptance gates.
 
