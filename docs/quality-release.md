@@ -48,6 +48,12 @@ After changing visibility, test an anonymous recursive clone and verify that pub
 
 Version the host, SDK, catalog schema and adapter separately and use semver for public interfaces. Publish release notes with features, fixes, performance, compatibility, known limitations and rollback steps. Before public distribution, review third-party licenses and notices, distribution terms, branding clearance and the privacy statement. See [Licensing](../LICENSING.md) for the source terms.
 
+## Distribution ownership
+
+Publish manager setup executables, manager-only notices and checksums, and exact build provenance in [BraveModworks/manager](https://github.com/BraveModworks/manager/releases). The manager source and shared runtime remain in core. Each distribution tag records the exact core source revision; the release repository tag identifies its release documentation. Keep manager releases independent of mod versions and do not bundle or preinstall mods.
+
+Authors publish declarative `.bmsdev` packages, version-specific changelogs and checksums in their own repositories. The shop links to or indexes independently reviewed releases. It must not publish manager-and-mod archives or grant trust based on a GitHub release alone. Preserve the existing catalog verification, compatibility, security review and acceptance gates.
+
 ## Definition of done
 
 Tests relevant to change pass; evidence includes real live acceptance for native UI; docs and API spec updated; unsupported builds fail closed; privacy review and dependency changes recorded; rollback tested for release changes; PR reviewed; release is separate from merge and must be explicitly authorized.
