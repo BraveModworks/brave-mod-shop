@@ -31,6 +31,10 @@
 - **An SDK for independent authors** to create, validate, test and pack six declarative templates: tabs, toolbar, theme, commands, sidebar and file chooser. All six accept grouped preview settings with twelve control types; settings do not apply native browser policy or grant browser access. Authors can host mods in their own repositories.
 - **A build-matched native bridge** for narrow, host-controlled UI operations. The design keeps official Brave and its updater intact, never asks users to disable browser protections, and falls back to stock when a build is not supported. Arbitrary third-party DLLs are not the community mod model.
 
+## Downloads
+
+The [manager release repository](https://github.com/BraveModworks/manager/releases) publishes Windows installers, manager changelogs, notices and checksums. Mods are released independently in their authors' repositories, for example [Stack Tabs](https://github.com/Beelzebub2/stack-tabs/releases). Core retains implementation source and build-provenance tags; it does not bundle mods with manager installers. Read each development preview's compatibility and qualification limitations before use.
+
 ## Try the SDK
 
 Core tracks the standalone SDK as a Git submodule at [`sdk`](sdk). Clone with
