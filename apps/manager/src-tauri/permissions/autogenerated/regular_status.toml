@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-regular-status"
+description = "Enables the regular_status command without any pre-configured scope."
+commands.allow = ["regular_status"]
+
+[[permission]]
+identifier = "deny-regular-status"
+description = "Denies the regular_status command without any pre-configured scope."
+commands.deny = ["regular_status"]

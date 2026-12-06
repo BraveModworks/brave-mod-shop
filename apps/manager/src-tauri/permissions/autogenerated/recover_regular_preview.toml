@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recover-regular-preview"
+description = "Enables the recover_regular_preview command without any pre-configured scope."
+commands.allow = ["recover_regular_preview"]
+
+[[permission]]
+identifier = "deny-recover-regular-preview"
+description = "Denies the recover_regular_preview command without any pre-configured scope."
+commands.deny = ["recover_regular_preview"]

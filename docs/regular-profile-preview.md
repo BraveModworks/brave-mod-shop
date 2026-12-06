@@ -1,0 +1,121 @@
+# Regular-profile SDK development candidate
+
+The separately compiled Windows x64 `regular-profile-preview` feature
+adds a native runtime path for the installed official Brave and its normal
+profile. The desktop manager can opt into this development mode using its
+separate `regular-profile-dev` feature and reviewed first-party build assets.
+It is not enabled by default or approved for marketplace use. It is a
+review candidate, not qualified everyday use.
+
+The trusted host must independently pin the installed executable, exact
+browser image, first-party launcher, adapter and supervisor. The package
+is the same declarative SDK bundle. A signed registry binding must
+explicitly select both `interactive: true` and `regular_profile: true`.
+Neither a disposable binding nor a community package grants this mode.
+The development console creates local ephemeral metadata; no production
+signing infrastructure is required.
+
+## Import a mod in the development manager
+
+The mod remains a declarative `.bmsdev` bundle; it contains no native
+module, launcher, or browser executable. The manager owns the shared runtime.
+For a manager build with embedded first-party assets, import the bundle from
+**Installed > Import**, select it, close Brave normally, and use **Use in
+Brave**. The manager presents a native consent dialog bound to the exact
+package digest, version and capabilities. The existing switch requests
+restoration; the manager reports active status only after the runtime
+observes the authenticated native session. No separate program needs to
+be downloaded or started by the user.
+
+Only SDK tab policies with both row and group declarations, the three tab
+capabilities, and no unsupported settings are admitted by this mode.
+Selection is revision-bound and checked again after consent. Mutations of
+the preview store are blocked while a native session is active; safe mode
+requests stop. Closing the manager closes its private control pipe and
+requests restoration. An authenticated completion marker allows recovery
+after a clean stop; otherwise the manager requires explicit recovery with
+Brave and the first-party workers closed. No process is forcibly closed.
+
+The instance holding the preview store writer lock also owns native
+session polling, Stop, and recovery. Other manager instances cannot
+change its recovery markers. While recovery is required, the manager
+blocks preview mutations and exposes **Recover session** in a persistent
+banner, even if the associated bundle is absent. A missing marker is not
+proof of restoration; explicit recovery still requires all relevant
+processes to have exited normally.
+
+## Build-time runtime assets
+
+A trusted Windows manager build with `regular-profile-dev` may set
+`BMS_REGULAR_RUNTIME_ASSETS` to a directory of independently reviewed
+first-party assets: `runtime.json`, `bms-regular-host.exe`,
+`Brave Stack Tabs Preview.exe` and `native-module.dll`. The manifest
+binds the exact installed version, browser executable and chrome image
+digests, and the three runtime artifact digests. The build embeds these
+bytes into the manager; it does not fetch or execute code from a package.
+The host verifies the embedded asset digests before staging them. With no
+assets, the development runtime remains unavailable. This is a local
+development build contract, not production signing or publication.
+
+### Package an isolated SDK native development preview
+
+Use the dedicated package mode only for synthetic default-profile tests in
+a disposable Windows guest. Do not install it for everyday browsing or
+use a real browser profile. It is not an alpha, marketplace, or production
+release. Its separate product name is **BraveModworks SDK Native Development
+Preview**, its application data identifier is
+`community.bravemodworks.sdk-native-preview`, and its installed executable
+is `bms-manager-sdk-native-preview.exe`. The ordinary manager and developer
+preview retain their existing identities and defaults.
+
+From `apps/manager` after installing the locked frontend dependencies,
+set the following variables to the independently reviewed runtime asset
+directory, the reviewed SHA-256 of its `runtime.json`, and the intended
+output directory. Validate the input contract without building:
+
+```powershell
+./scripts/package-windows.ps1 -SdkNativePreview -RuntimeAssets $assets `
+    -RuntimeManifestSha256 $manifestPin -OutDir $output -ValidateOnly
+```
+
+After review, repeat without `-ValidateOnly` to build the separate setup.
+Use UTF-8 without a byte order mark for `runtime.json`.
+The script requires the manifest pin and checks each of the three named
+runtime binaries against the manifest, before building and before copying
+the setup. It requires a fresh build with `regular-profile-dev` and uses
+the dedicated identity; custom configurations and `-NoBuild` are refused.
+Keep the reviewed assets unchanged during packaging. Hash validation
+establishes input identity, not compatibility, release authorization or
+successful runtime restoration. Retain the source revision, reviewed
+asset hashes, setup hash and isolated guest acceptance evidence separately.
+The existing automated developer-preview packaging workflow is unchanged.
+
+Run `./scripts/test-package-windows.ps1` for the synthetic packaging
+contract tests; they do not compile or run any manager or browser.
+
+The dedicated host directory is fresh and contains only the approved
+launcher, adapter, package, marker and recovery state. Diagnostics stay in
+that directory, not in the browsing profile. Existing Brave processes are
+refused before launch. The first-party launcher starts the installed browser
+without changing its profile selection, preferences, extensions, updater or
+security switches. Only the newly owned process can receive an authenticated
+package grant; a normal singleton handoff cannot attach to an existing
+browser. Release image pins after mapped-image attestation.
+
+The local session requires explicit operator consent and has an eight-hour
+upper limit. It is limited to the admitted regular tab strip, with the
+existing window, DPI, model and stock-layout restrictions. Unsupported
+presentation changes retire policy. Stop or loss of the authenticated
+connection requests restoration on the owning UI thread. The retained
+process job cannot be forcibly terminated by the controller; a successful
+authenticated restoration leaves Brave open. Unverified restoration retains
+the recovery latch and requires a normal browser restart. Once Stop begins,
+the controller allows at most ten seconds for the authenticated Stop and
+restoration acknowledgment, bounded further by the original lease. If the
+peer stalls, the controller faults and retains the recovery latch. A browser
+crash or incomplete layout restoration remains possible.
+
+The normal-profile path, including the manager-owned lifecycle, needs
+separate security review and acceptance before everyday use. Existing
+isolated qualification is evidence for SDK behavior, not the new profile
+lifecycle. No production release authority is implied.

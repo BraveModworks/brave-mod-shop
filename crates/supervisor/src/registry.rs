@@ -67,6 +67,8 @@ struct SupervisedPreviewBinding {
     supervisor_sha256: [u8; 32],
     #[serde(default)]
     interactive: bool,
+    #[serde(default)]
+    regular_profile: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,6 +144,10 @@ impl Adapter {
             && canonical_hex(&self.browser.sha256, 64)
             && (1..=MAX_ADAPTER_BYTES).contains(&self.adapter_size)
             && canonical_hex(&self.adapter_sha256, 64)
+            && self
+                .supervised_preview
+                .as_ref()
+                .is_none_or(|binding| !binding.regular_profile || binding.interactive)
     }
 
     fn matches(&self, image: &ImageIdentity) -> bool {
@@ -172,6 +178,14 @@ pub(crate) struct PreviewPlan {
     supervised_preview: Option<SupervisedPreviewBinding>,
 }
 
+impl PreviewPlan {
+    pub(crate) fn regular_profile(&self) -> bool {
+        self.supervised_preview
+            .as_ref()
+            .is_some_and(|binding| binding.regular_profile)
+    }
+}
+
 #[cfg(any(all(windows, feature = "isolated-tab-preview"), test))]
 impl PreviewPlan {
     #[cfg(test)]
@@ -192,7 +206,25 @@ impl PreviewPlan {
         self.supervised_preview
             .as_ref()
             .filter(|binding| {
-                binding.launcher_sha256 == launcher_sha256 && binding.interactive == interactive
+                !binding.regular_profile
+                    && binding.launcher_sha256 == launcher_sha256
+                    && binding.interactive == interactive
+            })
+            .map(|binding| binding.supervisor_sha256)
+            .ok_or(RegistryError::PreviewBindingMismatch)
+    }
+
+    #[cfg(all(windows, feature = "regular-profile-preview"))]
+    pub(crate) fn require_regular(
+        &self,
+        launcher_sha256: [u8; 32],
+    ) -> Result<[u8; 32], RegistryError> {
+        self.supervised_preview
+            .as_ref()
+            .filter(|binding| {
+                binding.regular_profile
+                    && binding.interactive
+                    && binding.launcher_sha256 == launcher_sha256
             })
             .map(|binding| binding.supervisor_sha256)
             .ok_or(RegistryError::PreviewBindingMismatch)
@@ -445,6 +477,27 @@ mod tests {
             interactive.require_supervised([0xAB; 32], false),
             Err(RegistryError::PreviewBindingMismatch)
         );
+    }
+
+    #[test]
+    fn regular_profile_binding_cannot_authorize_an_isolated_preview() {
+        let binding = json!({
+            "launcher_sha256": "AB".repeat(32),
+            "supervisor_sha256": "CD".repeat(32),
+            "interactive": true,
+            "regular_profile": true
+        });
+        let regular = signed_plan(Some(binding.clone())).unwrap();
+        assert!(regular.regular_profile());
+        assert_eq!(
+            regular.require_supervised([0xAB; 32], true),
+            Err(RegistryError::PreviewBindingMismatch)
+        );
+        #[cfg(all(windows, feature = "regular-profile-preview"))]
+        assert_eq!(regular.require_regular([0xAB; 32]), Ok([0xCD; 32]));
+        let mut invalid = binding;
+        invalid["interactive"] = false.into();
+        assert_eq!(signed_plan(Some(invalid)), Err(RegistryError::InvalidEntry));
     }
 
     #[test]

@@ -46,6 +46,10 @@ natural exit from forced shutdown and records the root exit status and
 job count observed before the fallback. A forced result is never reported
 as graceful completion.
 
+The normal-profile stock fallback has a separate lifecycle, described in
+[Persistent host lifecycle](host-lifecycle.md#stock-only-process-ownership).
+It never uses this terminating job or exposes a native activation grant.
+
 ## Validation
 
 Run the locked workspace tests, formatting and Clippy. The added synthetic

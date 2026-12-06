@@ -61,6 +61,20 @@ impl Coordinator {
         crate::CheckedStockSession::launch(self, exe, images, profile_root, mode)
     }
 
+    /// Explicit stock fallback for an independently pinned installed Brave.
+    /// Unlike the disposable controller, this never owns a terminating job.
+    /// A native recovery latch stays armed; ordinary launch cannot clear it.
+    #[cfg(windows)]
+    pub fn launch_regular_stock(
+        &mut self,
+        exe: &std::path::Path,
+        images: crate::StockImages,
+    ) -> std::io::Result<crate::RegularStockSession<'_>> {
+        self.prepare(LaunchMode::Stock, None, 0)
+            .map_err(|_| std::io::Error::other("stock launch not allowed in current phase"))?;
+        crate::RegularStockSession::launch(self, exe, images)
+    }
+
     fn observe(&mut self, now: u64) -> Result<(), CoordinatorError> {
         if let Err(error) = self.store.observe_time(now) {
             self.model.reject_registry(Fallback::HostStateRejected);
@@ -98,7 +112,11 @@ impl Coordinator {
     ) -> Result<Phase, CoordinatorError> {
         // Stock is always selectable when there is no active modified session.
         // It does not depend on usable registry metadata or clock state.
-        if mode == LaunchMode::IsolatedPreview {
+        if mode == LaunchMode::IsolatedPreview
+            || (mode == LaunchMode::DailyProfile
+                && cfg!(all(windows, feature = "regular-profile-preview"))
+                && input.is_some())
+        {
             self.observe(now)?;
         }
         Ok(self.model.prepare(mode, input, now)?)

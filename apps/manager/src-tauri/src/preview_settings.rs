@@ -1,5 +1,5 @@
 //! Exact-bundle developer preview settings exposed to the local form.
-use super::{font_inventory, status, with, Res, Status, Store};
+use super::{font_inventory, lock, status, with, Res, Status, Store};
 use bms_manager::GroupedPreviewSettings;
 use bms_sdk::SettingValue;
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,9 @@ pub(super) async fn preview_settings(
     id: String,
     sha256: String,
 ) -> Res<ConfiguredSettings> {
-    with(&s, |manager| {
+    let guard = lock(&s);
+    let manager = guard.as_ref().map_err(|_| "native.selectionChanged")?;
+    {
         if let Some(form) = manager
             .configured_form_settings(&id, &sha256)
             .map_err(|error| error.to_string())?
@@ -52,7 +54,7 @@ pub(super) async fn preview_settings(
                 .configured_scalar_settings(&id, &sha256)
                 .map_err(|error| error.to_string())?,
         })
-    })
+    }
 }
 
 #[tauri::command]
