@@ -35,7 +35,6 @@ pub(crate) enum Tone {
     Info,
     /// For changes that can affect the browser or are hard to undo. The prompt
     /// then starts on Cancel.
-    #[allow(dead_code, reason = "no caller in the standard manager yet")]
     Warning,
 }
 
@@ -80,11 +79,28 @@ impl Prompt {
 
     /// Every catalog key the prompt window translates, Cancel included.
     #[cfg(test)]
-    fn keys(&self) -> Vec<&'static str> {
+    pub(crate) fn keys(&self) -> Vec<&'static str> {
         let mut keys = vec![self.title, self.body, self.confirm, "common.cancel"];
         keys.extend(self.facts.iter().map(|fact| fact.label));
         keys.extend(self.tags.iter().map(|tags| tags.label));
         keys
+    }
+}
+
+/// Fails a test when a prompt uses a key missing from any locale catalog.
+#[cfg(test)]
+pub(crate) fn assert_keys_in_catalogs(prompt: &Prompt) {
+    let catalogs = [
+        include_str!("../../src/lib/locales/en-US.json"),
+        include_str!("../../src/lib/locales/pt-PT.json"),
+        include_str!("../../src/lib/locales/es.json"),
+        include_str!("../../src/lib/locales/de.json"),
+    ];
+    for catalog in catalogs {
+        let catalog: serde_json::Value = serde_json::from_str(catalog).unwrap();
+        for key in prompt.keys() {
+            assert!(catalog[key].is_string(), "missing {key}");
+        }
     }
 }
 
@@ -343,18 +359,7 @@ mod tests {
 
     #[test]
     fn every_prompt_key_is_in_every_catalog() {
-        let catalogs = [
-            include_str!("../../src/lib/locales/en-US.json"),
-            include_str!("../../src/lib/locales/pt-PT.json"),
-            include_str!("../../src/lib/locales/es.json"),
-            include_str!("../../src/lib/locales/de.json"),
-        ];
-        for catalog in catalogs {
-            let catalog: serde_json::Value = serde_json::from_str(catalog).unwrap();
-            for key in Prompt::migrate_store().keys() {
-                assert!(catalog[key].is_string(), "missing {key}");
-            }
-        }
+        assert_keys_in_catalogs(&Prompt::migrate_store());
     }
 
     #[test]

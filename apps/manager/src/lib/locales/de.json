@@ -409,6 +409,7 @@
   "prompt.migrateTitle": "Vorschau-Speicher aktualisieren?",
   "prompt.migrateBody": "Gespeicherte Einstellungen brauchen einen neueren Vorschau-Speicher auf diesem Gerät. Deine Pakete und der Vorschauverlauf bleiben erhalten.",
   "prompt.migrateConfirm": "Aktualisieren",
+  "prompt.sha256": "SHA-256",
   "installed.previewing": "Vorschau aktiv",
   "installed.empty": "Noch nichts installiert",
   "installed.emptyHint": "Installiere einen Mod über Entdecken oder erstelle im Developer Studio ein Beispielpaket und importiere es hier.",

@@ -409,6 +409,7 @@
   "prompt.migrateTitle": "Atualizar o armazenamento de pré-visualizações?",
   "prompt.migrateBody": "As definições guardadas precisam de um armazenamento de pré-visualizações mais recente neste dispositivo. Os seus pacotes e o histórico de pré-visualizações são mantidos.",
   "prompt.migrateConfirm": "Atualizar",
+  "prompt.sha256": "SHA-256",
   "installed.previewing": "Em pré-visualização",
   "installed.empty": "Ainda não há mods instalados",
   "installed.emptyHint": "Instale um mod a partir de Descobrir ou crie um pacote de exemplo no Developer Studio e importe-o aqui.",
