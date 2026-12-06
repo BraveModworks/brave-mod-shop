@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0-sdk-preview.1 - 2026-12-06
+
+### Features
+
+- Manager update checks on startup and in Settings > About, restricted to strictly newer SDK native preview releases in the shop repository. The setup download is checked against GitHub's published SHA-256 digest and size before operator-approved installation.
+- In-app confirmation dialogs for preview-store upgrades, native mod consent and recovery, and manager updates, translated into all supported languages.
+
+### Fixes
+
+- Allow initially maximized browser windows in the SDK-selected runtime at supported DPI and geometry; retain safe retirement and restoration for unsupported presentation changes.
+- Detect running manager instances before replacing installed files and offer normal close or manual retry without terminating Brave.
+- Recheck native-session and recovery state before starting verified setup; reject malformed, tampered, oversized or wrong-channel updates.
+
+### Distribution
+
+- Separate SDK native development-preview identity; no bundled mods. Targets the pinned official Brave 158.1.100.62 Windows x64 build.
+- This experimental, unsigned preview is for isolated synthetic testing only. GitHub-hosted checksum verification is not independent publisher signing. Native activation/restoration and end-to-end update qualification remain separate release gates.
+
 ## 0.1.0-sdk-preview.2 - 2026-12-06
 
 ### Features

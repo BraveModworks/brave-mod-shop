@@ -13,7 +13,7 @@ class DesktopUpdate {
       this.status = await invoke<UpdateStatus>('check_manager_update');
       if (!this.status.enabled) this.message = 'appUpdate.desktopUnavailable';
       else if (!this.status.version) this.message = 'appUpdate.desktopCurrent';
-    } catch { this.message = 'appUpdate.checkFailed'; }
+    } catch { this.status = null; this.message = 'appUpdate.checkFailed'; }
     finally { this.busy = false; }
   }
   async install() {

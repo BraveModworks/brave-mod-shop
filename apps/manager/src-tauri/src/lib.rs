@@ -7,8 +7,8 @@ mod font_inventory;
 mod image_picker;
 #[cfg(windows)]
 mod installer;
-mod marketplace;
 mod manager_updates;
+mod marketplace;
 mod preview_settings;
 mod projects;
 mod prompt;
@@ -585,7 +585,6 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            manager_updates::register(app)?;
             let dir = app
                 .path()
                 .app_data_dir()

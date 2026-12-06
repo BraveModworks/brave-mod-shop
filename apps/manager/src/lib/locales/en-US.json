@@ -30,7 +30,7 @@
   "installed.previewStopped": "Preview stopped.",
   "appUpdate.desktopCurrent": "You are using the latest available manager version.",
   "appUpdate.checkFailed": "Could not check for manager updates.",
-  "appUpdate.desktopConsent": "Download and verify manager {version}, then open its setup? Close or recover any active native session before updating.",
+  "appUpdate.desktopConsent": "Download and verify the manager update, close this manager, then open setup? Stop or recover any active native session before updating.",
   "appUpdate.desktopUnavailable": "In-app BraveModworks updates are currently unavailable.",
   "nav.discover": "Discover",
   "nav.installed": "Installed",

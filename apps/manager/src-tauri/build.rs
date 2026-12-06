@@ -52,7 +52,6 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=BMS_PREVIEW_UPDATER_PUBLIC_KEY");
     regular_assets();
     tauri_build::try_build(
         tauri_build::Attributes::new()
