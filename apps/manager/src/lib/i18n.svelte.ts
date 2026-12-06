@@ -26,6 +26,11 @@ export function getLocale(): Locale {
   return locale;
 }
 
+/** Whether a key, for example one chosen by Rust, names a catalog message. */
+export function isMessage(key: unknown): key is Message {
+  return typeof key === 'string' && Object.hasOwn(en, key);
+}
+
 /** Format trusted manager catalog messages as plain text, never as HTML. */
 export function tr(key: Message, values: Readonly<Record<string, string | number | Date>> = {}): string {
   const tag = locale;

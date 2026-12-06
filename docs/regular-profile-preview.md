@@ -21,8 +21,9 @@ The mod remains a declarative `.bmsdev` bundle; it contains no native
 module, launcher, or browser executable. The manager owns the shared runtime.
 For a manager build with embedded first-party assets, import the bundle from
 **Installed > Import**, select it, close Brave normally, and use **Use in
-Brave**. The manager presents a native consent dialog bound to the exact
-package digest, version and capabilities. The existing switch requests
+Brave**. The manager shows a consent prompt over its window, owned by
+Rust and bound to the exact package digest, version and capabilities; the
+manager webview can neither open nor answer it. The existing switch requests
 restoration; the manager reports active status only after the runtime
 observes the authenticated native session. No separate program needs to
 be downloaded or started by the user.
