@@ -177,9 +177,29 @@ impl Supervisor {
         self.plan = None;
         let outcome = match mode {
             LaunchMode::Stock => Err(Fallback::StockRequested),
-            LaunchMode::DailyProfile => Err(Fallback::DailyProfileUnsupported),
+            LaunchMode::DailyProfile
+                if !cfg!(all(windows, feature = "regular-profile-preview")) || input.is_none() =>
+            {
+                Err(Fallback::DailyProfileUnsupported)
+            }
+            LaunchMode::DailyProfile if self.safe_mode => Err(Fallback::SafeMode),
+            LaunchMode::DailyProfile => self.checked_plan(input, now).and_then(|plan| {
+                if plan.regular_profile() {
+                    Ok(plan)
+                } else {
+                    Err(Fallback::DailyProfileUnsupported)
+                }
+            }),
             LaunchMode::IsolatedPreview if self.safe_mode => Err(Fallback::SafeMode),
-            LaunchMode::IsolatedPreview => self.checked_plan(input, now),
+            LaunchMode::IsolatedPreview => self.checked_plan(input, now).and_then(|plan| {
+                if plan.regular_profile() {
+                    Err(Fallback::RegistryRejected(
+                        RegistryError::PreviewBindingMismatch,
+                    ))
+                } else {
+                    Ok(plan)
+                }
+            }),
         };
         self.phase = match outcome {
             Ok(plan) => {

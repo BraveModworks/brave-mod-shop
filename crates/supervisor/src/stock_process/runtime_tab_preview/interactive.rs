@@ -123,15 +123,34 @@ impl Drop for SessionRun<'_> {
 pub(super) enum RunMode<'a> {
     Qualification,
     Interactive(&'a InteractivePreviewControl),
+    #[cfg(feature = "regular-profile-preview")]
+    Regular(&'a InteractivePreviewControl),
 }
 
-impl RunMode<'_> {
+impl<'a> RunMode<'a> {
     pub(super) fn interactive(self) -> bool {
-        matches!(self, Self::Interactive(_))
+        self.control().is_some()
+    }
+
+    pub(super) fn regular(self) -> bool {
+        match self {
+            #[cfg(feature = "regular-profile-preview")]
+            Self::Regular(_) => true,
+            _ => false,
+        }
+    }
+
+    fn control(self) -> Option<&'a InteractivePreviewControl> {
+        match self {
+            Self::Qualification => None,
+            Self::Interactive(control) => Some(control),
+            #[cfg(feature = "regular-profile-preview")]
+            Self::Regular(control) => Some(control),
+        }
     }
 
     pub(super) fn check_start(self, lease: &mut Lease<'_>) -> io::Result<()> {
-        if let Self::Interactive(control) = self {
+        if let Some(control) = self.control() {
             control.check_before_activation()?;
             if lease.remaining()? <= STOP_RESERVE {
                 return Err(io::Error::new(
@@ -145,7 +164,7 @@ impl RunMode<'_> {
 
     pub(super) fn before_activate(self, lease: &mut Lease<'_>) -> io::Result<()> {
         self.check_start(lease)?;
-        if let Self::Interactive(control) = self {
+        if let Some(control) = self.control() {
             // From this point cancellation must use authenticated Stop.
             control.set_state(InteractivePreviewState::AwaitingScope);
         }
@@ -161,6 +180,8 @@ impl RunMode<'_> {
         match self {
             Self::Qualification => super::fixture::await_acceptance(job, profile, lease),
             Self::Interactive(control) => await_interactive(control, job, profile, lease),
+            #[cfg(feature = "regular-profile-preview")]
+            Self::Regular(control) => await_interactive(control, job, profile, lease),
         }
     }
 }

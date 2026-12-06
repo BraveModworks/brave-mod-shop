@@ -55,7 +55,7 @@ unowned-process fallback.
 
 The trusted caller must verify the executable and installation provenance. The
 controller does not implement Authenticode or mapped-image attestation itself.
-Native activation in daily profiles remains disabled. The separate trusted
+Default native activation in daily profiles remains disabled. The separate trusted
 `Coordinator::launch_regular_stock` API supports normal-profile **stock
 fallback** without using the disposable controller's terminating job.
 It launches an independently pinned executable with no profile or browser
@@ -67,6 +67,10 @@ identity observation terminates Brave or clears a native recovery latch.
 This API is not a native activation endpoint and does not attach to an
 existing browser. An isolated profile and Windows job are process/data-
 separation tools, not a native-code security sandbox.
+
+The opt-in [regular-profile development candidate](regular-profile-preview.md)
+uses a retained, non-terminating job and distinct authenticated registry binding.
+It is not enabled in the normal desktop manager.
 
 ## Verification
 

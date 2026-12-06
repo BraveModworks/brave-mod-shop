@@ -1,5 +1,6 @@
 //! Opt-in qualification controller for the fixed, disposable test-image
-//! launcher. No production trust root or normal-profile activation path.
+//! launcher. The separately compiled regular-profile path preserves the
+//! installed browser's lifetime and requires a distinct registry binding.
 use super::{
     peer_attestation::{attest_browser, live_in_job, PeerProcess},
     OwnedJob,
@@ -15,6 +16,8 @@ use std::{ffi::OsStr, io, path::Path, time::Duration};
 mod fixture;
 mod interactive;
 mod lease;
+#[cfg(feature = "regular-profile-preview")]
+mod regular;
 use fixture::validate_fixture;
 use interactive::RunMode;
 pub use interactive::{InteractivePreviewControl, InteractivePreviewState};
@@ -48,7 +51,7 @@ struct Images {
 
 struct Exchange<'a, 'guard> {
     job: &'a OwnedJob,
-    images: &'a Images,
+    images: Images,
     coordinator: &'a mut Coordinator,
     profile: &'a Path,
     lease: &'a mut Lease<'guard>,
@@ -112,7 +115,13 @@ impl RuntimeTabPreview<'_> {
         guard: Option<&dyn Fn() -> io::Result<()>>,
         mode: RunMode<'_>,
     ) -> io::Result<()> {
-        let profile = validate_fixture(self.fixture_root, self.brave_version)?;
+        let profile = match mode {
+            #[cfg(feature = "regular-profile-preview")]
+            RunMode::Regular(_) => {
+                regular::validate_regular(self.fixture_root, self.brave_version)?
+            }
+            _ => validate_fixture(self.fixture_root, self.brave_version)?,
+        };
         let offer =
             TabPackageOffer::new(self.package, self.approved_package_digest, self.scope, true)
                 .map_err(|_| io::Error::other("exact preview package or scope refused"))?;
@@ -125,7 +134,12 @@ impl RuntimeTabPreview<'_> {
             None,
         )
         .map_err(registry_error)?;
-        let mut lease = Lease::new(
+        let lease = match mode {
+            #[cfg(feature = "regular-profile-preview")]
+            RunMode::Regular(_) => Lease::new_regular,
+            _ => Lease::new,
+        };
+        let mut lease = lease(
             now,
             registry.expires_at().min(self.package_expires_at),
             timeout,
@@ -133,7 +147,7 @@ impl RuntimeTabPreview<'_> {
         )?;
         mode.check_start(&mut lease)?;
         let (images, mut coordinator) = self.admit(&registry, &mut lease, mode)?;
-        let result = self.run_owned(&images, &mut coordinator, offer, &profile, &mut lease, mode);
+        let result = self.run_owned(images, &mut coordinator, offer, &profile, &mut lease, mode);
         if result.is_err() {
             let _ = coordinator.runtime_fault();
         }
@@ -150,10 +164,18 @@ impl RuntimeTabPreview<'_> {
             &self.fixture_root.join("Brave Stack Tabs Preview.exe"),
             self.launcher_sha256,
         )?;
-        let application = self.fixture_root.join("application");
+        let application = match mode {
+            #[cfg(feature = "regular-profile-preview")]
+            RunMode::Regular(_) => regular::installed_application()?,
+            _ => self.fixture_root.join("application"),
+        };
         let stock = PinnedFile::verify_sha256(&application.join("brave.exe"), self.brave_sha256)?;
         let browser_exe = PinnedFile::verify_sha256(
-            &application.join("StackTabsBraveTest.exe"),
+            &application.join(if mode.regular() {
+                "brave.exe"
+            } else {
+                "StackTabsBraveTest.exe"
+            }),
             self.brave_sha256,
         )?;
         let mut browser =
@@ -165,9 +187,12 @@ impl RuntimeTabPreview<'_> {
         let plan = registry
             .plan(&image, &adapter_bytes, now)
             .map_err(registry_error)?;
-        let supervisor_pin = plan
-            .require_supervised(self.launcher_sha256, mode.interactive())
-            .map_err(registry_error)?;
+        let supervisor_pin = match mode {
+            #[cfg(feature = "regular-profile-preview")]
+            RunMode::Regular(_) => plan.require_regular(self.launcher_sha256),
+            _ => plan.require_supervised(self.launcher_sha256, mode.interactive()),
+        }
+        .map_err(registry_error)?;
         let supervisor = PinnedFile::verify_sha256(&std::env::current_exe()?, supervisor_pin)?;
         let store = HostStore::open_existing(self.state_directory, self.trusted_registry_key)
             .map_err(io::Error::other)?;
@@ -185,7 +210,15 @@ impl RuntimeTabPreview<'_> {
         };
         assert_phase(
             coordinator
-                .prepare(LaunchMode::IsolatedPreview, Some(input()), lease.check()?)
+                .prepare(
+                    if mode.regular() {
+                        LaunchMode::DailyProfile
+                    } else {
+                        LaunchMode::IsolatedPreview
+                    },
+                    Some(input()),
+                    lease.check()?,
+                )
                 .map_err(state_error)?,
             Phase::Prepared,
         )?;
@@ -210,7 +243,7 @@ impl RuntimeTabPreview<'_> {
 
     fn run_owned(
         &self,
-        images: &Images,
+        images: Images,
         coordinator: &mut Coordinator,
         offer: TabPackageOffer,
         profile: &Path,
@@ -228,8 +261,18 @@ impl RuntimeTabPreview<'_> {
         let launcher = self.fixture_root.join("Brave Stack Tabs Preview.exe");
         images.launcher.verify_observed(&launcher)?;
         lease.check()?;
-        let args = [OsStr::new("--window-position=80,80"), OsStr::new(&argument)];
-        let job = OwnedJob::spawn(&launcher, &args, self.fixture_root)?;
+        let job = match mode {
+            #[cfg(feature = "regular-profile-preview")]
+            RunMode::Regular(_) => {
+                regular::require_closed_brave()?;
+                OwnedJob::spawn_retained(&launcher, &[OsStr::new(&argument)], self.fixture_root)?
+            }
+            _ => OwnedJob::spawn(
+                &launcher,
+                &[OsStr::new("--window-position=80,80"), OsStr::new(&argument)],
+                self.fixture_root,
+            )?,
+        };
         let result = self.exchange(
             pipe,
             offer,
@@ -242,9 +285,11 @@ impl RuntimeTabPreview<'_> {
                 mode,
             },
         );
-        // Even a refused/failed exchange ends only the owned isolated job.
-        let drained = job.stop(Duration::from_secs(5));
-        drained?;
+        // Only disposable jobs can be forcibly drained. A regular browser
+        // remains running on success, failure and controller exit.
+        if !mode.regular() {
+            job.stop(Duration::from_secs(5))?;
+        }
         result?;
         assert_phase(
             coordinator
@@ -252,6 +297,8 @@ impl RuntimeTabPreview<'_> {
                 .map_err(state_error)?,
             Phase::StopRequired(Fallback::UserStop),
         )?;
+        // The regular path requires the same authenticated stock-restoration
+        // acknowledgment; it deliberately does not require the browser to exit.
         assert_phase(
             coordinator.confirm_stopped().map_err(state_error)?,
             Phase::Idle,
@@ -288,6 +335,10 @@ impl RuntimeTabPreview<'_> {
         if pipe.peer_pid()? != pid || !live_in_job(job, &peer)? {
             return Err(io::Error::other("attested browser pipe peer changed"));
         }
+        // The installed browser's files must not stay write/delete-pinned
+        // throughout an ordinary browsing session. The actual mapped image
+        // was just attested and the peer remains bound to its retained handle.
+        let _retained_pins = if mode.regular() { None } else { Some(images) };
         lease.check()?;
         let mut channel = RuntimeTabChannel::host(pipe)?;
         channel.expect(Control::Ready)?;

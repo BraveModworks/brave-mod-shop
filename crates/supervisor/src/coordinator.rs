@@ -112,7 +112,11 @@ impl Coordinator {
     ) -> Result<Phase, CoordinatorError> {
         // Stock is always selectable when there is no active modified session.
         // It does not depend on usable registry metadata or clock state.
-        if mode == LaunchMode::IsolatedPreview {
+        if mode == LaunchMode::IsolatedPreview
+            || (mode == LaunchMode::DailyProfile
+                && cfg!(all(windows, feature = "regular-profile-preview"))
+                && input.is_some())
+        {
             self.observe(now)?;
         }
         Ok(self.model.prepare(mode, input, now)?)

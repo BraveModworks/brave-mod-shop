@@ -25,7 +25,42 @@ pub fn run_runtime_tab_adapter(
     trusted_supervisor_sha256: [u8; 32],
     apply: impl FnMut(RuntimeTabAction<'_>) -> bool,
 ) -> io::Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(300);
+    run_bounded_adapter(
+        token,
+        expected_pid,
+        trusted_supervisor_sha256,
+        apply,
+        Duration::from_secs(300),
+    )
+}
+
+/// Separate first-party regular-profile worker. Same authenticated transport
+/// and exact supervisor identity, with a bounded ordinary browsing lifetime.
+#[cfg(all(windows, feature = "regular-profile-preview"))]
+pub fn run_regular_runtime_tab_adapter(
+    token: &[u8; 32],
+    expected_pid: u32,
+    trusted_supervisor_sha256: [u8; 32],
+    apply: impl FnMut(RuntimeTabAction<'_>) -> bool,
+) -> io::Result<()> {
+    run_bounded_adapter(
+        token,
+        expected_pid,
+        trusted_supervisor_sha256,
+        apply,
+        crate::REGULAR_PROFILE_LIMIT + Duration::from_secs(60),
+    )
+}
+
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+fn run_bounded_adapter(
+    token: &[u8; 32],
+    expected_pid: u32,
+    trusted_supervisor_sha256: [u8; 32],
+    apply: impl FnMut(RuntimeTabAction<'_>) -> bool,
+    timeout: Duration,
+) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
     let pipe = ActivationPipe::connect(token, deadline)?;
     if pipe.peer_pid()? != expected_pid || expected_pid == 0 {
         return Err(io::Error::other("supervisor pipe peer PID differs"));
