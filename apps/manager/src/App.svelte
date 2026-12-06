@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from '$lib/app.svelte';
+  import { untrack } from 'svelte';
   import { setLocale, tr } from '$lib/i18n.svelte';
   import TitleBar from '$lib/components/TitleBar.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
@@ -17,11 +18,13 @@
   import Settings from '$lib/views/Settings.svelte';
   import Setup from '$lib/views/Setup.svelte';
   import AppUpdateDialog from '$lib/components/AppUpdateDialog.svelte';
+  import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import { setup } from '$lib/setup.svelte';
   import { CircleCheck, CircleAlert } from '@lucide/svelte';
 
   app.load();
   const desktop = inTauri();
+  $effect(() => { if (desktop && !setup.open) untrack(() => void desktopUpdate.check()); });
   $effect(() => {
     if (!desktop || !app.regularBusy) return;
     const timer = setInterval(() => { if (!app.busy) void app.refreshRegular(); }, 750);
@@ -62,6 +65,13 @@
 {#if setup.open}<Setup />{:else}
 <div class="flex h-full flex-col">
   <TitleBar />
+  {#if desktop && desktopUpdate.status?.version}
+    <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
+      <p class="flex-1">{tr('appUpdate.availableDescription', { version: desktopUpdate.status.version, current: desktopUpdate.status.current })}</p>
+      {#if desktopUpdate.message}<span>{desktopUpdate.text}</span>{/if}
+      <Button variant="outline" size="sm" disabled={desktopUpdate.busy || app.regularBusy} onclick={() => desktopUpdate.install()}>{desktopUpdate.busy ? tr('appUpdate.download') : tr('appUpdate.now')}</Button>
+    </div>
+  {/if}
   {#if desktop && app.regular.phase === 'recovery'}
     <div role="alert" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-warn/40 bg-warn-soft px-4 py-2.5 text-[13px]">
       <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />

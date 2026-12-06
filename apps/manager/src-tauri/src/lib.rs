@@ -8,6 +8,7 @@ mod image_picker;
 #[cfg(windows)]
 mod installer;
 mod marketplace;
+mod manager_updates;
 mod preview_settings;
 mod projects;
 mod regular_runtime;
@@ -588,6 +589,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            manager_updates::register(app)?;
             let dir = app
                 .path()
                 .app_data_dir()
@@ -627,6 +629,8 @@ pub fn run() {
             enable_preview,
             disable_preview,
             set_safe_mode,
+            manager_updates::check_manager_update,
+            manager_updates::install_manager_update,
             regular_runtime::commands::regular_status,
             regular_runtime::commands::enable_regular_preview,
             regular_runtime::commands::disable_regular_preview,

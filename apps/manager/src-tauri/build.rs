@@ -13,6 +13,8 @@ const COMMANDS: &[&str] = &[
     "enable_preview",
     "disable_preview",
     "set_safe_mode",
+    "check_manager_update",
+    "install_manager_update",
     "regular_status",
     "enable_regular_preview",
     "disable_regular_preview",
@@ -47,6 +49,7 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=BMS_PREVIEW_UPDATER_PUBLIC_KEY");
     regular_assets();
     tauri_build::try_build(
         tauri_build::Attributes::new()
