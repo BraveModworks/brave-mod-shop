@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Detect manager processes that remain running without a window. Offer explicit, installation-bound process termination after normal closure fails; preserve native-session recovery and unrelated processes.
+
 ## 0.2.1-sdk-preview.1 - 2026-12-07
 
 ### Fixes

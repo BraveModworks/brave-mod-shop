@@ -13,9 +13,13 @@
       <Dialog.Title>{tr('installer.closePromptTitle')}</Dialog.Title>
       <Dialog.Description>{tr(installer.closePrompt ?? 'installer.running', installer.values)}</Dialog.Description>
     </Dialog.Header>
-    <p class="text-sm text-text-2">{tr('installer.closePromptHelp')}</p>
+    <p class="text-sm text-text-2">{tr(installer.closePrompt === 'installer.forceCloseRequired' ? 'installer.forceCloseHelp' : 'installer.closePromptHelp')}</p>
     <div class="flex flex-col items-stretch gap-2">
-      <Button onclick={() => installer.resolveRunning(true)}>{tr('installer.tryCloseAutomatically')}</Button>
+      {#if installer.closePrompt === 'installer.forceCloseRequired'}
+        <Button onclick={() => installer.resolveRunning(true, true)}>{tr('installer.forceClose')}</Button>
+      {:else}
+        <Button onclick={() => installer.resolveRunning(true)}>{tr('installer.tryCloseAutomatically')}</Button>
+      {/if}
       <Button variant="outline" onclick={() => installer.resolveRunning(false)}>{tr('installer.closedRetry')}</Button>
       <Button variant="ghost" onclick={() => (installer.closePrompt = null)}>{tr('common.cancel')}</Button>
     </div>
