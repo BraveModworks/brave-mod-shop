@@ -43,9 +43,8 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-/// All executable bytes and image pins originate at manager build time.
-/// The UI and SDK package cannot change any of these values.
-pub(super) fn stage(session: &Path, host: &Path) -> io::Result<Pins> {
+/// Read only the reviewed, manager-embedded image pins.
+pub(super) fn pins() -> io::Result<Pins> {
     let embedded = EMBEDDED
         .as_ref()
         .ok_or_else(|| io::Error::other("runtime unavailable"))?;
@@ -62,6 +61,16 @@ pub(super) fn stage(session: &Path, host: &Path) -> io::Result<Pins> {
     {
         return Err(io::Error::other("invalid installed image pins"));
     }
+    Ok(pins)
+}
+
+/// All executable bytes and image pins originate at manager build time.
+/// The UI and SDK package cannot change any of these values.
+pub(super) fn stage(session: &Path, host: &Path) -> io::Result<Pins> {
+    let pins = pins()?;
+    let embedded = EMBEDDED
+        .as_ref()
+        .ok_or_else(|| io::Error::other("runtime unavailable"))?;
     for (path, bytes, digest) in [
         (
             session.join("bms-regular-host.exe"),

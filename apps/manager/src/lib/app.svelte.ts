@@ -36,6 +36,8 @@ class App {
   store = $state<Status | null>(null);
   regular = $state<RegularStatus>({ available: false, phase: 'off', id: null });
   #regularPolling = false;
+  #regularEpoch = 0;
+  regularChanging = $state(false);
   storeError = $state<string | null>(null);
   storeNeedsMigration = $state(false);
   brave = $state<BraveInstall[] | null>(null);
@@ -74,16 +76,30 @@ class App {
   async refreshRegular() {
     if (this.#regularPolling) return;
     this.#regularPolling = true;
-    try { this.regular = await api.regularStatus(); }
+    const epoch = this.#regularEpoch;
+    try {
+      const status = await api.regularStatus();
+      if (epoch === this.#regularEpoch) this.regular = status;
+    }
     catch { /* Older managers do not expose this command. */ }
     finally { this.#regularPolling = false; }
   }
 
   async runRegular(f: () => Promise<RegularStatus>) {
+    if (this.busy) return;
     this.busy = true;
+    this.regularChanging = true;
+    this.#regularEpoch++;
     try { this.regular = await f(); }
-    catch (e) { this.notify(errText(e), true); await this.refreshRegular(); }
-    finally { this.busy = false; }
+    catch (e) {
+      this.notify(errText(e), true);
+      try { this.regular = await api.regularStatus(); }
+      catch { /* Preserve the error notification; do not claim a new state. */ }
+    }
+    finally {
+      this.regularChanging = false;
+      this.busy = false;
+    }
   }
 
   async migratePreviewStore() {

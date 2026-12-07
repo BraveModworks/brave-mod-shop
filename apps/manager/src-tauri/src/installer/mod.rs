@@ -7,7 +7,7 @@
 //! fails. The Apps entry runs the installed manager with `--uninstall`.
 
 mod ops;
-mod running;
+pub(crate) mod running;
 mod win;
 
 use ops::{Entry, Failure, Product, System};

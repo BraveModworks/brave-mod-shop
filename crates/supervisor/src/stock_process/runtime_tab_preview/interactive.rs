@@ -21,6 +21,8 @@ pub enum InteractivePreviewState {
     Stopping,
     Stopped,
     Faulted,
+    // The activation request is in flight; cancellation now requires Stop.
+    Activating,
 }
 
 /// A trusted desktop/QA host can retain this control on another thread.
@@ -53,6 +55,7 @@ impl InteractivePreviewControl {
             3 => Running,
             4 => Stopping,
             5 => Stopped,
+            7 => Activating,
             _ => Faulted,
         }
     }
@@ -166,9 +169,17 @@ impl<'a> RunMode<'a> {
         self.check_start(lease)?;
         if let Some(control) = self.control() {
             // From this point cancellation must use authenticated Stop.
-            control.set_state(InteractivePreviewState::AwaitingScope);
+            control.set_state(InteractivePreviewState::Activating);
         }
         Ok(())
+    }
+
+    /// Only the authenticated Ready and confirmed coordinator transition
+    /// establish the start of the independent scope-observation interval.
+    pub(super) fn after_activate(self) {
+        if let Some(control) = self.control() {
+            control.set_state(InteractivePreviewState::AwaitingScope);
+        }
     }
 
     pub(super) fn await_stop(
@@ -260,7 +271,10 @@ mod tests {
             control.check_before_activation().unwrap_err().kind(),
             io::ErrorKind::Interrupted
         );
-        control.set_state(InteractivePreviewState::AwaitingScope);
+        control.set_state(InteractivePreviewState::Activating);
+        assert!(control.check_before_activation().is_ok());
+        RunMode::Interactive(&control).after_activate();
+        assert_eq!(control.state(), InteractivePreviewState::AwaitingScope);
         assert!(control.check_before_activation().is_ok());
         assert!(control.stop_requested());
         run.finish(&Err(io::Error::other("restore refused")));

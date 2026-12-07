@@ -4,16 +4,20 @@ pub(super) mod commands;
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RegularStatus {
     pub available: bool,
     pub phase: &'static str,
     pub id: Option<String>,
+    /// Fixed local diagnostic key; never browser or arbitrary runtime text.
+    pub failure: Option<&'static str>,
 }
 
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod assets;
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+mod restart;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod session;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
@@ -33,6 +37,7 @@ impl RegularRuntime {
             available: false,
             phase: "off",
             id: None,
+            failure: None,
         }
     }
 
@@ -48,9 +53,17 @@ impl RegularRuntime {
         Err("native.runtimeUnavailable".into())
     }
 
+    pub fn generation(&self) -> u64 {
+        0
+    }
+
     pub fn stop(&mut self) {}
 
-    pub fn recover(&mut self) -> Result<(), String> {
+    pub fn stop_and_restart(&mut self) -> Result<(), String> {
+        Err("native.runtimeUnavailable".into())
+    }
+
+    pub fn recover_and_restart(&mut self) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 }
