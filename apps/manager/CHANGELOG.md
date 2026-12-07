@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.3-sdk-preview.1 - 2026-12-07
+
+### Fixes
+
+- Start Stack Tabs with pinned tabs in a supported restored or maximized Brave window. Pinned tabs keep their native positions and behavior while regular tabs can move to a second row.
+
+### Distribution
+
+- Manual Windows x64 SDK development preview for isolated testing on official Brave 158.1.100.62. Mods are installed separately.
+
 ## 0.2.2-sdk-preview.1 - 2026-12-07
 
 ### Features

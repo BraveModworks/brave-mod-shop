@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "bms-manager-app"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "bms-catalog-trust",
  "bms-manager",
