@@ -7,6 +7,7 @@ mod font_inventory;
 mod image_picker;
 #[cfg(windows)]
 mod installer;
+mod manager_updates;
 mod marketplace;
 mod preview_settings;
 mod projects;
@@ -634,6 +635,8 @@ pub fn run() {
             enable_preview,
             disable_preview,
             set_safe_mode,
+            manager_updates::check_manager_update,
+            manager_updates::install_manager_update,
             regular_runtime::commands::regular_status,
             regular_runtime::commands::enable_regular_preview,
             regular_runtime::commands::disable_regular_preview,
@@ -733,8 +736,8 @@ mod tests {
     fn every_template_creates_a_project_that_imports_as_a_preview() {
         let root = scratch("projects");
         let mut manager = open_store(&root.join("store")).unwrap();
-        for kind in ProjectKind::ALL {
-            let id = format!("org.example.{}", kind.as_str());
+        for (index, kind) in ProjectKind::ALL.into_iter().enumerate() {
+            let id = format!("github.repository.r{}", index + 1);
             let spec = ProjectSpec {
                 kind,
                 id: id.clone(),

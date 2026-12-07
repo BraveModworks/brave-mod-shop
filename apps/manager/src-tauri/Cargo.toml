@@ -1,6 +1,6 @@
 [package]
 name = "bms-manager-app"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 description = "BraveModworks desktop manager UI prototype (developer previews only)"
 license = "Apache-2.0"
@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 signed-test-qualification = ["dep:bms-catalog-trust"]
-regular-profile-dev = ["dep:bms-supervisor"]
+regular-profile-dev = ["dep:bms-supervisor", "dep:semver", "dep:tempfile"]
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
@@ -25,13 +25,15 @@ bms-manager = { path = "../../../crates/manager" }
 bms-catalog-trust = { path = "../../../crates/catalog-trust", optional = true }
 bms-sdk = { path = "../../../sdk/crates/sdk" }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 reqwest = { version = "=0.13.5", default-features = false, features = ["native-tls"] }
 tauri = { version = "=2.12.7", features = [] }
 tauri-plugin-dialog = "=2.8.4"
 
 [target.'cfg(windows)'.dependencies]
+tempfile = { version = "=3.27.0", optional = true }
+semver = { version = "=1.0.28", optional = true }
 bms-supervisor = { path = "../../../crates/supervisor", features = ["regular-profile-preview"], optional = true }
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 # Setup: Start menu and desktop shortcuts (COM) and the per-user Apps entry.

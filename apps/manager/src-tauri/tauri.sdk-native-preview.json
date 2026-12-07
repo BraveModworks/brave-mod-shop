@@ -1,5 +1,6 @@
 {
   "productName": "BraveModworks SDK Native Development Preview",
   "identifier": "community.bravemodworks.sdk-native-preview",
-  "mainBinaryName": "bms-manager-sdk-native-preview"
+  "mainBinaryName": "bms-manager-sdk-native-preview",
+  "version": "0.2.1-sdk-preview.1"
 }

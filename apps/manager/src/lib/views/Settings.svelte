@@ -13,6 +13,7 @@
   import { Switch } from '$lib/components/ui/switch';
   import { tick, type Snippet } from 'svelte';
   import { appUpdate } from '$lib/appUpdate.svelte';
+  import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import { setup } from '$lib/setup.svelte';
   import { ArrowLeft, Search, Palette, Monitor, RefreshCw, HardDrive, GitMerge, ShieldCheck, EyeOff, Stethoscope, Code, Info, ChevronUp, ChevronDown, CircleCheck, TriangleAlert, FolderOpen } from '@lucide/svelte';
   import wordDark from '../../assets/wordmark-on-dark.png';
@@ -334,11 +335,11 @@
             <img src={lightNow ? wordLight : wordDark} alt="BraveModworks" class="h-10 w-fit" />
             <p class="font-medium">{tr('settings.prototype')}</p>
             <p class="flex flex-wrap items-center gap-2 text-[12.5px] text-text-3">
-              {#if inTauri()}{tr('appUpdate.desktopUnavailable')}
+              {#if inTauri()}{desktopUpdate.status?.current ?? ''} {desktopUpdate.text}
               {:else}{tr('settings.sampleRelease')} <Pending issue="service" />{/if}
             </p>
             <div class="flex flex-wrap gap-2">
-              {#if !inTauri()}<Button size="sm" variant="outline" onclick={() => appUpdate.check()}><RefreshCw aria-hidden="true" />{tr('settings.checkUpdates')}</Button>{/if}
+              <Button size="sm" variant="outline" disabled={inTauri() && desktopUpdate.busy} onclick={() => inTauri() ? desktopUpdate.check() : appUpdate.check()}><RefreshCw aria-hidden="true" />{tr('settings.checkUpdates')}</Button>
               <Button size="sm" variant="ghost" onclick={() => setup.restart()}>{tr('settings.runSetup')}</Button>
             </div>
             <p class="text-text-2">{tr('settings.independent')}</p>

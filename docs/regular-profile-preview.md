@@ -105,8 +105,10 @@ browser. Release image pins after mapped-image attestation.
 
 The local session requires explicit operator consent and has an eight-hour
 upper limit. It is limited to the admitted regular tab strip, with the
-existing window, DPI, model and stock-layout restrictions. Unsupported
-presentation changes retire policy. Stop or loss of the authenticated
+existing window, DPI, model and stock-layout restrictions. Initially maximized
+windows are eligible in the SDK runtime at 100% scaling if the remaining
+stock-layout and geometry checks pass. Minimization, fullscreen, unsupported
+DPI or subsequent presentation changes still retire or refuse policy. Stop or loss of the authenticated
 connection requests restoration on the owning UI thread. The retained
 process job cannot be forcibly terminated by the controller; a successful
 authenticated restoration leaves Brave open. Unverified restoration retains

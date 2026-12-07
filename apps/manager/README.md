@@ -34,12 +34,14 @@ build the Windows x64 setup EXE. The script prints the setup path. Use a
 standard-user Windows VM with WebView2 for the
 [setup acceptance checklist](../../docs/private-alpha-acceptance.md).
 
-Before updating an existing installation, setup checks whether its manager
-executable is running or locked. Choose **Try to close automatically** to
-request a normal Windows close, or close the manager yourself and choose
-**I've closed it - retry**. Setup waits for the manager to exit; if it is still
-open, it asks again without replacing files. No process is force-terminated,
-and setup does not close Brave or another installed edition.
+Before updating an existing installation, setup checks the manager window
+and the executable's Windows file lock separately. Choose **Try to close
+automatically** to request a normal Windows close, or close the manager
+yourself and choose **I've closed it - retry**. Setup polls for up to 30 seconds
+for the window to close and the file to become writable. If the file remains
+locked or the window refuses to close, setup shows a retryable error instead
+of reopening the same dialog. No process is force-terminated, and setup does
+not close Brave or another installed edition.
 
 ## Signed test qualification
 
@@ -165,3 +167,11 @@ tracks the remaining service integration and broader reset design.
 Choose English (United States), Portuguese (Portugal), Spanish, or German in Settings › Appearance. The selection is saved in the manager. Navigation, the command palette, Settings pages and search, Updates controls, and primary page headings use the selected language. Remaining content on other screens and native validation messages are tracked in #54. Mod-supplied text stays in its original language.
 
 Add or edit the corresponding key in all four files under src/lib/locales. Run npm run check:locales to check missing keys, interpolation parameters, literal references and localized Settings search, and npm run check to validate references in source.
+
+## Manager release versioning and updates
+
+Manager releases use Semantic Versioning (`MAJOR.MINOR.PATCH`): breaking changes increment major, compatible features increment minor, and compatible fixes increment patch. While the manager is pre-1.0, minor releases may also introduce explicitly documented breaking changes. Previews add a channel suffix and sequence, for example `0.2.0-sdk-preview.1`; tags use the `v` prefix. The Cargo and npm base version and base Tauri configuration must agree. The SDK native preview overlay must use that base plus the preview suffix. Release tags use the full preview version.
+
+Only the SDK native development preview enables manager updates. The client checks the official shop GitHub releases on startup and from Settings > About, selects a strictly newer published prerelease on its own channel, and requires operator confirmation. It accepts only the exact Windows installer name and versioned GitHub download URL, requires GitHub's SHA-256 asset digest and exact byte count, rejects oversized responses, and verifies the installer again while holding a read lock before opening setup. Active native sessions and recovery state must be idle before handoff. No generic updater permissions, URLs, paths or executable bytes enter IPC. The manager closes after launching setup; the installer keeps its normal confirmation and rollback flow.
+
+Publish the installer, notices, provenance and SHA256SUMS.txt on the shop release only after the applicable validation and qualification checks. The canonical installer filename makes a published SDK native prerelease eligible for updates; use a draft or separate non-update asset name for unqualified test candidates. This development channel relies on HTTPS and GitHub release-account security plus checksum integrity, not an independent publisher signature or production package trust. Mod signatures, catalog verification and native runtime authorization remain separate and unchanged.

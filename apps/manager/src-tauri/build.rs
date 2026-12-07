@@ -13,6 +13,8 @@ const COMMANDS: &[&str] = &[
     "enable_preview",
     "disable_preview",
     "set_safe_mode",
+    "check_manager_update",
+    "install_manager_update",
     "regular_status",
     "enable_regular_preview",
     "disable_regular_preview",

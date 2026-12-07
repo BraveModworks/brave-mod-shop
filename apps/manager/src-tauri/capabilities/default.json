@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "The main window: the manager's own commands plus the four window controls. No shell, filesystem or HTTP access.",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
@@ -43,6 +45,8 @@
     "allow-preview-project",
     "allow-project-document",
     "allow-save-project-document",
-    "allow-export-project"
+    "allow-export-project",
+    "allow-check-manager-update",
+    "allow-install-manager-update"
   ]
 }

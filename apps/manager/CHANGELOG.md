@@ -1,0 +1,47 @@
+# Changelog
+
+## 0.2.1-sdk-preview.1 - 2026-12-07
+
+### Fixes
+
+- Wait for the Windows executable lock to clear after closing the manager; distinguish persistent file locks from open windows and avoid repeating the close prompt after a failed attempt.
+- Update serde_json to 1.0.157 across the SDK and manager to address RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
+## 0.2.0-sdk-preview.1 - 2026-12-06
+
+### Features
+
+- Manager update checks on startup and in Settings > About, restricted to strictly newer SDK native preview releases in the shop repository. The setup download is checked against GitHub's published SHA-256 digest and size before operator-approved installation.
+- In-app confirmation dialogs for preview-store upgrades, native mod consent and recovery, and manager updates, translated into all supported languages.
+
+### Fixes
+
+- Allow initially maximized browser windows in the SDK-selected runtime at supported DPI and geometry; retain safe retirement and restoration for unsupported presentation changes.
+- Detect running manager instances before replacing installed files and offer normal close or manual retry without terminating Brave.
+- Recheck native-session and recovery state before starting verified setup; reject malformed, tampered, oversized or wrong-channel updates.
+
+### Distribution
+
+- Separate SDK native development-preview identity; no bundled mods. Targets the pinned official Brave 158.1.100.62 Windows x64 build.
+- This experimental, unsigned preview is for isolated synthetic testing only. GitHub-hosted checksum verification is not independent publisher signing. Native activation/restoration and end-to-end update qualification remain separate release gates.
+
+## 0.1.0-sdk-preview.2 - 2026-12-06
+
+### Features
+
+- Dedicated SDK-native Windows manager installer with embedded first-party runtime assets and separate application identity.
+- Import independently distributed declarative developer bundles and request authenticated native sessions with explicit consent.
+- Pin supported browser images and runtime assets; the preview targets official Brave 158.1.100.62 x64.
+
+### Fixes
+
+- Serialize native session ownership and recovery to the store writer.
+- Retain failed restoration state and expose persistent recovery controls.
+- Bound Stop and restoration acknowledgment to ten seconds or the remaining lease, whichever is shorter.
+- Reject missing or modified runtime packaging inputs.
+
+### Distribution
+
+- Manager setup EXE, notices, build provenance and checksums are independent of mod releases. No mods are bundled.
+- Exact source revision: `94439196cc750f10bb48aefaf0c1f4ff0e9ba05d` in BraveModworks core. The installer is published in the shop release without modifying its executable.
+- Fourteen CI checks passed (two expected skips). The final installer has not completed live activation/restoration acceptance. This is an unsigned development prerelease for isolated synthetic testing only, not an alpha or everyday-profile release.
