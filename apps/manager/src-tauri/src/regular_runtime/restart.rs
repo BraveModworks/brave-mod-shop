@@ -14,7 +14,7 @@ fn executable_pin(pins: &Pins) -> Res<[u8; 32]> {
         return Err("native.runtimeUnavailable".into());
     }
     let mut digest = [0; 32];
-    for (byte, pair) in digest.iter_mut().zip(text.chunks_exact(2)) {
+    for (byte, pair) in digest.iter_mut().zip(text.as_chunks::<2>().0) {
         let digits = std::str::from_utf8(pair).map_err(|_| "native.runtimeUnavailable")?;
         *byte = u8::from_str_radix(digits, 16).map_err(|_| "native.runtimeUnavailable")?;
     }
