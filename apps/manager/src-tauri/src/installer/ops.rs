@@ -173,10 +173,19 @@ pub fn check_location(dir: &Path, exe: &str) -> Result<(), &'static str> {
     }
 }
 
-/// Windows won't open a running EXE for writing, which tells us the manager is open.
-pub fn in_use(path: &Path) -> bool {
-    matches!(fs::OpenOptions::new().write(true).open(path),
-        Err(e) if e.raw_os_error() == Some(32))
+pub(super) fn is_sharing_violation(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Probe the executable without modifying it. A sharing or lock violation
+/// can outlive the manager window; other errors must not authorize replacement.
+pub fn in_use(path: &Path) -> io::Result<bool> {
+    match fs::OpenOptions::new().write(true).open(path) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) if is_sharing_violation(&e) => Ok(true),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn same_path(a: &Path, b: &Path) -> bool {
@@ -296,8 +305,8 @@ impl<S: System> Install<'_, S> {
 
         p.start("check");
         check_location(dir, &product.exe).map_err(|key| Failure::new("check", key, ""))?;
-        if in_use(&exe) {
-            return Err(Failure::new("check", "installer.running", ""));
+        if in_use(&exe).map_err(fail("check", "installer.closeCheckFailed"))? {
+            return Err(Failure::new("check", "installer.fileBusy", ""));
         }
         self.previous = read_marker(dir);
         if !dir.exists() {
@@ -578,8 +587,8 @@ fn uninstall_steps<S: System>(sys: &S, req: &UninstallRequest, p: &mut Progress)
             dir.display(),
         ));
     }
-    if in_use(&exe) {
-        return Err(Failure::new("check", "installer.running", ""));
+    if in_use(&exe).map_err(fail("check", "installer.closeCheckFailed"))? {
+        return Err(Failure::new("check", "installer.fileBusy", ""));
     }
     p.done("check", "installer.checkDone", json!({}));
 

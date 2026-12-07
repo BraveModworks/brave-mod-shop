@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1-sdk-preview.1 - 2026-12-07
+
+### Fixes
+
+- Wait for the Windows executable lock to clear after closing the manager; distinguish persistent file locks from open windows and avoid repeating the close prompt after a failed attempt.
+
 ## 0.2.0-sdk-preview.1 - 2026-12-06
 
 ### Features

@@ -898,6 +898,7 @@
   "installer.tryCloseAutomatically": "Intentar cerrar automáticamente",
   "installer.closedRetry": "Ya lo he cerrado - reintentar",
   "installer.closeFailed": "El instalador no pudo cerrar el gestor. Ciérralo o vuelve a intentarlo.",
+  "installer.fileBusy": "Windows aún tiene bloqueado el ejecutable del gestor. Espera a que termine de cerrarse y vuelve a intentarlo. El instalador no ha sustituido ningún archivo.",
   "installer.closeCheckFailed": "No se pudo comprobar si el gestor está abierto. Ciérralo y vuelve a intentarlo.",
   "installer.waitingForClose": "Esperando a que se cierre el gestor...",
   "installer.busy": "La instalación ya está en marcha.",

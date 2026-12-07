@@ -898,6 +898,7 @@
   "installer.tryCloseAutomatically": "Automatisch schließen versuchen",
   "installer.closedRetry": "Ich habe ihn geschlossen - erneut versuchen",
   "installer.closeFailed": "Setup konnte den Manager nicht schließen. Schließe ihn selbst oder versuche es erneut.",
+  "installer.fileBusy": "Windows hält die ausführbare Datei des Managers noch gesperrt. Warte, bis der Manager vollständig beendet ist, und versuche es erneut. Setup hat keine Dateien ersetzt.",
   "installer.closeCheckFailed": "Setup konnte nicht prüfen, ob der Manager geöffnet ist. Schließe ihn und versuche es erneut.",
   "installer.waitingForClose": "Warte, bis der Manager geschlossen ist...",
   "installer.busy": "Setup arbeitet bereits.",

@@ -13,13 +13,9 @@
       <Dialog.Title>{tr('installer.closePromptTitle')}</Dialog.Title>
       <Dialog.Description>{tr(installer.closePrompt ?? 'installer.running', installer.values)}</Dialog.Description>
     </Dialog.Header>
-    {#if installer.closePrompt !== 'installer.closeCheckFailed'}
-      <p class="text-sm text-text-2">{tr('installer.closePromptHelp')}</p>
-    {/if}
+    <p class="text-sm text-text-2">{tr('installer.closePromptHelp')}</p>
     <div class="flex flex-col items-stretch gap-2">
-      {#if installer.closePrompt !== 'installer.closeCheckFailed'}
-        <Button onclick={() => installer.resolveRunning(true)}>{tr('installer.tryCloseAutomatically')}</Button>
-      {/if}
+      <Button onclick={() => installer.resolveRunning(true)}>{tr('installer.tryCloseAutomatically')}</Button>
       <Button variant="outline" onclick={() => installer.resolveRunning(false)}>{tr('installer.closedRetry')}</Button>
       <Button variant="ghost" onclick={() => (installer.closePrompt = null)}>{tr('common.cancel')}</Button>
     </div>

@@ -137,7 +137,9 @@ export class Installer {
       this.complete = true;
     } catch (e) {
       const failure = asFailure(e);
-      if (this.mode === 'install' && ['installer.running', 'installer.closeFailed', 'installer.closeCheckFailed'].includes(failure.key)) {
+      // Ask for consent only when a manager window is actually open.
+      // A failed close or persistent file lock belongs in the retry/log view.
+      if (this.mode === 'install' && !closeRunning && failure.key === 'installer.running') {
         this.closePrompt = failure.key;
         this.step = 1;
         return;
