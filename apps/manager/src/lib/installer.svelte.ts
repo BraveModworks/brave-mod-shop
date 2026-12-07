@@ -111,12 +111,12 @@ export class Installer {
     }
   }
 
-  async resolveRunning(automatic: boolean) {
+  async resolveRunning(automatic: boolean, forceClose = false) {
     this.step = this.runStep;
-    await this.run(automatic);
+    await this.run(automatic, forceClose);
   }
 
-  async run(closeRunning = false) {
+  async run(closeRunning = false, forceClose = false) {
     if (this.running) return;
     this.closePrompt = null;
     this.closingAutomatically = closeRunning;
@@ -130,16 +130,16 @@ export class Installer {
     channel.onmessage = (e) => this.onProgress(e);
     try {
       if (this.mode === 'install') {
-        await invoke<string>('installer_install', { dir: this.location, desktop: this.desktop, closeRunning, onEvent: channel });
+        await invoke<string>('installer_install', { dir: this.location, desktop: this.desktop, closeRunning, forceClose, onEvent: channel });
       } else {
         this.kept = await invoke<number>('installer_uninstall', { removeData: this.removeData, onEvent: channel });
       }
       this.complete = true;
     } catch (e) {
       const failure = asFailure(e);
-      // Ask for consent only when a manager window is actually open.
-      // A failed close or persistent file lock belongs in the retry/log view.
-      if (this.mode === 'install' && !closeRunning && failure.key === 'installer.running') {
+      // Only a verified manager can trigger consent. Other locks remain errors.
+      if (this.mode === 'install' && !forceClose &&
+          ((!closeRunning && failure.key === 'installer.running') || failure.key === 'installer.forceCloseRequired')) {
         this.closePrompt = failure.key;
         this.step = 1;
         return;

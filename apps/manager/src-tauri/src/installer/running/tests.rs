@@ -61,7 +61,7 @@ fn refusal_or_unresponsive_app_stops_after_bounded_wait() {
         3,
     )
     .unwrap_err();
-    assert_eq!(error.key, "installer.closeFailed");
+    assert_eq!(error.key, "installer.forceCloseRequired");
     assert_eq!(waits.get(), 3);
 }
 
@@ -155,4 +155,64 @@ fn new_window_while_waiting_for_a_lock_requires_consent() {
     )
     .unwrap_err();
     assert_eq!(error.key, "installer.running");
+}
+
+#[test]
+fn headless_manager_requires_explicit_end_confirmation() {
+    let error = prepare(
+        false,
+        || Ok(Occupancy::Background),
+        || panic!("no consent"),
+        || panic!("unexpected wait"),
+        3,
+    )
+    .unwrap_err();
+    assert_eq!(error.key, "installer.forceCloseRequired");
+}
+
+#[test]
+fn automatic_close_offers_end_if_process_remains_without_window() {
+    let state = Cell::new(Occupancy::Window);
+    let error = prepare(
+        true,
+        || Ok(state.get()),
+        || {
+            state.set(Occupancy::Background);
+            Ok(())
+        },
+        || {},
+        3,
+    )
+    .unwrap_err();
+    assert_eq!(error.key, "installer.forceCloseRequired");
+}
+
+#[test]
+fn force_end_waits_for_release_and_never_prompts_again() {
+    let state = Cell::new(Occupancy::Background);
+    let result = wait_after_end(|| Ok(state.get()), || state.set(Occupancy::Ready), 3);
+    assert!(result.is_ok());
+    let error = wait_after_end(|| Ok(Occupancy::Locked), || {}, 3).unwrap_err();
+    assert_eq!(error.key, "installer.fileBusy");
+}
+
+#[test]
+fn end_authority_is_bound_to_registration_and_consent() {
+    let dir = crate::tests::scratch("installer-end-target");
+    let registered = dir.join("installed");
+    let other = dir.join("other");
+    fs::create_dir(&registered).unwrap();
+    fs::create_dir(&other).unwrap();
+    let name = "fixture-manager.exe";
+    let target = registered.join(name);
+    let source = dir.join("setup.exe");
+    for path in [&target, &other.join(name), &source] {
+        fs::write(path, b"fixture").unwrap();
+    }
+    assert!(verify_end_target(&target, &source, name, Some(&registered), true).is_ok());
+    assert!(verify_end_target(&target, &source, name, Some(&registered), false).is_err());
+    assert!(verify_end_target(&target, &source, name, None, true).is_err());
+    assert!(verify_end_target(&other.join(name), &source, name, Some(&registered), true).is_err());
+    assert!(verify_end_target(&target, &target, name, Some(&registered), true).is_err());
+    fs::remove_dir_all(dir).unwrap();
 }

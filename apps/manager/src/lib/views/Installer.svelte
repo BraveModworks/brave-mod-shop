@@ -74,7 +74,7 @@
     return inst.complete ? t('installer.removeComplete') : inst.failure ? t('installer.uninstallStopped') : t('installer.removing');
   });
   const subheading = $derived.by(() => {
-    if (inst.failure?.task === 'check' && ['installer.running', 'installer.closeFailed', 'installer.closeCheckFailed', 'installer.fileBusy'].includes(inst.failure.key)) return t('installer.retryHelp');
+    if (inst.failure?.task === 'check' && ['installer.running', 'installer.closeFailed', 'installer.closeCheckFailed', 'installer.fileBusy', 'installer.forceCloseRequired', 'installer.nativeBusy'].includes(inst.failure.key)) return t('installer.retryHelp');
     if (inst.failure) return inst.mode === 'install' ? t(inst.failure.rolledBack ? 'installer.rolledBack' : 'installer.rollbackFailed') : t('installer.uninstallStoppedHelp');
     if (inst.complete) return t(inst.mode === 'install' ? 'installer.installCompleteHelp' : 'installer.removeCompleteHelp');
     if (inst.closingAutomatically) return t('installer.waitingForClose');

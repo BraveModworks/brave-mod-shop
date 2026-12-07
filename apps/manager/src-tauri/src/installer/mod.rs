@@ -358,6 +358,7 @@ async fn installer_install(
     dir: String,
     desktop: bool,
     close_running: bool,
+    force_close: bool,
     on_event: Channel<ops::Event>,
 ) -> Result<String, Failure> {
     let _busy = Busy::take(&s.busy)?;
@@ -372,7 +373,21 @@ async fn installer_install(
     );
     let exe = tauri::async_runtime::spawn_blocking(move || {
         ops::check_location(&dir, &product.exe).map_err(|key| Failure::new("check", key, ""))?;
-        running::prepare_update(&dir.join(&product.exe), close_running)?;
+        let target = dir.join(&product.exe);
+        if force_close {
+            let registered = win::Windows
+                .entry(&product.name)
+                .map_err(|e| Failure::new("check", "installer.closeCheckFailed", e))?
+                .and_then(|entry| entry.location);
+            running::verify_end_target(
+                &target,
+                &source,
+                &product.exe,
+                registered.as_deref(),
+                close_running,
+            )?;
+        }
+        running::prepare_update(&target, close_running, force_close)?;
         let req = ops::InstallRequest {
             product: &product,
             source: &source,

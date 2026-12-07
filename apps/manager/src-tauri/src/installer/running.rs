@@ -1,6 +1,7 @@
-//! Preflight for replacing a running manager. Never terminate a process.
+//! Preflight for replacing a running manager. Prefer normal shutdown.
 
 use super::ops::{self, Failure};
+mod process;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -8,10 +9,7 @@ use std::{
     time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, LPARAM},
-    System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
-    },
+    Foundation::{HWND, LPARAM},
     UI::WindowsAndMessaging::{
         EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, GW_OWNER,
         WM_CLOSE,
@@ -27,29 +25,8 @@ struct MatchingWindows {
     windows: Vec<(HWND, u32)>,
 }
 
-fn process_image(pid: u32) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    // SAFETY: the query buffer is writable, and the handle is closed once.
-    unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if process.is_null() {
-            return None;
-        }
-        let mut buffer = vec![0u16; 32768];
-        let mut len = buffer.len() as u32;
-        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len);
-        CloseHandle(process);
-        (ok != 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len as usize])))
-    }
-}
-
 fn matches_image(pid: u32, exe: &Path) -> bool {
-    if pid == 0 || pid == std::process::id() {
-        return false;
-    }
-    process_image(pid)
-        .and_then(|image| fs::canonicalize(image).ok())
-        .is_some_and(|image| image == exe)
+    process::matches(pid, exe)
 }
 
 unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> i32 {
@@ -89,6 +66,7 @@ fn matching_windows(exe: &Path) -> io::Result<Option<MatchingWindows>> {
 enum Occupancy {
     Ready,
     Window,
+    Background,
     Locked,
 }
 
@@ -99,6 +77,7 @@ fn occupancy(exe: &Path) -> io::Result<Occupancy> {
     }
     let locked = ops::in_use(exe)?;
     match windows {
+        Ok(Some(_)) if process::has_matching(exe)? => Ok(Occupancy::Background),
         Ok(_) if locked => Ok(Occupancy::Locked),
         Ok(_) => Ok(Occupancy::Ready),
         // An exclusive file lock may also prevent canonicalizing the path.
@@ -125,7 +104,47 @@ fn request_close(exe: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub fn prepare_update(exe: &Path, close_running: bool) -> Result<(), Failure> {
+/// Only the exact registered, non-redirected per-user executable may be ended.
+pub(super) fn verify_end_target(
+    target: &Path,
+    source: &Path,
+    filename: &str,
+    registered: Option<&Path>,
+    consent: bool,
+) -> Result<(), Failure> {
+    use std::os::windows::fs::MetadataExt;
+    let fail = || Failure::new("check", "installer.closeCheckFailed", "");
+    if !consent || registered.is_none() {
+        return Err(fail());
+    }
+    // No junction or symbolic link can redirect end-process authority.
+    for path in target.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        let metadata = fs::symlink_metadata(path).map_err(|_| fail())?;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(fail());
+        }
+    }
+    let canonical = fs::canonicalize(target).map_err(|_| fail())?;
+    let registered =
+        fs::canonicalize(registered.ok_or_else(fail)?.join(filename)).map_err(|_| fail())?;
+    let source = fs::canonicalize(source).map_err(|_| fail())?;
+    if !ops::same_path(&canonical, &registered)
+        || ops::same_path(&canonical, &source)
+        || !canonical
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(filename))
+        || !canonical.is_file()
+    {
+        return Err(fail());
+    }
+    Ok(())
+}
+
+pub fn prepare_update(exe: &Path, close_running: bool, force_close: bool) -> Result<(), Failure> {
+    if force_close {
+        process::end_matching(exe)?;
+        return wait_after_end(|| occupancy(exe), || thread::sleep(POLL), RETRIES);
+    }
     prepare(
         close_running,
         || occupancy(exe),
@@ -133,6 +152,26 @@ pub fn prepare_update(exe: &Path, close_running: bool) -> Result<(), Failure> {
         || thread::sleep(POLL),
         RETRIES,
     )
+}
+
+fn wait_after_end(
+    mut probe: impl FnMut() -> io::Result<Occupancy>,
+    mut wait: impl FnMut(),
+    retries: usize,
+) -> Result<(), Failure> {
+    for _ in 0..retries {
+        if probe().map_err(|e| Failure::new("check", "installer.closeCheckFailed", e))?
+            == Occupancy::Ready
+        {
+            return Ok(());
+        }
+        wait();
+    }
+    match probe().map_err(|e| Failure::new("check", "installer.closeCheckFailed", e))? {
+        Occupancy::Ready => Ok(()),
+        Occupancy::Locked => Err(Failure::new("check", "installer.fileBusy", "")),
+        _ => Err(Failure::new("check", "installer.closeFailed", "")),
+    }
 }
 
 fn prepare(
@@ -146,6 +185,9 @@ fn prepare(
     let initial = probe().map_err(check_error)?;
     let requested = match initial {
         Occupancy::Ready => return Ok(()),
+        Occupancy::Background => {
+            return Err(Failure::new("check", "installer.forceCloseRequired", ""))
+        }
         Occupancy::Window if !close_running => {
             return Err(Failure::new("check", "installer.running", ""));
         }
@@ -163,12 +205,18 @@ fn prepare(
             Occupancy::Window if !requested => {
                 return Err(Failure::new("check", "installer.running", ""));
             }
+            Occupancy::Background if !requested => {
+                return Err(Failure::new("check", "installer.forceCloseRequired", ""));
+            }
             _ => wait(),
         }
     }
     match probe().map_err(check_error)? {
         Occupancy::Ready => Ok(()),
-        Occupancy::Window if requested => Err(Failure::new("check", "installer.closeFailed", "")),
+        Occupancy::Window if requested => {
+            Err(Failure::new("check", "installer.forceCloseRequired", ""))
+        }
+        Occupancy::Background => Err(Failure::new("check", "installer.forceCloseRequired", "")),
         Occupancy::Window => Err(Failure::new("check", "installer.running", "")),
         Occupancy::Locked => Err(Failure::new("check", "installer.fileBusy", "")),
     }
