@@ -129,7 +129,10 @@ Stop reserve. A slow startup cannot consume that interval; absent scope or
 retirement still fails closed. It is limited to the admitted regular tab strip, with the
 existing window, DPI, model and stock-layout restrictions. Initially maximized
 windows are eligible in the SDK runtime at 100% scaling if the remaining
-stock-layout and geometry checks pass. Minimization, fullscreen, unsupported
+stock-layout and geometry checks pass. The 0.2.3 SDK preview supports an
+initially restored or maximized window with pinned tabs. Brave owns the pinned
+tabs' position and behavior, and Stack Tabs places regular tabs in the remaining
+width. Minimization, fullscreen, unsupported
 DPI or subsequent presentation changes still retire or refuse policy. Stop or loss of the authenticated
 connection requests restoration on the owning UI thread. The retained
 process job cannot be forcibly terminated by the controller; a successful
