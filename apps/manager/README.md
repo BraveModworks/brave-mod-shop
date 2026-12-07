@@ -34,12 +34,14 @@ build the Windows x64 setup EXE. The script prints the setup path. Use a
 standard-user Windows VM with WebView2 for the
 [setup acceptance checklist](../../docs/private-alpha-acceptance.md).
 
-Before updating an existing installation, setup checks whether its manager
-executable is running or locked. Choose **Try to close automatically** to
-request a normal Windows close, or close the manager yourself and choose
-**I've closed it - retry**. Setup waits for the manager to exit; if it is still
-open, it asks again without replacing files. No process is force-terminated,
-and setup does not close Brave or another installed edition.
+Before updating an existing installation, setup checks the manager window
+and the executable's Windows file lock separately. Choose **Try to close
+automatically** to request a normal Windows close, or close the manager
+yourself and choose **I've closed it - retry**. Setup polls for up to 30 seconds
+for the window to close and the file to become writable. If the file remains
+locked or the window refuses to close, setup shows a retryable error instead
+of reopening the same dialog. No process is force-terminated, and setup does
+not close Brave or another installed edition.
 
 ## Signed test qualification
 

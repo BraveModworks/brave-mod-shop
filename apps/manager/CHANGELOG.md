@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1-sdk-preview.1 - 2026-12-07
+
+### Fixes
+
+- Wait for the Windows executable lock to clear after closing the manager; distinguish persistent file locks from open windows and avoid repeating the close prompt after a failed attempt.
+- Update serde_json to 1.0.157 across the SDK and manager to address RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
 ## 0.2.0-sdk-preview.1 - 2026-12-06
 
 ### Features

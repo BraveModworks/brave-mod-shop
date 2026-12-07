@@ -736,8 +736,8 @@ mod tests {
     fn every_template_creates_a_project_that_imports_as_a_preview() {
         let root = scratch("projects");
         let mut manager = open_store(&root.join("store")).unwrap();
-        for kind in ProjectKind::ALL {
-            let id = format!("org.example.{}", kind.as_str());
+        for (index, kind) in ProjectKind::ALL.into_iter().enumerate() {
+            let id = format!("github.repository.r{}", index + 1);
             let spec = ProjectSpec {
                 kind,
                 id: id.clone(),

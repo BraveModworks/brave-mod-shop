@@ -19,8 +19,11 @@ Use a fresh Windows x64 VM snapshot and a standard user with no existing manager
    asks whether to close the manager automatically or manually before changing
    files. Cancel and confirm the manager and installed files remain unchanged.
    Repeat with manual closure and Retry, then with automatic closure. Confirm
-   a blocked close returns to the prompt, and other installed editions and
-   Brave remain open. Check the installed executable hash after the update.
+   a blocked close produces a retryable error without reopening the close
+   dialog. Hold a temporary exclusive lock after the manager window closes:
+   setup should wait for release and resume without prompting again, or report
+   the persistent lock after the bounded wait. Confirm other installed editions
+   and Brave remain open. Check the installed executable hash after the update.
 5. Check that the installed application directory contains the project's
    Apache-2.0 license and attribution files under
    `licenses\BraveModworks`.
