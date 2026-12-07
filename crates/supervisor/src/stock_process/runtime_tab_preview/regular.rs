@@ -238,20 +238,74 @@ impl RuntimeTabPreview<'_> {
         let startup_deadline = Instant::now() + Duration::from_secs(60);
         let check = || {
             control.check_before_activation()?;
-            if matches!(
-                control.state(),
-                InteractivePreviewState::Starting | InteractivePreviewState::AwaitingScope
-            ) && Instant::now() >= startup_deadline
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "regular preview startup expired",
-                ));
-            }
+            check_startup_deadline(control.state(), startup_deadline, Instant::now())?;
             guard()
         };
         let result = self.verify_inner(timeout, Some(&check), RunMode::Regular(control));
         session.finish(&result);
         result
+    }
+}
+
+// The authenticated activation exchange is bounded by the startup deadline.
+// Once Ready is confirmed, await_interactive owns the separate bounded
+// scope deadline. The signed lease and Stop reserve continue to apply.
+fn check_startup_deadline(
+    state: InteractivePreviewState,
+    deadline: Instant,
+    now: Instant,
+) -> io::Result<()> {
+    if matches!(
+        state,
+        InteractivePreviewState::Starting | InteractivePreviewState::Activating
+    ) && now >= deadline
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "regular preview startup expired",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn startup_deadline_still_bounds_the_authenticated_exchange() {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        for state in [
+            InteractivePreviewState::Starting,
+            InteractivePreviewState::Activating,
+        ] {
+            assert!(
+                check_startup_deadline(state, deadline, deadline - Duration::from_millis(1))
+                    .is_ok()
+            );
+            assert_eq!(
+                check_startup_deadline(state, deadline, deadline)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::TimedOut
+            );
+        }
+    }
+
+    #[test]
+    fn confirmed_activation_has_its_own_scope_budget() {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        assert!(check_startup_deadline(
+            InteractivePreviewState::AwaitingScope,
+            deadline,
+            deadline + Duration::from_secs(1)
+        )
+        .is_ok());
+        assert!(check_startup_deadline(
+            InteractivePreviewState::Running,
+            deadline,
+            deadline + Duration::from_secs(30)
+        )
+        .is_ok());
     }
 }

@@ -370,6 +370,7 @@ impl RuntimeTabPreview<'_> {
                 .map_err(state_error)?,
             Phase::Running,
         )?;
+        mode.after_activate();
         mode.await_stop(job, profile, lease)?;
         let stop_deadline = mode.stop_deadline(lease.deadline(), std::time::Instant::now());
         assert_phase(

@@ -31,7 +31,11 @@ approved policy. Switching between compatible imported native policies uses
 the same restart flow. Turning the switch off requests authenticated Stop,
 then restarts stock Brave if it was open. The manager reports active status
 only after observing the authenticated native session. Save work before
-confirming; browser session settings determine whether tabs reopen.
+confirming; browser session settings determine whether tabs reopen. The
+manager brings verified Brave windows forward before requesting closure.
+If Brave shows its own **Close all tabs?** or unsaved-work confirmation,
+respond in Brave. The manager does not accept that confirmation for you.
+A refused or unanswered request times out without force termination.
 No separate program needs to be downloaded or started by the user.
 
 Only SDK tab policies with both row and group declarations, the three tab
@@ -118,7 +122,11 @@ package grant; a normal singleton handoff cannot attach to an existing
 browser. Release image pins after mapped-image attestation.
 
 The local session requires explicit operator consent and has an eight-hour
-upper limit. It is limited to the admitted regular tab strip, with the
+upper limit. The regular controller bounds admission and the authenticated
+activation exchange to 60 seconds. Confirmed activation starts a separate
+20-second scope-observation interval, still bounded by the signed lease and
+Stop reserve. A slow startup cannot consume that interval; absent scope or
+retirement still fails closed. It is limited to the admitted regular tab strip, with the
 existing window, DPI, model and stock-layout restrictions. Initially maximized
 windows are eligible in the SDK runtime at 100% scaling if the remaining
 stock-layout and geometry checks pass. Minimization, fullscreen, unsupported

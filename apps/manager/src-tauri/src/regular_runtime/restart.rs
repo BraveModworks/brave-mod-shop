@@ -69,7 +69,7 @@ pub(super) fn close(pins: Option<&Pins>) -> Res<bool> {
             let pins = pins.ok_or("native.runtimeUnavailable")?;
             RuntimeTabPreview::with_regular_restart_target(
                 executable_pin(pins)?,
-                running::request_close,
+                running::request_browser_close,
             )
             .map_err(|_| "native.closeBrave".into())
         },

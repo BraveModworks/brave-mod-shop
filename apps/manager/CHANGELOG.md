@@ -8,6 +8,9 @@
 
 ### Fixes
 
+- Bring the verified Brave window forward before a consented restart, and explain how to respond to Brave's own close-tabs confirmation. A refused close still times out without force-closing the browser.
+- Keep the bounded native scope-readiness interval separate from the authenticated startup deadline; retain the signed lease and recovery protections.
+
 - Recover and restart Brave from the manager, keep polling for authenticated completion while recovery is displayed, distinguish failed activation, and avoid phantom recovery after a failed controller spawn. Preserve recovery on uncertain restoration and stop on bounded timeouts.
 
 - Detect manager processes that remain running without a window. Offer explicit, installation-bound process termination after normal closure fails; preserve native-session recovery and unrelated processes.

@@ -11,8 +11,8 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
     UI::WindowsAndMessaging::{
-        EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, GW_OWNER,
-        WM_CLOSE,
+        EnumWindows, FlashWindow, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        PostMessageW, SetForegroundWindow, ShowWindowAsync, GW_OWNER, SW_RESTORE, WM_CLOSE,
     },
 };
 
@@ -87,6 +87,18 @@ fn occupancy(exe: &Path) -> io::Result<Occupancy> {
 }
 
 pub(crate) fn request_close(exe: &Path) -> io::Result<()> {
+    close_matching_windows(exe, false)
+}
+
+/// The browser can display its own close-tabs confirmation. Bring only a
+/// verified browser window forward, after the manager's restart consent.
+/// Never accept or dismiss the browser's confirmation on the user's behalf.
+#[cfg(feature = "regular-profile-dev")]
+pub(crate) fn request_browser_close(exe: &Path) -> io::Result<()> {
+    close_matching_windows(exe, true)
+}
+
+fn close_matching_windows(exe: &Path, attention: bool) -> io::Result<()> {
     let Some(state) = matching_windows(exe)? else {
         return Ok(());
     };
@@ -96,8 +108,23 @@ pub(crate) fn request_close(exe: &Path) -> io::Result<()> {
             let mut pid = 0;
             GetWindowThreadProcessId(hwnd, &mut pid);
             if pid == expected_pid && matches_image(pid, &state.exe) {
-                // A failed post is handled by the bounded wait and manual retry.
-                let _ = PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                if attention {
+                    // Best effort: Windows may deny foreground activation.
+                    // Restore only a minimized window; do not resize others.
+                    if IsIconic(hwnd) != 0 {
+                        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+                    }
+                    if SetForegroundWindow(hwnd) == 0 {
+                        let _ = FlashWindow(hwnd, 1);
+                    }
+                }
+                // Recheck identity after the attention request as well.
+                let mut current_pid = 0;
+                GetWindowThreadProcessId(hwnd, &mut current_pid);
+                if current_pid == expected_pid && matches_image(current_pid, &state.exe) {
+                    // A failed post is handled by the bounded wait and manual retry.
+                    let _ = PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                }
             }
         }
     }
