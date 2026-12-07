@@ -4,7 +4,10 @@ use super::{
     fixture::validate_version, InteractivePreviewControl, InteractivePreviewState, RunMode,
     RuntimeTabPreview,
 };
-use crate::host_state::{checked_directory, checked_regular_file};
+use crate::{
+    host_state::{checked_directory, checked_regular_file},
+    stock_identity::{process_image_path, PinnedFile},
+};
 use std::{
     fs, io,
     mem::size_of,
@@ -13,6 +16,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -28,7 +32,7 @@ pub(super) fn require_closed_brave() -> io::Result<()> {
     require_closed(&["brave.exe"])
 }
 
-fn require_closed(names: &[&str]) -> io::Result<()> {
+fn has_named_process(names: &[&str]) -> io::Result<bool> {
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if raw == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
@@ -54,21 +58,28 @@ fn require_closed(names: &[&str]) -> io::Result<()> {
             .iter()
             .any(|expected| name.eq_ignore_ascii_case(expected))
         {
-            return Err(io::Error::other(
-                "Exit Brave normally before enabling the regular-profile preview.",
-            ));
+            return Ok(true);
         }
         more = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
         if more == 0 {
             let error = io::Error::last_os_error();
             return if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                Ok(())
+                Ok(false)
             } else {
                 Err(error)
             };
         }
     }
     Err(io::Error::other("process snapshot exceeds limit"))
+}
+
+fn require_closed(names: &[&str]) -> io::Result<()> {
+    if has_named_process(names)? {
+        return Err(io::Error::other(
+            "Exit Brave normally before enabling the regular-profile preview.",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn installed_application() -> io::Result<PathBuf> {
@@ -144,6 +155,62 @@ impl RuntimeTabPreview<'_> {
     /// Resolve the standard installed application without opening a profile.
     pub fn installed_regular_application() -> io::Result<PathBuf> {
         installed_application()
+    }
+
+    /// A process-name observation only. It never authorizes attachment.
+    pub fn regular_browser_running() -> io::Result<bool> {
+        has_named_process(&["brave.exe"])
+    }
+
+    /// Keep a read-only pin on the reviewed executable during a trusted
+    /// manager's normal window-close request. No package supplies this path.
+    pub fn with_regular_restart_target<T>(
+        expected_exe: [u8; 32],
+        action: impl FnOnce(&Path) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let exe = installed_application()?.join("brave.exe");
+        let _image = PinnedFile::verify_sha256(&exe, expected_exe)?;
+        action(&exe)
+    }
+
+    /// Verify compatibility before asking an existing stock browser to
+    /// close. Native activation still independently attests mapped images.
+    pub fn verify_regular_restart_build(
+        version: &str,
+        expected_exe: [u8; 32],
+        expected_dll: &str,
+    ) -> io::Result<()> {
+        validate_version(version)?;
+        Self::with_regular_restart_target(expected_exe, |exe| {
+            let application = exe
+                .parent()
+                .ok_or_else(|| io::Error::other("missing application"))?;
+            let mut dll = PinnedFile::open(&application.join(version).join("chrome.dll"))?;
+            if !dll
+                .browser_identity()?
+                .sha256
+                .eq_ignore_ascii_case(expected_dll)
+            {
+                return Err(io::Error::other("installed browser image differs from pin"));
+            }
+            Ok(())
+        })
+    }
+
+    /// Reopen stock Brave after an authorized restart. No native grant,
+    /// arguments, profile manipulation, or recovery acknowledgement.
+    pub fn reopen_regular_stock(expected_exe: [u8; 32]) -> io::Result<()> {
+        let application = installed_application()?;
+        let exe = application.join("brave.exe");
+        let image = PinnedFile::verify_sha256(&exe, expected_exe)?;
+        Self::require_regular_recovery_idle()?;
+        image.verify_observed(&exe)?;
+        let mut child = Command::new(&exe).current_dir(application).spawn()?;
+        match child.try_wait()? {
+            Some(exit) if !exit.success() => Err(io::Error::other("stock launch failed")),
+            Some(_) => Ok(()),
+            None => image.verify_observed(&process_image_path(child.as_raw_handle())?),
+        }
     }
 
     pub fn validate_regular_host(root: &Path, version: &str, state: &Path) -> io::Result<()> {

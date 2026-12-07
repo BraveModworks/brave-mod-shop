@@ -20,13 +20,19 @@ signing infrastructure is required.
 The mod remains a declarative `.bmsdev` bundle; it contains no native
 module, launcher, or browser executable. The manager owns the shared runtime.
 For a manager build with embedded first-party assets, import the bundle from
-**Installed > Import**, select it, close Brave normally, and use **Use in
-Brave**. The manager shows a consent prompt over its window, owned by
-Rust and bound to the exact package digest, version and capabilities; the
-manager webview can neither open nor answer it. The existing switch requests
-restoration; the manager reports active status only after the runtime
-observes the authenticated native session. No separate program needs to
-be downloaded or started by the user.
+**Installed > Import**, select it, and use **Use in Brave**. The manager
+asks for restart consent in its Rust-owned prompt, bound to the exact package
+digest, version, capabilities, and current session generation. Cancel leaves
+the browser alone. Confirm checks the supported installed build, stops any
+active native session with authenticated restoration, requests normal
+closure of the verified Brave executable's windows, waits for browser and
+runtime processes to exit, stages the reviewed runtime, and launches the
+approved policy. Switching between compatible imported native policies uses
+the same restart flow. Turning the switch off requests authenticated Stop,
+then restarts stock Brave if it was open. The manager reports active status
+only after observing the authenticated native session. Save work before
+confirming; browser session settings determine whether tabs reopen.
+No separate program needs to be downloaded or started by the user.
 
 Only SDK tab policies with both row and group declarations, the three tab
 capabilities, and no unsupported settings are admitted by this mode.
@@ -40,10 +46,18 @@ Brave and the first-party workers closed. No process is forcibly closed.
 The instance holding the preview store writer lock also owns native
 session polling, Stop, and recovery. Other manager instances cannot
 change its recovery markers. While recovery is required, the manager
-blocks preview mutations and exposes **Recover session** in a persistent
-banner, even if the associated bundle is absent. A missing marker is not
-proof of restoration; explicit recovery still requires all relevant
-processes to have exited normally.
+blocks preview mutations and exposes **Recover and restart** in a persistent
+banner, even if the associated bundle is absent. Confirming recovery requests
+normal closure of the verified Brave image, waits for all relevant processes,
+and acknowledges the pending recovery only after they exit. Stock Brave
+reopens if it was open. If the browser build has changed or a process refuses
+to exit, close Brave normally and retry. A missing marker is not proof of
+restoration. The UI continues polling during recovery so a delayed authenticated
+completion marker can clear a stale banner. A failed controller spawn with no
+child does not leave a new recovery marker. No force termination is used;
+real runtime faults still require recovery. Native settings remain subject to
+the supported exact-policy contract; disabling a mod is required before editing
+or importing its replacement.
 
 ## Build-time runtime assets
 

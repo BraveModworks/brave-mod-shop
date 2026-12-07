@@ -30,6 +30,7 @@ export type PreviewSettingEdit =
 export type Status = { previews: Bundle[]; active: string | null; safeMode: boolean; revision: number };
 export type RegularStatus = {
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
+  failure?: 'native.activationRecovery' | null;
 };
 export type Usage = { path: string; bytes: number; files: number };
 export type PreviewEntry = { id: string; version: string; sha256: string; size: number };
@@ -100,7 +101,8 @@ export function isStoreProblem(reason: unknown): reason is { message: string; re
 }
 
 const nativeErrors = ['native.runtimeUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
-  'native.startFailed', 'native.closeBrave'] as const;
+  'native.startFailed', 'native.closeBrave', 'native.unsupportedBuild', 'native.stopTimeout',
+  'native.restartIncomplete', 'native.reopenFailed'] as const;
 export const errText = (e: unknown) => {
   const message = typeof e === 'string' ? e : e instanceof Error || isStoreProblem(e) ? e.message : tr('common.unknownError');
   const key = nativeErrors.find((k) => k === message);

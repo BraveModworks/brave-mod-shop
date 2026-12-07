@@ -86,7 +86,7 @@ fn occupancy(exe: &Path) -> io::Result<Occupancy> {
     }
 }
 
-fn request_close(exe: &Path) -> io::Result<()> {
+pub(crate) fn request_close(exe: &Path) -> io::Result<()> {
     let Some(state) = matching_windows(exe)? else {
         return Ok(());
     };

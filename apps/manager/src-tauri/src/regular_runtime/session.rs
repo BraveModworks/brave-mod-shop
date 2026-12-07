@@ -1,22 +1,18 @@
 //! Owns the manager's private control pipe and durable recovery marker.
 //! Never terminates a browser or its process job.
-use super::{assets, RegularStatus};
+use super::{assets, restart, RegularStatus};
+mod launch;
 mod recovery;
-use recovery::{check_ancestors, checked_root, completed_previous, remove_acknowledged_pending};
+use recovery::{check_ancestors, completed_previous, remove_acknowledged_pending};
 use std::{
-    fs,
-    io::{self, BufRead, BufReader, Read, Write},
-    os::windows::process::CommandExt,
+    fs, io,
     path::PathBuf,
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{SystemTime, UNIX_EPOCH},
 };
-
-const NO_WINDOW: u32 = 0x0800_0000;
 
 struct Session {
     id: String,
@@ -29,6 +25,8 @@ pub(crate) struct RegularRuntime {
     root: PathBuf,
     session: Option<Session>,
     fault: bool,
+    failure: Option<&'static str>,
+    generation: u64,
 }
 
 impl RegularRuntime {
@@ -37,6 +35,8 @@ impl RegularRuntime {
             root,
             session: None,
             fault: false,
+            failure: None,
+            generation: 0,
         }
     }
 
@@ -67,12 +67,17 @@ impl RegularRuntime {
         match session.child.try_wait() {
             Ok(None) => {}
             Ok(Some(exit)) => {
+                let had_scope = session.running.load(Ordering::Acquire);
                 self.session = None;
-                // Only the pinned supervisor's successful authenticated Stop
-                // may clear this marker. A crash or refused stop retains it.
-                self.fault = !exit.success()
+                // Do not discard a previously observed fault even if a
+                // subsequent process observation succeeds.
+                self.fault = self.fault
+                    || !exit.success()
                     || !completed_previous(&self.root)
                     || fs::remove_file(self.pending()).is_err();
+                if self.fault && !had_scope {
+                    self.failure = Some("native.activationRecovery");
+                }
             }
             Err(_) => {
                 session.control.take();
@@ -97,6 +102,7 @@ impl RegularRuntime {
             available: assets::available(),
             phase,
             id,
+            failure: self.failure,
         }
     }
 
@@ -120,103 +126,53 @@ impl RegularRuntime {
         if !assets::available() {
             return Err("native.runtimeUnavailable".into());
         }
-        self.allow_mutation()?;
-        bms_supervisor::RuntimeTabPreview::require_regular_browser_closed()
-            .map_err(|_| "native.closeBrave".to_string())
+        match self.status().phase {
+            "off" | "running" => Ok(()),
+            "recovery" => Err("native.recovery".into()),
+            _ => Err("native.busy".into()),
+        }
     }
 
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn advance_generation(&mut self) -> Result<(), String> {
+        self.generation = self.generation.checked_add(1).ok_or("native.recovery")?;
+        Ok(())
+    }
+
+    /// The exact package has been approved. Verify the supported browser
+    /// before stopping an existing session or requesting normal closure.
     pub fn start(&mut self, id: String, digest: &str, bytes: &[u8]) -> Result<(), String> {
         self.preflight()?;
         if !assets::sha256(bytes).eq_ignore_ascii_case(digest) {
             return Err("native.selectionChanged".into());
         }
-        self.session = Some(
-            self.launch(id, digest, bytes)
-                .map_err(|_| "native.startFailed".to_string())?,
-        );
-        Ok(())
-    }
-
-    fn launch(&self, id: String, digest: &str, bytes: &[u8]) -> io::Result<Session> {
-        checked_root(&self.root)?;
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_nanos();
-        let session = self
-            .root
-            .join(format!("session-{}-{stamp}", std::process::id()));
-        fs::create_dir(&session)?;
-        let host = session.join("host");
-        fs::create_dir(&host)?;
-        let pins = assets::stage(&session, &host)?;
-        let package = host.join("tab-policy.bmsdev");
-        assets::write_new(&package, bytes)?;
-        assets::write_new(&host.join(".bms-regular-preview"), b"")?;
-        // Arm before the child can grant native policy. Never overwrite an
-        // earlier fault, even if a different manager instance is running.
-        let name = session
-            .file_name()
-            .and_then(|part| part.to_str())
-            .ok_or_else(|| io::Error::other("invalid session directory name"))?;
-        assets::write_new(&self.pending(), name.as_bytes())?;
-        let mut child = Command::new(session.join("bms-regular-host.exe"))
-            .arg(&host)
-            .arg(pins.version)
-            .arg(&package)
-            .arg(digest)
-            .arg(pins.launcher_sha256)
-            .arg(pins.adapter_sha256)
-            .arg(pins.brave_sha256)
-            .arg(pins.chrome_sha256)
-            .arg(pins.controller_sha256)
-            .arg(host.join("runtime-state"))
-            .arg("--managed-session")
-            .current_dir(&session)
-            .creation_flags(NO_WINDOW)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let running = Arc::new(AtomicBool::new(false));
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("missing runtime status pipe"))?;
-        let observer = Arc::clone(&running);
-        std::thread::Builder::new()
-            .name("regular-runtime-status".into())
-            .spawn(move || {
-                let mut reader = BufReader::new(stdout);
-                let mut line = Vec::with_capacity(128);
-                loop {
-                    line.clear();
-                    // Only bounded fixed status messages are consumed, never
-                    // browser data, package text or arbitrary command output.
-                    match (&mut reader).take(1024).read_until(b'\n', &mut line) {
-                        Ok(0) | Err(_) => break,
-                        Ok(_)
-                            if line == b"BMS_REGULAR_RUNNING_V1\n"
-                                || line == b"BMS_REGULAR_RUNNING_V1\r\n" =>
-                        {
-                            observer.store(true, Ordering::Release);
-                        }
-                        Ok(_) => {}
-                    }
+        let pins = assets::pins().map_err(|_| "native.runtimeUnavailable")?;
+        restart::validate_build(&pins)?;
+        self.advance_generation()?;
+        self.stop_cleanly()?;
+        let was_running = restart::close(Some(&pins))?;
+        // Stage immediately before launch, not while waiting for the old
+        // browser to exit. If preparation fails, reopen stock only if no
+        // uncertain native session exists.
+        let result = launch::Prepared::new(&self.root, bytes)
+            .and_then(|prepared| prepared.spawn(&self.root, id, digest));
+        match result {
+            Ok(session) => {
+                self.session = Some(session);
+                Ok(())
+            }
+            Err(_) => {
+                // A failed launch before the recovery latch was armed may
+                // reopen stock. Any uncertain live session blocks this.
+                if !self.recovery_required() {
+                    restart::reopen(was_running, Some(&pins))?;
                 }
-            })?;
-        let mut control = child
-            .stdin
-            .take()
-            .ok_or_else(|| io::Error::other("missing runtime control pipe"))?;
-        control.write_all(b"ENABLE\n")?;
-        control.flush()?;
-        Ok(Session {
-            id,
-            child,
-            control: Some(control),
-            running,
-        })
+                Err("native.startFailed".into())
+            }
+        }
     }
 
     pub fn stop(&mut self) {
@@ -227,7 +183,40 @@ impl RegularRuntime {
         }
     }
 
-    pub fn recover(&mut self) -> Result<(), String> {
+    fn stop_cleanly(&mut self) -> Result<(), String> {
+        self.stop();
+        if !restart::wait_until(|| !self.busy(), 60, || std::thread::sleep(restart::POLL)) {
+            return Err("native.stopTimeout".into());
+        }
+        // Never close Brave before an active session's authenticated Stop
+        // has succeeded. A fault requires separately approved recovery.
+        self.allow_mutation()
+    }
+
+    pub fn stop_and_restart(&mut self) -> Result<(), String> {
+        self.advance_generation()?;
+        self.stop_cleanly()?;
+        let pins = assets::pins().map_err(|_| "native.runtimeUnavailable")?;
+        let was_running = restart::close(Some(&pins)).map_err(|_| "native.restartIncomplete")?;
+        restart::reopen(was_running, Some(&pins))
+    }
+
+    pub fn recover_and_restart(&mut self) -> Result<(), String> {
+        if self.busy() {
+            return Err("native.busy".into());
+        }
+        if !self.recovery_required() {
+            return Ok(());
+        }
+        // An already-closed browser can still be recovered if its build
+        // changed. A running unsupported image requires manual close.
+        let pins = assets::pins().ok();
+        let was_running = restart::close(pins.as_ref())?;
+        self.recover()?;
+        restart::reopen(was_running, pins.as_ref())
+    }
+
+    fn recover(&mut self) -> Result<(), String> {
         if self.busy() {
             return Err("native.busy".into());
         }
@@ -239,8 +228,10 @@ impl RegularRuntime {
         check_ancestors(&self.root).map_err(|_| "native.recovery")?;
         // Retain prior session files and recovery evidence. Explicit native
         // consent and a closed browser are required before clearing the lock.
+        self.advance_generation()?;
         remove_acknowledged_pending(&self.pending()).map_err(|_| "native.recovery")?;
         self.fault = false;
+        self.failure = None;
         Ok(())
     }
 }

@@ -44,7 +44,7 @@
       <p class="mt-0.5 text-[12.5px] font-medium {active ? 'text-ok' : 'text-text-3'}">{nativeSelected ? nativeStatus : active ? tr('preview.active') : tr('common.off')}</p>
     </div>
     <label class="flex items-center gap-2 text-[13px]">
-      <Switch checked={active} disabled={app.busy || (!!app.store?.safeMode && !active) || (app.regularBusy && !nativeSelected) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} onCheckedChange={toggle} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />
+      <Switch checked={active} disabled={app.busy || (!!app.store?.safeMode && !active) || (app.regularBusy && !nativeSelected && !(nativeMode && app.regular.phase === 'running')) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} onCheckedChange={toggle} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />
       {tr(nativeMode ? 'native.action' : 'preview.action')}
     </label>
     <Button variant="ghost" size="sm" disabled={app.busy || app.regularBlocked} onclick={() => (confirmRemove = true)}>{tr('mod.form.remove')}</Button>
@@ -52,7 +52,7 @@
   {#if app.store?.safeMode}
     <p class="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-text-2">{tr('preview.safeMode')}</p>
   {:else if app.activePreviewId && !active}
-    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr('preview.exclusive')}</p>
+    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr(nativeMode && app.regular.phase === 'running' ? 'native.switchHint' : 'preview.exclusive')}</p>
   {/if}
   {#if nativeMode}
     <p class="text-[12.5px] text-text-2" role="status">{tr('native.hint')}</p>

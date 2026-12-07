@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### Features
+
+- Ask for restart consent before enabling, disabling or switching compatible native SDK previews; close the verified Brave image normally, wait for its processes, and relaunch the selected policy or stock browser.
+
 ### Fixes
+
+- Recover and restart Brave from the manager, keep polling for authenticated completion while recovery is displayed, distinguish failed activation, and avoid phantom recovery after a failed controller spawn. Preserve recovery on uncertain restoration and stop on bounded timeouts.
 
 - Detect manager processes that remain running without a window. Offer explicit, installation-bound process termination after normal closure fails; preserve native-session recovery and unrelated processes.
 

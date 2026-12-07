@@ -26,7 +26,7 @@
   const desktop = inTauri();
   $effect(() => { if (desktop && !setup.open) untrack(() => void desktopUpdate.check()); });
   $effect(() => {
-    if (!desktop || !app.regularBusy) return;
+    if (!desktop || (!app.regularBusy && app.regular.phase !== 'recovery')) return;
     const timer = setInterval(() => { if (!app.busy) void app.refreshRegular(); }, 750);
     return () => clearInterval(timer);
   });
@@ -69,13 +69,17 @@
     <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
       <p class="flex-1">{tr('appUpdate.availableDescription', { version: desktopUpdate.status.version, current: desktopUpdate.status.current })}</p>
       {#if desktopUpdate.message}<span>{desktopUpdate.text}</span>{/if}
-      <Button variant="outline" size="sm" disabled={desktopUpdate.busy || app.regularBusy} onclick={() => desktopUpdate.install()}>{desktopUpdate.busy ? tr('appUpdate.download') : tr('appUpdate.now')}</Button>
+      <Button variant="outline" size="sm" disabled={desktopUpdate.busy || app.regularBlocked || app.busy} onclick={() => desktopUpdate.install()}>{desktopUpdate.busy ? tr('appUpdate.download') : tr('appUpdate.now')}</Button>
     </div>
   {/if}
-  {#if desktop && app.regular.phase === 'recovery'}
+  {#if desktop && app.regularChanging}
+    <div role="status" class="flex shrink-0 items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
+      <p class="flex-1">{tr('native.applying')}</p>
+    </div>
+  {:else if desktop && app.regular.phase === 'recovery'}
     <div role="alert" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-warn/40 bg-warn-soft px-4 py-2.5 text-[13px]">
       <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />
-      <p class="flex-1">{tr('native.recovery')}</p>
+      <p class="flex-1">{tr(app.regular.failure ?? 'native.recovery')}</p>
       <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.runRegular(api.recoverRegular)}>{tr('native.recover')}</Button>
     </div>
   {/if}
