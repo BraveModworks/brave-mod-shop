@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2-sdk-preview.1 - 2026-12-07
 
 ### Features
 
@@ -15,6 +15,10 @@
 - Recover and restart Brave from the manager, keep polling for authenticated completion while recovery is displayed, distinguish failed activation, and avoid phantom recovery after a failed controller spawn. Preserve recovery on uncertain restoration and stop on bounded timeouts.
 
 - Detect manager processes that remain running without a window. Offer explicit, installation-bound process termination after normal closure fails; preserve native-session recovery and unrelated processes.
+
+### Distribution
+
+- Experimental Windows x64 SDK native development preview for isolated synthetic testing on official Brave 158.1.100.62. Manual-download only; everyday-profile and automatic-update qualification remain separate gates. The manager contains no preinstalled mods.
 
 ## 0.2.1-sdk-preview.1 - 2026-12-07
 
