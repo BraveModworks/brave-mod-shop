@@ -152,9 +152,13 @@ fn failed_controller_exit_is_attributed_to_the_mod_after_reopening_the_manager()
     let root = TestRoot::new();
     let mut runtime = RegularRuntime::new(root.0.clone());
     runtime.set_crash_logging(true).unwrap();
-    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
-    let mut child = Command::new(system.join("System32/cmd.exe"))
-        .args(["/d", "/c", "exit", "23"])
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "regular_runtime::session::tests::controller_exit_fixture",
+        ])
+        .env("BMS_TEST_CONTROLLER_EXIT", "1")
         .creation_flags(0x0800_0000)
         .spawn()
         .unwrap();
@@ -192,4 +196,12 @@ fn failed_controller_exit_is_attributed_to_the_mod_after_reopening_the_manager()
     assert_eq!(last["detail"]["exitCode"], 23);
     assert_eq!(last["detail"]["restorationConfirmed"], false);
     reopened.set_crash_logging(false).unwrap();
+}
+
+#[test]
+#[ignore = "child process fixture only"]
+fn controller_exit_fixture() {
+    if std::env::var("BMS_TEST_CONTROLLER_EXIT").as_deref() == Ok("1") {
+        std::process::exit(23);
+    }
 }
