@@ -74,7 +74,7 @@ pub(in crate::regular_runtime) fn checked_root(path: &Path) -> io::Result<()> {
     check_ancestors(path)
 }
 
-pub(super) fn check_ancestors(path: &Path) -> io::Result<()> {
+pub(in crate::regular_runtime) fn check_ancestors(path: &Path) -> io::Result<()> {
     for part in path.ancestors().filter(|part| !part.as_os_str().is_empty()) {
         let meta = fs::symlink_metadata(part)?;
         if !meta.is_dir() || meta.file_attributes() & REPARSE != 0 {

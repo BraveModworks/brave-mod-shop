@@ -1,6 +1,14 @@
 //! Revision-bound activation, Stop, recovery and operator-approved restart.
 //! Consent prompts, native runtime assets and paths are owned by Rust.
-use super::{RegularRuntime, RegularStatus};
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+use super::diagnostic::Operation;
+#[cfg(not(all(windows, feature = "regular-profile-dev")))]
+enum Operation {
+    Enable,
+    Disable,
+    Recover,
+}
+use super::{Package, RegularRuntime, RegularStatus};
 use crate::{
     lock_regular_owner,
     prompt::{self, Fact, Prompt, Tags, Tone},
@@ -15,6 +23,22 @@ const CAPABILITIES: [&str; 3] = ["ui.layout.tabs", "ui.layout.rows", "ui.tab-gro
 #[tauri::command]
 pub(crate) async fn regular_status(s: State<'_, Store>) -> Res<RegularStatus> {
     Ok(snapshot(&s)?.0)
+}
+
+#[tauri::command]
+pub(crate) async fn set_crash_logging(s: State<'_, Store>, enabled: bool) -> Res<RegularStatus> {
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    {
+        let _owner = lock_regular_owner(&s)?;
+        let mut runtime = s.regular.lock().map_err(|_| "native.crashLoggingFailed")?;
+        runtime.set_crash_logging(enabled)?;
+        Ok(runtime.status())
+    }
+    #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+    {
+        let _ = (s, enabled);
+        Err("native.runtimeUnavailable".into())
+    }
 }
 
 fn snapshot(s: &State<'_, Store>) -> Res<(RegularStatus, u64)> {
@@ -42,6 +66,8 @@ fn selection(s: &State<'_, Store>, id: &str, digest: &str, revision: u64) -> Res
 async fn apply(
     app: tauri::AppHandle,
     generation: u64,
+    kind: Operation,
+    package_id: Option<String>,
     operation: impl FnOnce(&PreviewManager, &mut RegularRuntime) -> Res<()> + Send + 'static,
 ) -> Res<RegularStatus> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -52,7 +78,27 @@ async fn apply(
         if runtime.generation() != generation {
             return Err("native.selectionChanged".into());
         }
-        operation(manager, &mut runtime)?;
+        #[cfg(all(windows, feature = "regular-profile-dev"))]
+        {
+            let package = package_id.as_ref().and_then(|id| {
+                manager
+                    .entries()
+                    .iter()
+                    .find(|entry| &entry.id == id)
+                    .map(|entry| Package {
+                        id: entry.id.clone(),
+                        version: entry.version.clone(),
+                    })
+            });
+            runtime.log_operation(kind, package.as_ref(), |runtime| {
+                operation(manager, runtime)
+            })?;
+        }
+        #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+        {
+            let _ = (kind, package_id);
+            operation(manager, &mut runtime)?;
+        }
         Ok(runtime.status())
     })
     .await
@@ -128,12 +174,18 @@ pub(crate) async fn enable_regular_preview(
     if !approved {
         return Ok(snapshot(&s)?.0);
     }
-    apply(app, generation, move |manager, runtime| {
-        let bytes = manager
-            .read_exact_tab_preview(&id, &sha256, revision)
-            .map_err(|_| "native.selectionChanged")?;
-        runtime.start(id, &sha256, &bytes)
-    })
+    apply(
+        app,
+        generation,
+        Operation::Enable,
+        Some(id.clone()),
+        move |manager, runtime| {
+            let bytes = manager
+                .read_exact_tab_preview(&id, &sha256, revision)
+                .map_err(|_| "native.selectionChanged")?;
+            runtime.start(Package { id, version }, &sha256, &bytes)
+        },
+    )
     .await
 }
 
@@ -152,12 +204,18 @@ pub(crate) async fn disable_regular_preview(
     if !approved {
         return Ok(snapshot(&s)?.0);
     }
-    apply(app, generation, move |_, runtime| {
-        if runtime.status().id.as_deref() != Some(id.as_str()) {
-            return Err("native.selectionChanged".into());
-        }
-        runtime.stop_and_restart()
-    })
+    apply(
+        app,
+        generation,
+        Operation::Disable,
+        Some(id.clone()),
+        move |_, runtime| {
+            if runtime.status().id.as_deref() != Some(id.as_str()) {
+                return Err("native.selectionChanged".into());
+            }
+            runtime.stop_and_restart()
+        },
+    )
     .await
 }
 
@@ -176,7 +234,7 @@ pub(crate) async fn recover_regular_preview(
     if !approved {
         return Ok(snapshot(&s)?.0);
     }
-    apply(app, generation, |_, runtime| {
+    apply(app, generation, Operation::Recover, None, |_, runtime| {
         if runtime.status().phase != "recovery" {
             return Err("native.selectionChanged".into());
         }

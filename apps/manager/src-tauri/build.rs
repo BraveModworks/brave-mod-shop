@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
     "check_manager_update",
     "install_manager_update",
     "regular_status",
+    "set_crash_logging",
     "enable_regular_preview",
     "disable_regular_preview",
     "recover_regular_preview",

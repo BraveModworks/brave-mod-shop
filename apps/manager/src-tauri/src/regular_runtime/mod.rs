@@ -1,5 +1,12 @@
 //! A manager-owned, first-party runtime. The mod supplies only SDK bytes.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Package {
+    pub id: String,
+    pub version: String,
+}
 pub(super) mod commands;
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
 use std::path::PathBuf;
@@ -12,12 +19,15 @@ pub(super) struct RegularStatus {
     pub id: Option<String>,
     pub runtime_revision: Option<u32>,
     pub runtime_update_ready: bool,
+    pub crash_logging: bool,
     /// Fixed local diagnostic key; never browser or arbitrary runtime text.
     pub failure: Option<&'static str>,
 }
 
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod assets;
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+pub(crate) mod diagnostic;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod restart;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
@@ -43,6 +53,7 @@ impl RegularRuntime {
             id: None,
             runtime_revision: None,
             runtime_update_ready: false,
+            crash_logging: false,
             failure: None,
         }
     }
@@ -55,7 +66,7 @@ impl RegularRuntime {
         Err("native.runtimeUnavailable".into())
     }
 
-    pub fn start(&mut self, _id: String, _digest: &str, _bytes: &[u8]) -> Result<(), String> {
+    pub fn start(&mut self, _package: Package, _digest: &str, _bytes: &[u8]) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- Save opt-in native preview crash diagnostics locally. Export a full report with general events and events grouped by mod, or export diagnostics for a single installed native mod.
+
 ### Fixes
 
 - When a native preview is active, Windows setup explains how to stop it and retry before closing the manager.

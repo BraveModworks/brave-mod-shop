@@ -144,3 +144,64 @@ fn a_staged_runtime_supersedes_stale_consent_without_starting_brave() {
     runtime.offer_update(make(3)).unwrap();
     assert!(runtime.status().runtime_update_ready);
 }
+
+#[test]
+fn failed_controller_exit_is_attributed_to_the_mod_after_reopening_the_manager() {
+    use std::{os::windows::process::CommandExt, process::Command};
+
+    let root = TestRoot::new();
+    let mut runtime = RegularRuntime::new(root.0.clone());
+    runtime.set_crash_logging(true).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "regular_runtime::session::tests::controller_exit_fixture",
+        ])
+        .env("BMS_TEST_CONTROLLER_EXIT", "1")
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(23));
+
+    runtime.session = Some(Session {
+        package: Package {
+            id: "org.example.tabs".into(),
+            version: "1.0.0".into(),
+        },
+        child,
+        control: None,
+        running: Arc::new(AtomicBool::new(true)),
+        scope_reported: true,
+        pins: assets::Pins {
+            version: "158.1.100.62".into(),
+            brave_sha256: String::new(),
+            chrome_sha256: String::new(),
+            controller_sha256: String::new(),
+            launcher_sha256: String::new(),
+            adapter_sha256: String::new(),
+        },
+        revision: 1,
+    });
+    fs::write(runtime.pending(), "session-1-2").unwrap();
+    assert_eq!(runtime.status().phase, "recovery");
+    drop(runtime);
+
+    let reopened = RegularRuntime::new(root.0.clone());
+    let (events, recovery_pending, readable) = reopened.crash_diagnostics().unwrap();
+    let last = serde_json::to_value(events.last().unwrap()).unwrap();
+    assert!(recovery_pending && readable);
+    assert_eq!(last["package"]["id"], "org.example.tabs");
+    assert_eq!(last["detail"]["event"], "controllerExited");
+    assert_eq!(last["detail"]["exitCode"], 23);
+    assert_eq!(last["detail"]["restorationConfirmed"], false);
+    reopened.set_crash_logging(false).unwrap();
+}
+
+#[test]
+#[ignore = "child process fixture only"]
+fn controller_exit_fixture() {
+    if std::env::var("BMS_TEST_CONTROLLER_EXIT").as_deref() == Ok("1") {
+        std::process::exit(23);
+    }
+}

@@ -2,7 +2,7 @@
   // Detail panel for a real developer preview, backed by bms-manager.
   import { tr } from '$lib/i18n.svelte';
   import { app } from '$lib/app.svelte';
-  import { api, bundleSettingCount, bytes, describeCapability, type Bundle } from '$lib/api';
+  import { api, bundleSettingCount, bytes, describeCapability, errText, type Bundle } from '$lib/api';
   import SettingsCard from './SettingsCard.svelte';
   import { Switch } from '$lib/components/ui/switch';
   import { Button } from '$lib/components/ui/button';
@@ -17,6 +17,18 @@
     : nativeSelected && app.regular.phase === 'stopping' ? tr('native.stopping') : tr('common.off'));
   let consent = $state(false);
   let confirmRemove = $state(false);
+  let savingReport = $state(false);
+
+  async function saveReport() {
+    savingReport = true;
+    try {
+      if (await api.exportDiagnostics(b.id)) app.notify(tr('settings.reportSaved'));
+    } catch (error) {
+      app.notify(errText(error), true);
+    } finally {
+      savingReport = false;
+    }
+  }
 
   function toggle(on: boolean) {
     if (app.busy || on === active) return;
@@ -82,7 +94,14 @@
     <h3 class="mb-2 text-[15px] font-semibold">{tr('common.version')}</h3>
     <p class="rounded-lg border border-line bg-raised px-3.5 py-2.5 text-[12.5px] text-text-3"><span class="mono text-text">{b.version}</span> · {tr('preview.noHistory')}</p>
   </section>
-  <div class="border-t border-line pt-4"><Button variant="outline" size="sm" onclick={() => app.go({ name: 'studio' })}>{tr('preview.openStudio')}</Button></div>
+  <div class="flex flex-wrap gap-2 border-t border-line pt-4">
+    <Button variant="outline" size="sm" onclick={() => app.go({ name: 'studio' })}>{tr('preview.openStudio')}</Button>
+    {#if nativeMode && app.regular.crashLogging}
+      <Button variant="outline" size="sm" disabled={savingReport} onclick={saveReport}>
+        {savingReport ? tr('settings.saving') : tr('settings.saveModReport')}
+      </Button>
+    {/if}
+  </div>
 </div>
 
 <Dialog.Root open={consent} onOpenChange={(o: boolean) => (consent = o)}>

@@ -597,15 +597,20 @@ pub fn run() {
                     .and_then(|d| open_prefs(&d.join("preferences"))),
             )));
             app.manage(Projects::new(data));
+            let regular = regular_runtime::RegularRuntime::new(
+                dir.as_ref()
+                    .ok()
+                    .and_then(|d| d.parent())
+                    .map(|d| d.join("regular-tab-runtime"))
+                    .unwrap_or_default(),
+            );
+            #[cfg(all(windows, feature = "regular-profile-dev"))]
+            if manager.is_ok() {
+                regular.log_manager_start();
+            }
             app.manage(Store {
                 manager: Mutex::new(manager),
-                regular: Mutex::new(regular_runtime::RegularRuntime::new(
-                    dir.as_ref()
-                        .ok()
-                        .and_then(|d| d.parent())
-                        .map(|d| d.join("regular-tab-runtime"))
-                        .unwrap_or_default(),
-                )),
+                regular: Mutex::new(regular),
                 dir: dir.unwrap_or_default(),
                 plan: Mutex::new(None),
             });
@@ -640,6 +645,7 @@ pub fn run() {
             manager_updates::check_manager_update,
             manager_updates::install_manager_update,
             regular_runtime::commands::regular_status,
+            regular_runtime::commands::set_crash_logging,
             regular_runtime::commands::enable_regular_preview,
             regular_runtime::commands::disable_regular_preview,
             regular_runtime::commands::recover_regular_preview,
