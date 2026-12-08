@@ -11,6 +11,23 @@ pub(super) mod commands;
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(transparent)]
+pub(super) struct ActivationStep(&'static str);
+
+impl ActivationStep {
+    const CHECKING: Self = Self("checking");
+}
+
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+impl ActivationStep {
+    const RESTORING: Self = Self("restoring");
+    const CLOSING: Self = Self("closing");
+    const PREPARING: Self = Self("preparing");
+    const LAUNCHING: Self = Self("launching");
+    const CONFIRMING: Self = Self("confirming");
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RegularStatus {
@@ -66,7 +83,13 @@ impl RegularRuntime {
         Err("native.runtimeUnavailable".into())
     }
 
-    pub fn start(&mut self, _package: Package, _digest: &str, _bytes: &[u8]) -> Result<(), String> {
+    pub fn start(
+        &mut self,
+        _package: Package,
+        _digest: &str,
+        _bytes: &[u8],
+        _progress: impl Fn(ActivationStep),
+    ) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 

@@ -1,6 +1,7 @@
 // Typed wrappers for the manager's IPC commands (src-tauri/src/lib.rs).
 // bms-manager validates every request; the UI never sends file paths.
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import type { ActivationStep } from './nativeActivation';
 import type { GroupedSchema } from './fields';
 import { tr, type Message } from './i18n.svelte';
 
@@ -66,8 +67,11 @@ export const api = {
   enable: (id: string, sha256: string) => invoke<Status>('enable_preview', { id, sha256 }),
   disable: () => invoke<Status>('disable_preview'),
   regularStatus: () => invoke<RegularStatus>('regular_status'),
-  enableRegular: (id: string, sha256: string, revision: number) =>
-    invoke<RegularStatus>('enable_regular_preview', { id, sha256, revision }),
+  enableRegular: (id: string, sha256: string, revision: number, progress: (step: ActivationStep) => void) => {
+    const onProgress = new Channel<ActivationStep>();
+    onProgress.onmessage = progress;
+    return invoke<RegularStatus>('enable_regular_preview', { id, sha256, revision, onProgress });
+  },
   disableRegular: () => invoke<RegularStatus>('disable_regular_preview'),
   recoverRegular: () => invoke<RegularStatus>('recover_regular_preview'),
   setSafeMode: (on: boolean) => invoke<Status>('set_safe_mode', { on }),

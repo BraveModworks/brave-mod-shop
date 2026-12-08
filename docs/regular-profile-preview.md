@@ -147,8 +147,15 @@ security switches. Only the newly owned process can receive an authenticated
 package grant; a normal singleton handoff cannot attach to an existing
 browser. Release image pins after mapped-image attestation.
 
-The local session requires explicit operator consent and has an eight-hour
-upper limit. The regular controller bounds admission and the authenticated
+After accepting the restart prompt, follow the progress steps in BraveModworks.
+Wait for the manager to open Brave and confirm the mod is active. If Brave asks
+you to close tabs or save work, respond in Brave.
+
+The local session requires explicit operator consent. Its eight-hour lease
+limits how long the experimental runtime can control a regular-profile window
+under that consent. Near expiry, the runtime requests stock-layout restoration
+and keeps recovery pending if restoration cannot be confirmed. The regular
+controller bounds admission and the authenticated
 activation exchange to 60 seconds. Confirmed activation starts a separate
 20-second scope-observation interval, still bounded by the signed lease and
 Stop reserve. A slow startup cannot consume that interval; absent scope or

@@ -3,7 +3,7 @@
 use super::{
     assets,
     diagnostic::{self, Event, Operation},
-    restart, Package, RegularStatus,
+    restart, ActivationStep, Package, RegularStatus,
 };
 mod launch;
 pub(super) mod recovery;
@@ -319,7 +319,13 @@ impl RegularRuntime {
 
     /// The exact package has been approved. Verify the supported browser
     /// before stopping an existing session or requesting normal closure.
-    pub fn start(&mut self, package: Package, digest: &str, bytes: &[u8]) -> Result<(), String> {
+    pub fn start(
+        &mut self,
+        package: Package,
+        digest: &str,
+        bytes: &[u8],
+        progress: impl Fn(ActivationStep),
+    ) -> Result<(), String> {
         self.preflight()?;
         if !assets::sha256(bytes).eq_ignore_ascii_case(digest) {
             return Err("native.selectionChanged".into());
@@ -328,17 +334,30 @@ impl RegularRuntime {
         let pins = &runtime.pins;
         self.record_runtime(Some(&package), pins, runtime.revision);
         self.advance_generation()?;
+        if self.session.is_some() {
+            progress(ActivationStep::RESTORING);
+        }
         self.stop_cleanly()?;
+        progress(ActivationStep::CLOSING);
         let was_running = restart::close(Some(pins))?;
+        progress(ActivationStep::PREPARING);
         // Stage immediately before launch, not while waiting for the old
         // browser to exit. If preparation fails, reopen stock only if no
         // uncertain native session exists.
-        let result = launch::Prepared::new(&self.root, bytes, &runtime)
-            .and_then(|prepared| prepared.spawn(&self.root, package.clone(), digest));
+        let result = match launch::Prepared::new(&self.root, bytes, &runtime) {
+            Ok(prepared) => {
+                // Brave can reopen during staging. Check before arming recovery.
+                restart::require_idle()?;
+                progress(ActivationStep::LAUNCHING);
+                prepared.spawn(&self.root, package.clone(), digest)
+            }
+            Err(error) => Err(error),
+        };
         match result {
             Ok(session) => {
                 self.session = Some(session);
                 self.record(Some(&package), Event::ControllerStarted);
+                progress(ActivationStep::CONFIRMING);
                 Ok(())
             }
             Err(error) => {

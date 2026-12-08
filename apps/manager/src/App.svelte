@@ -8,6 +8,7 @@
   import Discover from '$lib/views/Discover.svelte';
   import MarketplaceDiscover from '$lib/views/MarketplaceDiscover.svelte';
   import { api, inTauri } from '$lib/api';
+  import NativeActivationPanel from '$lib/components/NativeActivationPanel.svelte';
   import { Button } from '$lib/components/ui/button';
   import ModDetails from '$lib/views/ModDetails.svelte';
   import Installed from '$lib/views/Installed.svelte';
@@ -26,7 +27,7 @@
   const desktop = inTauri();
   $effect(() => { if (desktop && !setup.open) untrack(() => void desktopUpdate.check()); });
   $effect(() => {
-    if (!desktop || (!app.regularBusy && app.regular.phase !== 'recovery')) return;
+    if (!desktop || (!app.regularBusy && !app.regularActivating && app.regular.phase !== 'recovery')) return;
     const timer = setInterval(() => { if (!app.busy) void app.refreshRegular(); }, 750);
     return () => clearInterval(timer);
   });
@@ -63,7 +64,7 @@
     const store = app.store;
     const current = store?.previews.find(({ id }) => id === app.regular.id);
     if (store && current) {
-      void app.runRegular(() => api.enableRegular(current.id, current.sha256, store.revision));
+      void app.activateRegular(current.id, current.sha256, store.revision);
     }
   }
 </script>
@@ -80,11 +81,14 @@
       <Button variant="outline" size="sm" disabled={desktopUpdate.busy || app.regularBlocked || app.busy} onclick={() => desktopUpdate.install()}>{desktopUpdate.busy ? tr('appUpdate.download') : tr('appUpdate.now')}</Button>
     </div>
   {/if}
-  {#if desktop && app.regularChanging}
+  {#if desktop && app.nativeActivation}
+    <NativeActivationPanel progress={app.nativeActivation} dismiss={() => (app.nativeActivation = null)} />
+  {:else if desktop && app.regularChanging}
     <div role="status" class="flex shrink-0 items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
       <p class="flex-1">{tr('native.applying')}</p>
     </div>
-  {:else if desktop && app.regular.phase === 'recovery'}
+  {/if}
+  {#if desktop && !app.busy && app.regular.phase === 'recovery'}
     <div role="alert" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-warn/40 bg-warn-soft px-4 py-2.5 text-[13px]">
       <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />
       <p class="flex-1">{tr(app.regular.failure ?? 'native.recovery')}</p>
@@ -93,7 +97,7 @@
   {:else if desktop && app.regular.phase === 'running' && app.regular.runtimeUpdateReady}
     <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
       <p class="flex-1">{tr('native.runtimeUpdateReady')}</p>
-      <Button variant="outline" size="sm" disabled={app.busy || !app.store} onclick={restartForRuntime}>{tr('native.restartConfirm')}</Button>
+      <Button variant="outline" size="sm" disabled={app.busy || app.regularActivating || !app.store} onclick={restartForRuntime}>{tr('native.restartConfirm')}</Button>
     </div>
   {/if}
   <div class="flex min-h-0 flex-1">

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Show each native preview activation step after restart consent and confirm when the mod is ready in Brave.
+
 ## 0.2.5-sdk-preview.1 - 2026-12-08
 
 ### Features

@@ -75,12 +75,16 @@ pub(super) fn close(pins: Option<&Pins>) -> Res<bool> {
         },
         || {
             wait_until(
-                || RuntimeTabPreview::require_regular_recovery_idle().is_ok(),
+                || require_idle().is_ok(),
                 CLOSE_RETRIES,
                 || thread::sleep(POLL),
             )
         },
     )
+}
+
+pub(super) fn require_idle() -> Res<()> {
+    RuntimeTabPreview::require_regular_recovery_idle().map_err(|_| "native.closeBrave".into())
 }
 
 pub(super) fn reopen(was_running: bool, pins: Option<&Pins>) -> Res<()> {
