@@ -311,7 +311,7 @@
             </Row>
             {#if app.regular.available}
               <Row id="crash-logging" label={tr('settings.crashLogging')} hint={tr('settings.crashLoggingHint')} forId="crash-logging-switch" flash={flash === 'crash-logging'}>
-                <Switch id="crash-logging-switch" checked={!!app.regular.crashLogging} disabled={app.busy} onCheckedChange={(enabled: boolean) => app.runRegular(() => api.setCrashLogging(enabled))} />
+                <Switch id="crash-logging-switch" checked={!!app.regular.crashLogging} disabled={app.busy || app.regularActivating} onCheckedChange={(enabled: boolean) => app.runRegular(() => api.setCrashLogging(enabled))} />
               </Row>
             {/if}
             <Row id="bundle" label={tr('settings.diagnosticsReport')} hint={tr('settings.diagnosticsHint')} flash={flash === 'bundle'}>

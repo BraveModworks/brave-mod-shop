@@ -1,6 +1,7 @@
 import { api, bundleSettingCount, errText, braveShort, inTauri, isStoreProblem, type BraveInstall, type PreferenceSnapshot, type Status, type RegularStatus } from './api';
 import { SAMPLE_MODS, SAMPLE_INSTALLED, SAMPLE_BRAVE, type CatalogMod, type Status as ModStatus } from './sample';
 import { countFields } from './fields';
+import { observeActivation, type ActivationStep, type NativeActivation } from './nativeActivation';
 import { getLocale, tr, type Message } from './i18n.svelte';
 import {
   NATIVE_PREFS, PREF_DEFAULTS, changedPreference, isNativePref, loadBrowserPreferences,
@@ -38,6 +39,7 @@ class App {
   #regularPolling = false;
   #regularEpoch = 0;
   regularChanging = $state(false);
+  nativeActivation = $state<NativeActivation | null>(null);
   storeError = $state<string | null>(null);
   storeNeedsMigration = $state(false);
   brave = $state<BraveInstall[] | null>(null);
@@ -69,6 +71,7 @@ class App {
     if (inTauri()) await this.refreshRegular();
   }
 
+  get regularActivating() { return this.nativeActivation?.outcome === 'pending'; }
   get regularBusy() { return this.regular.id !== null; }
   get regularBlocked() { return this.regularBusy || this.regular.phase === 'recovery'; }
   get activePreviewId() { return this.regular.id ?? this.store?.active ?? null; }
@@ -79,24 +82,54 @@ class App {
     const epoch = this.#regularEpoch;
     try {
       const status = await api.regularStatus();
-      if (epoch === this.#regularEpoch) this.regular = status;
+      if (epoch === this.#regularEpoch) this.#acceptRegular(status);
     }
     catch { /* Older managers do not expose this command. */ }
     finally { this.#regularPolling = false; }
   }
 
-  async runRegular(f: () => Promise<RegularStatus>) {
-    if (this.busy) return;
+  #acceptRegular(status: RegularStatus) {
+    this.regular = status;
+    this.nativeActivation = observeActivation(this.nativeActivation, status.phase);
+  }
+
+  #reportRegularFailure(error: unknown) {
+    const message = errText(error);
+    if (this.nativeActivation) {
+      this.nativeActivation = { ...this.nativeActivation, outcome: 'failed', error: message };
+    } else {
+      this.notify(message, true);
+    }
+  }
+
+  activateRegular(id: string, sha256: string, revision: number) {
+    return this.runRegular((progress) => api.enableRegular(id, sha256, revision, progress), true);
+  }
+
+  async runRegular(f: (progress: (step: ActivationStep) => void) => Promise<RegularStatus>, activating = false) {
+    if (this.busy || this.regularActivating) return;
     this.busy = true;
-    this.regularChanging = true;
-    this.#regularEpoch++;
-    try { this.regular = await f(); }
+    this.regularChanging = !activating;
+    this.nativeActivation = null;
+    const epoch = ++this.#regularEpoch;
+    let receivingProgress = true;
+    const progress = (step: ActivationStep) => {
+      if (!receivingProgress || epoch !== this.#regularEpoch) return;
+      this.nativeActivation = {
+        step,
+        restoring: step === 'restoring' || this.nativeActivation?.restoring === true,
+        outcome: 'pending'
+      };
+    };
+    try { this.#acceptRegular(await f(progress)); }
     catch (e) {
-      this.notify(errText(e), true);
-      try { this.regular = await api.regularStatus(); }
-      catch { /* Preserve the error notification; do not claim a new state. */ }
+      receivingProgress = false;
+      this.#reportRegularFailure(e);
+      try { this.#acceptRegular(await api.regularStatus()); }
+      catch { /* Preserve the failure; the last known session status may be stale. */ }
     }
     finally {
+      receivingProgress = false;
       this.regularChanging = false;
       this.busy = false;
     }

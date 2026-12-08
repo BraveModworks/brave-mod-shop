@@ -8,14 +8,14 @@ enum Operation {
     Disable,
     Recover,
 }
-use super::{Package, RegularRuntime, RegularStatus};
+use super::{ActivationStep, Package, RegularRuntime, RegularStatus};
 use crate::{
     lock_regular_owner,
     prompt::{self, Fact, Prompt, Tags, Tone},
     Res, Store,
 };
 use bms_manager::PreviewManager;
-use tauri::{Manager, State};
+use tauri::{ipc::Channel, Manager, State};
 
 /// The capabilities the regular-profile runtime applies.
 const CAPABILITIES: [&str; 3] = ["ui.layout.tabs", "ui.layout.rows", "ui.tab-groups"];
@@ -166,6 +166,7 @@ pub(crate) async fn enable_regular_preview(
     id: String,
     sha256: String,
     revision: u64,
+    on_progress: Channel<ActivationStep>,
 ) -> Res<RegularStatus> {
     let (version, generation) = selection(&s, &id, &sha256, revision)?;
     let approved = prompt::confirm(&app, &consent(&id, &version, &sha256))
@@ -174,6 +175,10 @@ pub(crate) async fn enable_regular_preview(
     if !approved {
         return Ok(snapshot(&s)?.0);
     }
+    let progress = move |step| {
+        let _ = on_progress.send(step);
+    };
+    progress(ActivationStep::CHECKING);
     apply(
         app,
         generation,
@@ -183,7 +188,7 @@ pub(crate) async fn enable_regular_preview(
             let bytes = manager
                 .read_exact_tab_preview(&id, &sha256, revision)
                 .map_err(|_| "native.selectionChanged")?;
-            runtime.start(Package { id, version }, &sha256, &bytes)
+            runtime.start(Package { id, version }, &sha256, &bytes, progress)
         },
     )
     .await

@@ -31,9 +31,9 @@
   }
 
   function toggle(on: boolean) {
-    if (app.busy || on === active) return;
+    if (app.busy || app.regularActivating || on === active) return;
     if (on && nativeMode && app.store) {
-      void app.runRegular(() => api.enableRegular(b.id, b.sha256, app.store!.revision));
+      void app.activateRegular(b.id, b.sha256, app.store.revision);
     }
     else if (on) consent = true;
     else if (nativeSelected) void app.runRegular(api.disableRegular);
@@ -60,7 +60,7 @@
       {/if}
     </div>
     <label class="flex items-center gap-2 text-[13px]">
-      <Switch bind:checked={() => active, toggle} disabled={app.busy || (!!app.store?.safeMode && !active) || (app.regularBusy && !nativeSelected && !(nativeMode && app.regular.phase === 'running')) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />
+      <Switch bind:checked={() => active, toggle} disabled={app.busy || app.regularActivating || (!!app.store?.safeMode && !active) || (app.regularBusy && !nativeSelected && !(nativeMode && app.regular.phase === 'running')) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />
       {tr(nativeMode ? 'native.action' : 'preview.action')}
     </label>
     <Button variant="ghost" size="sm" disabled={app.busy || app.regularBlocked} onclick={() => (confirmRemove = true)}>{tr('mod.form.remove')}</Button>
