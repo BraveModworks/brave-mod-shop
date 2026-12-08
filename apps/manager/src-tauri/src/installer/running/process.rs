@@ -173,6 +173,10 @@ fn runtime_worker_running(entries: &[PROCESSENTRY32W]) -> bool {
     })
 }
 
+pub(super) fn native_preview_active() -> io::Result<bool> {
+    Ok(runtime_worker_running(&snapshot()?))
+}
+
 /// The caller must have checked the registered installation and explicit
 /// consent. Never terminate a browser, a runtime worker, or another edition.
 pub(super) fn end_matching(exe: &Path) -> Result<(), Failure> {
@@ -184,8 +188,8 @@ pub(super) fn end_matching(exe: &Path) -> Result<(), Failure> {
         return Ok(());
     }
     // A native session must restore normally; recovery markers are never modified here.
-    if runtime_worker_running(&snapshot().map_err(fail)?) {
-        return Err(Failure::new("check", "installer.nativeBusy", ""));
+    if native_preview_active().map_err(fail)? {
+        return Err(super::native_busy());
     }
     terminate_verified(handles)
 }

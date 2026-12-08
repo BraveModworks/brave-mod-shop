@@ -51,6 +51,30 @@ fn consent_requests_close_once_and_waits_until_exit() {
 }
 
 #[test]
+fn active_native_preview_blocks_close_and_allows_retry_after_restoration() {
+    let state = Cell::new(Occupancy::NativeBusy);
+    let error = prepare(
+        true,
+        || Ok(state.get()),
+        || panic!("the manager must stay open for native restoration"),
+        || panic!("show the native session prompt immediately"),
+        3,
+    )
+    .unwrap_err();
+    assert_eq!(error.key, "installer.nativeBusy");
+
+    state.set(Occupancy::Ready);
+    assert!(prepare(
+        false,
+        || Ok(state.get()),
+        || panic!("the manager is already closed"),
+        || panic!("the executable is free"),
+        3,
+    )
+    .is_ok());
+}
+
+#[test]
 fn refusal_or_unresponsive_app_stops_after_bounded_wait() {
     let waits = Cell::new(0);
     let error = prepare(
