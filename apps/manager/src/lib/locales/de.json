@@ -1,4 +1,6 @@
 {
+  "native.runtimeRevision": "Laufzeitrevision {revision}",
+  "native.runtimeUpdateReady": "Laufzeitaktualisierung ist bereit. Starte Brave neu, um sie anzuwenden.",
   "native.action": "In Brave verwenden",
   "native.running": "In Brave aktiv",
   "native.starting": "Brave wird gestartet",

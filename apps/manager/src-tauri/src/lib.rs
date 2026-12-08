@@ -610,6 +610,8 @@ pub fn run() {
                 plan: Mutex::new(None),
             });
             app.manage(prompt::Prompts::default());
+            #[cfg(all(windows, feature = "regular-profile-dev"))]
+            regular_runtime::update::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {

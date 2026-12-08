@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "bms-manager-app"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "bms-catalog-trust",
  "bms-manager",
@@ -283,6 +283,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "tokio",
  "windows",
  "windows-sys 0.61.2",
  "winreg",

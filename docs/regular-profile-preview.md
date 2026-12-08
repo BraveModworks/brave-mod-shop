@@ -76,6 +76,32 @@ The host verifies the embedded asset digests before staging them. With no
 assets, the development runtime remains unavailable. This is a local
 development build contract, not production signing or publication.
 
+## First-party runtime updates
+
+Starting with the 0.2.4 SDK preview, BraveModworks checks its official GitHub
+releases on launch and every 30 minutes while open. A runtime prerelease uses
+the tag `runtime-v1-brave-<full-version>-r<revision>` and contains `runtime.json`,
+`runtime-controller.exe`, `runtime-launcher.exe`, and `runtime-adapter.dll`.
+Publish all four assets together. Use a new revision for each change to the
+runtime files or manifest. The `v1` tag prefix identifies the manager's runtime
+protocol, while the full version identifies the exact Brave build.
+
+The manager checks HTTPS release metadata for the exact asset URLs, lengths,
+and SHA-256 digests from GitHub. It also checks the component digests against
+`runtime.json` and verifies the installed Brave executable and image. This
+first-party preview feed relies on the official GitHub repository and HTTPS as
+its publisher trust boundary. The checksums protect asset integrity. A party
+with release publishing access can publish new assets and matching checksums.
+
+The manager downloads and caches compatible runtime files in the background.
+It rechecks cached bytes against fresh release metadata before using them in a
+new manager session. An offline manager launch can use its embedded runtime
+when the installed Brave build matches. The runtime starts with the selected
+mod on the next consented restart through BraveModworks. If a mod is active,
+the ready banner offers **Restart Brave**. The update uses the existing Stop,
+restart and recovery checks. A failed runtime startup still requires normal
+recovery to stock Brave.
+
 ### Package an isolated SDK native development preview
 
 Use the dedicated package mode only for synthetic default-profile tests in

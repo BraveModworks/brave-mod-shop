@@ -10,10 +10,10 @@ pub(super) const RELEASES: &str =
     "https://api.github.com/repos/BraveModworks/brave-mod-shop/releases?per_page=100";
 
 #[derive(Deserialize)]
-pub(super) struct Release {
-    tag_name: String,
-    draft: bool,
-    prerelease: bool,
+pub(crate) struct Release {
+    pub(crate) tag_name: String,
+    pub(crate) draft: bool,
+    pub(crate) prerelease: bool,
     assets: Vec<Asset>,
 }
 
@@ -24,6 +24,51 @@ struct Asset {
     size: u64,
     digest: Option<String>,
     browser_download_url: String,
+}
+
+pub(crate) struct VerifiedAsset {
+    pub(crate) url: String,
+    pub(crate) size: usize,
+    pub(crate) sha256: String,
+}
+
+impl Release {
+    // Both channels match a fixed asset name against the official release.
+    // Metadata alone never supplies a free-form download URL.
+    pub(crate) fn asset(&self, name: &str, limit: usize) -> Res<VerifiedAsset> {
+        let fail = "appUpdate.checkFailed";
+        let mut matching = self.assets.iter().filter(|asset| asset.name == name);
+        let asset = matching.next().ok_or(fail)?;
+        let url = format!(
+            "https://github.com/BraveModworks/brave-mod-shop/releases/download/{}/{name}",
+            self.tag_name
+        );
+        let sha256 = asset
+            .digest
+            .as_deref()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or(fail)?
+            .to_ascii_lowercase();
+        if matching.next().is_some()
+            || asset.state != "uploaded"
+            || !(2..=limit as u64).contains(&asset.size)
+            || asset.browser_download_url != url
+        {
+            return Err(fail.into());
+        }
+        Ok(VerifiedAsset {
+            url,
+            size: asset.size as usize,
+            sha256,
+        })
+    }
+}
+
+impl VerifiedAsset {
+    pub(crate) fn matches(&self, bytes: &[u8]) -> bool {
+        bytes.len() == self.size && format!("{:x}", Sha256::digest(bytes)) == self.sha256
+    }
 }
 
 #[derive(Debug)]
@@ -42,6 +87,7 @@ pub(super) fn preview_version(v: &Version) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+#[cfg(test)]
 fn expected_url(version: &str) -> String {
     format!("https://github.com/BraveModworks/brave-mod-shop/releases/download/v{version}/{ASSET}")
 }
@@ -55,30 +101,16 @@ fn candidate(release: &Release, current: &Version) -> Option<Version> {
 }
 
 fn parse_asset(release: &Release, version: Version) -> Res<Update> {
-    let fail = "appUpdate.checkFailed";
-    let mut matching = release.assets.iter().filter(|asset| asset.name == ASSET);
-    let asset = matching.next().ok_or(fail)?;
     let version = version.to_string();
-    let url = expected_url(&version);
-    let sha256 = asset
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or(fail)?
-        .to_ascii_lowercase();
-    if matching.next().is_some()
-        || asset.state != "uploaded"
-        || !(2..=MAX_INSTALLER as u64).contains(&asset.size)
-        || asset.browser_download_url != url
-    {
-        return Err(fail.into());
+    if release.tag_name != format!("v{version}") {
+        return Err("appUpdate.checkFailed".into());
     }
+    let asset = release.asset(ASSET, MAX_INSTALLER)?;
     Ok(Update {
         version,
-        url,
-        size: asset.size as usize,
-        sha256,
+        url: asset.url,
+        size: asset.size,
+        sha256: asset.sha256,
     })
 }
 

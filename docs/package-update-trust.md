@@ -2,6 +2,8 @@
 
 Status: TUF selected as the signed-update protocol; test-only reference implementation. No production trust root, signing infrastructure, live catalog, native adapter activation or package installation is enabled.
 
+This document covers catalog and mod package trust. The separate [first-party Windows preview runtime feed](regular-profile-preview.md#first-party-runtime-updates) uses the official GitHub release repository as its trust boundary.
+
 ## Framework decision
 
 Use [The Update Framework](https://theupdateframework.github.io/specification/latest/) rather than designing a new signature format. Its role separation, threshold signatures, versioned metadata, expiry and authenticated target hashes address repository compromise, mix-and-match, rollback and freeze attacks under its documented trust assumptions. Package authenticity does not establish guest safety, capability grants, native compatibility or code-review status.

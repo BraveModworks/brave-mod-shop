@@ -1,4 +1,6 @@
 {
+  "native.runtimeRevision": "Revisión del entorno de ejecución {revision}",
+  "native.runtimeUpdateReady": "La actualización del entorno de ejecución está lista. Reinicia Brave para aplicarla.",
   "native.action": "Usar en Brave",
   "native.running": "Activo en Brave",
   "native.starting": "Iniciando Brave",

@@ -2,7 +2,7 @@
 //! Never terminates a browser or its process job.
 use super::{assets, restart, RegularStatus};
 mod launch;
-mod recovery;
+pub(super) mod recovery;
 use recovery::{check_ancestors, completed_previous, remove_acknowledged_pending};
 use std::{
     fs, io,
@@ -19,6 +19,8 @@ struct Session {
     child: Child,
     control: Option<ChildStdin>,
     running: Arc<AtomicBool>,
+    pins: assets::Pins,
+    revision: u32,
 }
 
 pub(crate) struct RegularRuntime {
@@ -27,6 +29,9 @@ pub(crate) struct RegularRuntime {
     fault: bool,
     failure: Option<&'static str>,
     generation: u64,
+    next_runtime: Option<Arc<assets::Runtime>>,
+    rejected_update: Option<(String, u32)>,
+    recovery_pins: Option<assets::Pins>,
 }
 
 impl RegularRuntime {
@@ -37,6 +42,9 @@ impl RegularRuntime {
             fault: false,
             failure: None,
             generation: 0,
+            next_runtime: None,
+            rejected_update: None,
+            recovery_pins: None,
         }
     }
 
@@ -68,6 +76,8 @@ impl RegularRuntime {
             Ok(None) => {}
             Ok(Some(exit)) => {
                 let had_scope = session.running.load(Ordering::Acquire);
+                let attempted = (session.pins.version.clone(), session.revision);
+                let pins = session.pins.clone();
                 self.session = None;
                 // Do not discard a previously observed fault even if a
                 // subsequent process observation succeeds.
@@ -75,13 +85,18 @@ impl RegularRuntime {
                     || !exit.success()
                     || !completed_previous(&self.root)
                     || fs::remove_file(self.pending()).is_err();
+                if self.fault {
+                    self.recovery_pins = Some(pins);
+                }
                 if self.fault && !had_scope {
                     self.failure = Some("native.activationRecovery");
+                    self.reject_update(attempted);
                 }
             }
             Err(_) => {
                 session.control.take();
                 self.fault = true;
+                self.recovery_pins = Some(session.pins.clone());
             }
         }
     }
@@ -102,6 +117,16 @@ impl RegularRuntime {
             available: assets::available(),
             phase,
             id,
+            runtime_revision: self
+                .session
+                .as_ref()
+                .map(|session| session.revision)
+                .filter(|revision| *revision > 0),
+            runtime_update_ready: self.next_runtime.as_ref().is_some_and(|next| {
+                self.session.as_ref().is_none_or(|active| {
+                    next.pins.version != active.pins.version || next.revision > active.revision
+                })
+            }),
             failure: self.failure,
         }
     }
@@ -137,6 +162,49 @@ impl RegularRuntime {
         self.generation
     }
 
+    pub(super) fn has_seen_update(&self, build: &str, revision: u32) -> bool {
+        self.next_runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.pins.version == build && runtime.revision >= revision)
+            || self
+                .rejected_update
+                .as_ref()
+                .is_some_and(|(version, rejected)| version == build && *rejected >= revision)
+    }
+
+    pub(super) fn offer_update(&mut self, runtime: assets::Runtime) -> Result<(), String> {
+        if !self.has_seen_update(&runtime.pins.version, runtime.revision) {
+            self.advance_generation()?;
+            self.next_runtime = Some(Arc::new(runtime));
+        }
+        Ok(())
+    }
+
+    fn reject_update(&mut self, attempted: (String, u32)) {
+        if attempted.1 == 0 {
+            return;
+        }
+        if self
+            .next_runtime
+            .as_ref()
+            .is_some_and(|next| next.pins.version == attempted.0 && next.revision == attempted.1)
+        {
+            self.next_runtime = None;
+        }
+        self.rejected_update = Some(attempted);
+    }
+
+    fn compatible_runtime(&self) -> Result<Arc<assets::Runtime>, String> {
+        if let Some(next) = &self.next_runtime {
+            if restart::validate_build(&next.pins).is_ok() {
+                return Ok(Arc::clone(next));
+            }
+        }
+        let bundled = assets::embedded().map_err(|_| "native.runtimeUnavailable")?;
+        restart::validate_build(&bundled.pins)?;
+        Ok(Arc::new(bundled))
+    }
+
     fn advance_generation(&mut self) -> Result<(), String> {
         self.generation = self.generation.checked_add(1).ok_or("native.recovery")?;
         Ok(())
@@ -149,15 +217,15 @@ impl RegularRuntime {
         if !assets::sha256(bytes).eq_ignore_ascii_case(digest) {
             return Err("native.selectionChanged".into());
         }
-        let pins = assets::pins().map_err(|_| "native.runtimeUnavailable")?;
-        restart::validate_build(&pins)?;
+        let runtime = self.compatible_runtime()?;
+        let pins = &runtime.pins;
         self.advance_generation()?;
         self.stop_cleanly()?;
-        let was_running = restart::close(Some(&pins))?;
+        let was_running = restart::close(Some(pins))?;
         // Stage immediately before launch, not while waiting for the old
         // browser to exit. If preparation fails, reopen stock only if no
         // uncertain native session exists.
-        let result = launch::Prepared::new(&self.root, bytes)
+        let result = launch::Prepared::new(&self.root, bytes, &runtime)
             .and_then(|prepared| prepared.spawn(&self.root, id, digest));
         match result {
             Ok(session) => {
@@ -165,10 +233,13 @@ impl RegularRuntime {
                 Ok(())
             }
             Err(_) => {
+                self.reject_update((pins.version.clone(), runtime.revision));
                 // A failed launch before the recovery latch was armed may
                 // reopen stock. Any uncertain live session blocks this.
                 if !self.recovery_required() {
-                    restart::reopen(was_running, Some(&pins))?;
+                    restart::reopen(was_running, Some(pins))?;
+                } else {
+                    self.recovery_pins = Some(pins.clone());
                 }
                 Err("native.startFailed".into())
             }
@@ -195,8 +266,17 @@ impl RegularRuntime {
 
     pub fn stop_and_restart(&mut self) -> Result<(), String> {
         self.advance_generation()?;
+        let pins = self
+            .session
+            .as_ref()
+            .map(|session| session.pins.clone())
+            .or_else(|| {
+                self.compatible_runtime()
+                    .ok()
+                    .map(|runtime| runtime.pins.clone())
+            })
+            .ok_or("native.runtimeUnavailable")?;
         self.stop_cleanly()?;
-        let pins = assets::pins().map_err(|_| "native.runtimeUnavailable")?;
         let was_running = restart::close(Some(&pins)).map_err(|_| "native.restartIncomplete")?;
         restart::reopen(was_running, Some(&pins))
     }
@@ -210,7 +290,11 @@ impl RegularRuntime {
         }
         // An already-closed browser can still be recovered if its build
         // changed. A running unsupported image requires manual close.
-        let pins = assets::pins().ok();
+        let pins = self.recovery_pins.clone().or_else(|| {
+            self.compatible_runtime()
+                .ok()
+                .map(|runtime| runtime.pins.clone())
+        });
         let was_running = restart::close(pins.as_ref())?;
         self.recover()?;
         restart::reopen(was_running, pins.as_ref())
@@ -232,6 +316,7 @@ impl RegularRuntime {
         remove_acknowledged_pending(&self.pending()).map_err(|_| "native.recovery")?;
         self.fault = false;
         self.failure = None;
+        self.recovery_pins = None;
         Ok(())
     }
 }

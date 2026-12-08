@@ -25,10 +25,11 @@ pub(super) struct Prepared {
     host: PathBuf,
     package: PathBuf,
     pins: assets::Pins,
+    revision: u32,
 }
 
 impl Prepared {
-    pub(super) fn new(root: &Path, bytes: &[u8]) -> io::Result<Self> {
+    pub(super) fn new(root: &Path, bytes: &[u8], runtime: &assets::Runtime) -> io::Result<Self> {
         checked_root(root)?;
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -38,7 +39,7 @@ impl Prepared {
         fs::create_dir(&directory)?;
         let host = directory.join("host");
         fs::create_dir(&host)?;
-        let pins = assets::stage(&directory, &host)?;
+        runtime.stage(&directory, &host)?;
         let package = host.join("tab-policy.bmsdev");
         assets::write_new(&package, bytes)?;
         assets::write_new(&host.join(".bms-regular-preview"), b"")?;
@@ -46,7 +47,8 @@ impl Prepared {
             directory,
             host,
             package,
-            pins,
+            pins: runtime.pins.clone(),
+            revision: runtime.revision,
         })
     }
 
@@ -61,14 +63,14 @@ impl Prepared {
         assets::write_new(&pending, name.as_bytes())?;
         let child = Command::new(self.directory.join("bms-regular-host.exe"))
             .arg(&self.host)
-            .arg(self.pins.version)
+            .arg(&self.pins.version)
             .arg(&self.package)
             .arg(digest)
-            .arg(self.pins.launcher_sha256)
-            .arg(self.pins.adapter_sha256)
-            .arg(self.pins.brave_sha256)
-            .arg(self.pins.chrome_sha256)
-            .arg(self.pins.controller_sha256)
+            .arg(&self.pins.launcher_sha256)
+            .arg(&self.pins.adapter_sha256)
+            .arg(&self.pins.brave_sha256)
+            .arg(&self.pins.chrome_sha256)
+            .arg(&self.pins.controller_sha256)
             .arg(self.host.join("runtime-state"))
             .arg("--managed-session")
             .current_dir(&self.directory)
@@ -86,11 +88,11 @@ impl Prepared {
                 return Err(error);
             }
         };
-        approve(child, id)
+        approve(child, id, self.pins, self.revision)
     }
 }
 
-fn approve(mut child: Child, id: String) -> io::Result<Session> {
+fn approve(mut child: Child, id: String, pins: assets::Pins, revision: u32) -> io::Result<Session> {
     let running = Arc::new(AtomicBool::new(false));
     let stdout = child
         .stdout
@@ -129,6 +131,8 @@ fn approve(mut child: Child, id: String) -> io::Result<Session> {
         child,
         control: Some(control),
         running,
+        pins,
+        revision,
     })
 }
 
@@ -145,6 +149,7 @@ mod tests {
             directory,
             package: host.join("tab-policy.bmsdev"),
             host,
+            revision: 0,
             pins: assets::Pins {
                 version: "158.1.100.62".into(),
                 brave_sha256: "00".repeat(32),

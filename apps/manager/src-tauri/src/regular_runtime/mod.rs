@@ -10,6 +10,8 @@ pub(super) struct RegularStatus {
     pub available: bool,
     pub phase: &'static str,
     pub id: Option<String>,
+    pub runtime_revision: Option<u32>,
+    pub runtime_update_ready: bool,
     /// Fixed local diagnostic key; never browser or arbitrary runtime text.
     pub failure: Option<&'static str>,
 }
@@ -20,6 +22,8 @@ mod assets;
 mod restart;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod session;
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+pub(super) mod update;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 pub(super) use session::RegularRuntime;
 
@@ -37,6 +41,8 @@ impl RegularRuntime {
             available: false,
             phase: "off",
             id: None,
+            runtime_revision: None,
+            runtime_update_ready: false,
             failure: None,
         }
     }

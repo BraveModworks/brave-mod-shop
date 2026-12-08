@@ -30,6 +30,8 @@ export type PreviewSettingEdit =
 export type Status = { previews: Bundle[]; active: string | null; safeMode: boolean; revision: number };
 export type RegularStatus = {
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
+  runtimeRevision?: number | null;
+  runtimeUpdateReady?: boolean;
   failure?: 'native.activationRecovery' | null;
 };
 export type Usage = { path: string; bytes: number; files: number };
