@@ -139,11 +139,18 @@ the old webview data when the native fields are unset. The app retires the
 webview copy after a successful read and any required native write. Sample
 lifecycle controls last for the session.
 
-The diagnostics report uses a native file dialog and a new JSON filename.
-It includes app version, whether the preview store opened, its revision, safe
-mode and active preview, and the IDs and versions of indexed developer
-previews. It contains no paths, profile data, raw errors or engine logs.
-The manager performs no upload. Type `RESET` to restore manager preferences.
+Under **Settings → Diagnostics**, save a JSON report to check the app version
+and preview-store state. On the SDK native preview, turn on **Local crash
+logging** before reproducing a problem. The manager keeps up to 64 recent events
+on this PC, including general activity and native session events grouped by mod
+ID and version. The report includes the detected Brave and Windows builds,
+activation and recovery stages, and the runtime controller's exit code when
+available. In an installed native mod's detail view, **Save mod diagnostics**
+exports general diagnostics and that mod's entries.
+
+The manager uploads nothing. Reports omit profile data, paths, raw error text,
+and crash dumps. Turning crash logging off clears the local log. Type `RESET`
+to restore manager preferences.
 That action affects the preference store only.
 
 The current runtime can detect standard Brave installation folders and manage

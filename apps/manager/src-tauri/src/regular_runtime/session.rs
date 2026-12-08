@@ -1,6 +1,10 @@
 //! Owns the manager's private control pipe and durable recovery marker.
 //! Never terminates a browser or its process job.
-use super::{assets, restart, RegularStatus};
+use super::{
+    assets,
+    diagnostic::{self, Event, Operation},
+    restart, Package, RegularStatus,
+};
 mod launch;
 pub(super) mod recovery;
 use recovery::{check_ancestors, completed_previous, remove_acknowledged_pending};
@@ -15,10 +19,11 @@ use std::{
 };
 
 struct Session {
-    id: String,
+    package: Package,
     child: Child,
     control: Option<ChildStdin>,
     running: Arc<AtomicBool>,
+    scope_reported: bool,
     pins: assets::Pins,
     revision: u32,
 }
@@ -72,19 +77,36 @@ impl RegularRuntime {
         let Some(session) = self.session.as_mut() else {
             return;
         };
+        let had_scope = session.running.load(Ordering::Acquire);
+        if had_scope && !session.scope_reported {
+            session.scope_reported = true;
+            let _ = diagnostic::record(&self.root, Some(&session.package), Event::ScopeReady);
+        }
         match session.child.try_wait() {
             Ok(None) => {}
             Ok(Some(exit)) => {
-                let had_scope = session.running.load(Ordering::Acquire);
                 let attempted = (session.pins.version.clone(), session.revision);
                 let pins = session.pins.clone();
+                let stop_requested = session.control.is_none();
+                let package = session.package.clone();
                 self.session = None;
+                let restoration_confirmed = completed_previous(&self.root);
                 // Do not discard a previously observed fault even if a
                 // subsequent process observation succeeds.
                 self.fault = self.fault
                     || !exit.success()
-                    || !completed_previous(&self.root)
+                    || !restoration_confirmed
                     || fs::remove_file(self.pending()).is_err();
+                self.record(
+                    Some(&package),
+                    Event::ControllerExited {
+                        exit_code: exit.code().map(|code| code as u32),
+                        scope_observed: had_scope,
+                        stop_requested,
+                        restoration_confirmed,
+                        recovery_required: self.fault,
+                    },
+                );
                 if self.fault {
                     self.recovery_pins = Some(pins);
                 }
@@ -93,10 +115,19 @@ impl RegularRuntime {
                     self.reject_update(attempted);
                 }
             }
-            Err(_) => {
+            Err(error) => {
                 session.control.take();
-                self.fault = true;
                 self.recovery_pins = Some(session.pins.clone());
+                if !self.fault {
+                    let _ = diagnostic::record(
+                        &self.root,
+                        Some(&session.package),
+                        Event::ControllerWaitFailed {
+                            os_error: error.raw_os_error(),
+                        },
+                    );
+                }
+                self.fault = true;
             }
         }
     }
@@ -105,11 +136,13 @@ impl RegularRuntime {
         self.poll();
         self.clear_completed();
         let (phase, id) = match &self.session {
-            Some(session) if session.control.is_none() => ("stopping", Some(session.id.clone())),
-            Some(session) if session.running.load(Ordering::Acquire) => {
-                ("running", Some(session.id.clone()))
+            Some(session) if session.control.is_none() => {
+                ("stopping", Some(session.package.id.clone()))
             }
-            Some(session) => ("starting", Some(session.id.clone())),
+            Some(session) if session.running.load(Ordering::Acquire) => {
+                ("running", Some(session.package.id.clone()))
+            }
+            Some(session) => ("starting", Some(session.package.id.clone())),
             None if self.recovery_required() => ("recovery", None),
             None => ("off", None),
         };
@@ -127,8 +160,75 @@ impl RegularRuntime {
                     next.pins.version != active.pins.version || next.revision > active.revision
                 })
             }),
+            crash_logging: diagnostic::enabled(&self.root),
             failure: self.failure,
         }
+    }
+
+    pub(super) fn set_crash_logging(&self, enabled: bool) -> Result<(), String> {
+        let was_enabled = diagnostic::enabled(&self.root);
+        diagnostic::set_enabled(&self.root, enabled).map_err(|_| "native.crashLoggingFailed")?;
+        if enabled && !was_enabled {
+            self.record(None, Event::LoggingEnabled);
+            if let Some(session) = &self.session {
+                self.record_runtime(Some(&session.package), &session.pins, session.revision);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn log_manager_start(&self) {
+        self.record(
+            None,
+            Event::ManagerStarted {
+                recovery_pending: self.recovery_required(),
+            },
+        );
+    }
+
+    pub(crate) fn crash_diagnostics(&self) -> Option<(Vec<diagnostic::Entry>, bool, bool)> {
+        if !diagnostic::enabled(&self.root) {
+            return None;
+        }
+        let history = diagnostic::entries(&self.root);
+        let log_readable = history.is_ok();
+        Some((
+            history.unwrap_or_default(),
+            self.recovery_required(),
+            log_readable,
+        ))
+    }
+
+    fn record(&self, package: Option<&Package>, event: Event) {
+        let _ = diagnostic::record(&self.root, package, event);
+    }
+
+    fn record_runtime(&self, package: Option<&Package>, pins: &assets::Pins, revision: u32) {
+        self.record(
+            package,
+            Event::RuntimeSelected {
+                brave_build: diagnostic::build_number(&pins.version),
+                runtime_revision: revision,
+            },
+        );
+    }
+
+    pub(super) fn log_operation<T>(
+        &mut self,
+        operation: Operation,
+        package: Option<&Package>,
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.record(package, Event::OperationRequested { operation });
+        let result = run(self);
+        self.record(
+            package,
+            match &result {
+                Ok(_) => Event::OperationCompleted { operation },
+                Err(reason) => Event::failed(operation, reason),
+            },
+        );
+        result
     }
 
     fn busy(&mut self) -> bool {
@@ -175,6 +275,13 @@ impl RegularRuntime {
     pub(super) fn offer_update(&mut self, runtime: assets::Runtime) -> Result<(), String> {
         if !self.has_seen_update(&runtime.pins.version, runtime.revision) {
             self.advance_generation()?;
+            self.record(
+                None,
+                Event::UpdateStaged {
+                    brave_build: diagnostic::build_number(&runtime.pins.version),
+                    runtime_revision: runtime.revision,
+                },
+            );
             self.next_runtime = Some(Arc::new(runtime));
         }
         Ok(())
@@ -212,13 +319,14 @@ impl RegularRuntime {
 
     /// The exact package has been approved. Verify the supported browser
     /// before stopping an existing session or requesting normal closure.
-    pub fn start(&mut self, id: String, digest: &str, bytes: &[u8]) -> Result<(), String> {
+    pub fn start(&mut self, package: Package, digest: &str, bytes: &[u8]) -> Result<(), String> {
         self.preflight()?;
         if !assets::sha256(bytes).eq_ignore_ascii_case(digest) {
             return Err("native.selectionChanged".into());
         }
         let runtime = self.compatible_runtime()?;
         let pins = &runtime.pins;
+        self.record_runtime(Some(&package), pins, runtime.revision);
         self.advance_generation()?;
         self.stop_cleanly()?;
         let was_running = restart::close(Some(pins))?;
@@ -226,13 +334,20 @@ impl RegularRuntime {
         // browser to exit. If preparation fails, reopen stock only if no
         // uncertain native session exists.
         let result = launch::Prepared::new(&self.root, bytes, &runtime)
-            .and_then(|prepared| prepared.spawn(&self.root, id, digest));
+            .and_then(|prepared| prepared.spawn(&self.root, package.clone(), digest));
         match result {
             Ok(session) => {
                 self.session = Some(session);
+                self.record(Some(&package), Event::ControllerStarted);
                 Ok(())
             }
-            Err(_) => {
+            Err(error) => {
+                self.record(
+                    Some(&package),
+                    Event::ControllerLaunchFailed {
+                        os_error: error.raw_os_error(),
+                    },
+                );
                 self.reject_update((pins.version.clone(), runtime.revision));
                 // A failed launch before the recovery latch was armed may
                 // reopen stock. Any uncertain live session blocks this.
@@ -250,7 +365,10 @@ impl RegularRuntime {
         self.poll();
         if let Some(session) = self.session.as_mut() {
             // Closing the private pipe requests authenticated restoration.
-            session.control.take();
+            if session.control.take().is_some() {
+                let _ =
+                    diagnostic::record(&self.root, Some(&session.package), Event::StopRequested);
+            }
         }
     }
 

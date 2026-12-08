@@ -60,6 +60,7 @@ const rowTitles: Record<string, Message> = {
   sort: 'appearance.defaultSort',
   lang: 'appearance.language',
   bundle: 'settings.diagnosticsReport',
+  'crash-logging': 'settings.crashLogging',
   reset: 'settings.resetPreferences'
 };
 
@@ -113,16 +114,18 @@ export const ROWS: SearchRow[] = [
   ['network', 'privacy', 'What leaves this device', 'network data'],
   ['store', 'diagnostics', 'Preview store', 'status health'],
   ['bundle', 'diagnostics', 'Local diagnostics report', 'export json'],
+  ['crash-logging', 'diagnostics', 'Local crash logging', 'crash log native runtime'],
   ['safe', 'diagnostics', 'Safe mode', 'recovery disable all'],
   ['reset', 'diagnostics', 'Reset manager preferences', 'defaults appearance updates'],
   ['version', 'about', 'App version', 'about license']
 ];
 
-export function searchRows(q: string, desktop = false) {
+export function searchRows(q: string, desktop = false, nativePreview = false) {
   const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const t = normalize(q.trim());
   if (!t) return [];
   const rows = desktop ? [marketplaceUpdates, ...ROWS.filter(([, page]) => page !== 'updates')] : ROWS;
-  return rows.map((row): typeof row => rowTitles[row[0]] ? [row[0], row[1], tr(rowTitles[row[0]]), row[3]] : row)
+  return rows.filter(([id]) => id !== 'crash-logging' || nativePreview)
+    .map((row): typeof row => rowTitles[row[0]] ? [row[0], row[1], tr(rowTitles[row[0]]), row[3]] : row)
     .filter((r) => normalize(`${r[2]} ${r[3]} ${PAGES[r[1]] ? localizedPage(r[1]).join(' ') : ''}`).includes(t));
 }

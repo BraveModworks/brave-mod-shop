@@ -3,7 +3,7 @@
 use super::{
     assets,
     recovery::{checked_root, remove_acknowledged_pending},
-    Session,
+    Package, Session,
 };
 use std::{
     fs,
@@ -52,7 +52,7 @@ impl Prepared {
         })
     }
 
-    pub(super) fn spawn(self, root: &Path, id: String, digest: &str) -> io::Result<Session> {
+    pub(super) fn spawn(self, root: &Path, package: Package, digest: &str) -> io::Result<Session> {
         let name = self
             .directory
             .file_name()
@@ -88,11 +88,16 @@ impl Prepared {
                 return Err(error);
             }
         };
-        approve(child, id, self.pins, self.revision)
+        approve(child, package, self.pins, self.revision)
     }
 }
 
-fn approve(mut child: Child, id: String, pins: assets::Pins, revision: u32) -> io::Result<Session> {
+fn approve(
+    mut child: Child,
+    package: Package,
+    pins: assets::Pins,
+    revision: u32,
+) -> io::Result<Session> {
     let running = Arc::new(AtomicBool::new(false));
     let stdout = child
         .stdout
@@ -127,10 +132,11 @@ fn approve(mut child: Child, id: String, pins: assets::Pins, revision: u32) -> i
     control.write_all(b"ENABLE\n")?;
     control.flush()?;
     Ok(Session {
-        id,
+        package,
         child,
         control: Some(control),
         running,
+        scope_reported: false,
         pins,
         revision,
     })
@@ -166,7 +172,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let prepared = without_controller(root.path());
         assert!(prepared
-            .spawn(root.path(), "github.repository.r123".into(), "00")
+            .spawn(
+                root.path(),
+                Package {
+                    id: "github.repository.r123".into(),
+                    version: "1.0.0".into()
+                },
+                "00"
+            )
             .is_err());
         assert!(!root.path().join("pending").exists());
     }
@@ -178,7 +191,14 @@ mod tests {
         let marker = root.path().join("pending");
         fs::write(&marker, "session-3-4").unwrap();
         assert!(prepared
-            .spawn(root.path(), "github.repository.r123".into(), "00")
+            .spawn(
+                root.path(),
+                Package {
+                    id: "github.repository.r123".into(),
+                    version: "1.0.0".into()
+                },
+                "00"
+            )
             .is_err());
         assert_eq!(fs::read_to_string(marker).unwrap(), "session-3-4");
     }

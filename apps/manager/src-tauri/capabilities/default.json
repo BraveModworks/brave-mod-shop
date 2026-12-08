@@ -23,6 +23,7 @@
     "allow-disable-preview",
     "allow-set-safe-mode",
     "allow-regular-status",
+    "allow-set-crash-logging",
     "allow-enable-regular-preview",
     "allow-disable-regular-preview",
     "allow-recover-regular-preview",

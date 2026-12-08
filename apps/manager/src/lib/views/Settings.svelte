@@ -25,7 +25,7 @@
   let q = $state('');
   let flash = $state('');
   let search: HTMLInputElement;
-  const results = $derived(searchRows(q, inTauri()));
+  const results = $derived(searchRows(q, inTauri(), app.regular.available));
   const pageInfo = $derived(localizedPage(page));
 
   async function jump(p: string, row: string) {
@@ -309,6 +309,11 @@
                 <span class="flex items-center gap-1 text-[12.5px] text-ok"><CircleCheck class="size-3.5" aria-hidden="true" />OK</span>
               {/if}
             </Row>
+            {#if app.regular.available}
+              <Row id="crash-logging" label={tr('settings.crashLogging')} hint={tr('settings.crashLoggingHint')} forId="crash-logging-switch" flash={flash === 'crash-logging'}>
+                <Switch id="crash-logging-switch" checked={!!app.regular.crashLogging} disabled={app.busy} onCheckedChange={(enabled: boolean) => app.runRegular(() => api.setCrashLogging(enabled))} />
+              </Row>
+            {/if}
             <Row id="bundle" label={tr('settings.diagnosticsReport')} hint={tr('settings.diagnosticsHint')} flash={flash === 'bundle'}>
               <Button size="sm" variant="outline" onclick={exportDiagnostics} disabled={exportingDiagnostics || !inTauri()}>
                 {exportingDiagnostics ? tr('settings.saving') : tr('settings.saveReport')}

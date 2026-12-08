@@ -32,6 +32,7 @@ export type RegularStatus = {
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
   runtimeRevision?: number | null;
   runtimeUpdateReady?: boolean;
+  crashLogging?: boolean;
   failure?: 'native.activationRecovery' | null;
 };
 export type Usage = { path: string; bytes: number; files: number };
@@ -57,7 +58,8 @@ export const inTauri = () => '__TAURI_INTERNALS__' in window;
 export const api = {
   status: () => invoke<Status>('store_status'),
   migratePreviewStore: () => invoke<Status | null>('migrate_preview_store'),
-  exportDiagnostics: () => invoke<boolean>('export_diagnostics'),
+  exportDiagnostics: (modId?: string) => invoke<boolean>('export_diagnostics', { modId }),
+  setCrashLogging: (enabled: boolean) => invoke<RegularStatus>('set_crash_logging', { enabled }),
   importPreview: () => invoke<Status | null>('import_preview'),
   inspectBundle: () => invoke<Bundle | null>('inspect_bundle'),
   remove: (id: string) => invoke<Status>('remove_preview', { id }),
