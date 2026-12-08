@@ -58,7 +58,7 @@ fn bounded_text(path: &Path, max: u64) -> io::Result<String> {
     Ok(text)
 }
 
-pub(super) fn checked_root(path: &Path) -> io::Result<()> {
+pub(in crate::regular_runtime) fn checked_root(path: &Path) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(io::Error::other("relative runtime directory"));
     }

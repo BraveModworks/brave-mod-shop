@@ -106,3 +106,41 @@ fn session_generation_is_monotonic_and_polling_is_not_a_new_session() {
     runtime.advance_generation().unwrap();
     assert_ne!(runtime.generation(), first);
 }
+
+#[test]
+fn a_staged_runtime_supersedes_stale_consent_without_starting_brave() {
+    let root = TestRoot::new();
+    let mut runtime = RegularRuntime::new(root.0.clone());
+    let bytes = b"MZ runtime fixture".to_vec();
+    let digest = assets::sha256(&bytes);
+    let make = |revision| {
+        assets::Runtime::downloaded(
+            assets::Pins {
+                version: "158.1.100.62".into(),
+                brave_sha256: digest.clone(),
+                chrome_sha256: digest.clone(),
+                controller_sha256: digest.clone(),
+                launcher_sha256: digest.clone(),
+                adapter_sha256: digest.clone(),
+            },
+            revision,
+            [bytes.clone(), bytes.clone(), bytes.clone()],
+        )
+        .unwrap()
+    };
+    let approved_generation = runtime.generation();
+    runtime.offer_update(make(2)).unwrap();
+    assert_ne!(runtime.generation(), approved_generation);
+    assert_eq!(runtime.status().phase, "off");
+    assert!(runtime.status().runtime_update_ready);
+    assert!(!runtime.pending().exists());
+    let staged_generation = runtime.generation();
+    runtime.offer_update(make(1)).unwrap();
+    assert_eq!(runtime.generation(), staged_generation);
+    runtime.reject_update(("158.1.100.62".into(), 2));
+    assert!(!runtime.status().runtime_update_ready);
+    runtime.offer_update(make(2)).unwrap();
+    assert!(!runtime.status().runtime_update_ready);
+    runtime.offer_update(make(3)).unwrap();
+    assert!(runtime.status().runtime_update_ready);
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4-sdk-preview.1
+
+### Features
+
+- Download compatible first-party Brave runtime updates automatically. Use the existing **Restart Brave** confirmation to apply the next runtime while keeping the selected mod.
+- Check the official release asset sizes and SHA-256 digests, the runtime's matching component hashes, and the exact installed Brave build before offering an update.
+
 ## 0.2.3-sdk-preview.1 - 2026-12-07
 
 ### Fixes

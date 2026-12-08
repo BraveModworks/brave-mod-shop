@@ -1,4 +1,4 @@
-use super::release::{self, Update, MAX_INSTALLER, RELEASES};
+use super::release::{self, Release, Update, VerifiedAsset, MAX_INSTALLER, RELEASES};
 use crate::{
     lock_regular_owner,
     prompt::{self, Fact, Prompt, Tone},
@@ -23,7 +23,7 @@ impl Drop for InstallGuard {
     }
 }
 
-pub(super) fn enabled(app: &AppHandle) -> bool {
+pub(crate) fn enabled(app: &AppHandle) -> bool {
     app.config().identifier == IDENTIFIER && release::preview_version(&app.package_info().version)
 }
 
@@ -83,6 +83,10 @@ pub(super) async fn check(app: &AppHandle) -> Res<Option<Update>> {
     if !enabled(app) {
         return Err("appUpdate.desktopUnavailable".into());
     }
+    release::select(&app.package_info().version, &releases().await?)
+}
+
+pub(crate) async fn releases() -> Res<Vec<Release>> {
     let response = client(false)?
         .get(RELEASES)
         .header("Accept", "application/vnd.github+json")
@@ -92,9 +96,15 @@ pub(super) async fn check(app: &AppHandle) -> Res<Option<Update>> {
     let bytes = read_bounded(response, MAX_METADATA)
         .await
         .map_err(|_| "appUpdate.checkFailed")?;
-    let releases: Vec<release::Release> =
-        serde_json::from_slice(&bytes).map_err(|_| "appUpdate.checkFailed")?;
-    release::select(&app.package_info().version, &releases)
+    serde_json::from_slice(&bytes).map_err(|_| "appUpdate.checkFailed".into())
+}
+
+pub(crate) async fn download_asset(asset: &VerifiedAsset) -> Res<Vec<u8>> {
+    let bytes = fetch_asset(&asset.url, asset.size).await?;
+    if !asset.matches(&bytes) {
+        return Err("appUpdate.failed".into());
+    }
+    Ok(bytes)
 }
 
 fn idle(s: &State<'_, Store>) -> Res<()> {
@@ -120,14 +130,18 @@ fn consent(version: &str) -> Prompt {
 }
 
 async fn download(update: &Update) -> Res<Vec<u8>> {
+    let bytes = fetch_asset(&update.url, update.size().min(MAX_INSTALLER)).await?;
+    update.verify(&bytes)?;
+    Ok(bytes)
+}
+
+async fn fetch_asset(url: &str, limit: usize) -> Res<Vec<u8>> {
     let response = client(true)?
-        .get(&update.url)
+        .get(url)
         .send()
         .await
         .map_err(|_| "appUpdate.failed")?;
-    let bytes = read_bounded(response, update.size().min(MAX_INSTALLER)).await?;
-    update.verify(&bytes)?;
-    Ok(bytes)
+    read_bounded(response, limit).await
 }
 
 pub(super) async fn install(app: AppHandle, s: State<'_, Store>, version: String) -> Res<()> {

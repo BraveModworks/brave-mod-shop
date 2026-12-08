@@ -43,6 +43,9 @@
       <div class="flex items-center gap-2"><h2 class="text-[20px] leading-7 font-semibold">{b.name}</h2><span class="rounded-xs bg-sunken px-1.5 text-[11px] text-text-2">{tr('common.local')}</span></div>
       <p class="mono text-[12px] text-text-3">{b.id} · {b.version} · {bytes(b.size)}</p>
       <p class="mt-0.5 text-[12.5px] font-medium {active ? 'text-ok' : 'text-text-3'}">{nativeSelected ? nativeStatus : active ? tr('preview.active') : tr('common.off')}</p>
+      {#if nativeSelected && app.regular.phase === 'running' && app.regular.runtimeRevision}
+        <p class="text-[12.5px] text-text-3">{tr('native.runtimeRevision', { revision: app.regular.runtimeRevision })}</p>
+      {/if}
     </div>
     <label class="flex items-center gap-2 text-[13px]">
       <Switch bind:checked={() => active, toggle} disabled={app.busy || (!!app.store?.safeMode && !active) || (app.regularBusy && !nativeSelected && !(nativeMode && app.regular.phase === 'running')) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />

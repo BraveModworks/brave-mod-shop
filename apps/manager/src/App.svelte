@@ -58,6 +58,14 @@
     if (k === 'b') { e.preventDefault(); app.setPref('sidebarCollapsed', String(!collapsed)); }
     if (k === ',') { e.preventDefault(); app.go({ name: 'settings' }); }
   }
+
+  function restartForRuntime() {
+    const store = app.store;
+    const current = store?.previews.find(({ id }) => id === app.regular.id);
+    if (store && current) {
+      void app.runRegular(() => api.enableRegular(current.id, current.sha256, store.revision));
+    }
+  }
 </script>
 
 <svelte:window onkeydown={onKey} onresize={() => (narrow = window.innerWidth < 960)} />
@@ -81,6 +89,11 @@
       <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />
       <p class="flex-1">{tr(app.regular.failure ?? 'native.recovery')}</p>
       <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.runRegular(api.recoverRegular)}>{tr('native.recover')}</Button>
+    </div>
+  {:else if desktop && app.regular.phase === 'running' && app.regular.runtimeUpdateReady}
+    <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
+      <p class="flex-1">{tr('native.runtimeUpdateReady')}</p>
+      <Button variant="outline" size="sm" disabled={app.busy || !app.store} onclick={restartForRuntime}>{tr('native.restartConfirm')}</Button>
     </div>
   {/if}
   <div class="flex min-h-0 flex-1">

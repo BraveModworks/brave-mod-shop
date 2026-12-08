@@ -1,6 +1,6 @@
 [package]
 name = "bms-manager-app"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "BraveModworks desktop manager UI prototype (developer previews only)"
 license = "Apache-2.0"
@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 signed-test-qualification = ["dep:bms-catalog-trust"]
-regular-profile-dev = ["dep:bms-supervisor", "dep:semver", "dep:tempfile"]
+regular-profile-dev = ["dep:bms-supervisor", "dep:semver", "dep:tempfile", "dep:tokio"]
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
@@ -34,6 +34,7 @@ tauri-plugin-dialog = "=2.8.4"
 [target.'cfg(windows)'.dependencies]
 tempfile = { version = "=3.27.0", optional = true }
 semver = { version = "=1.0.28", optional = true }
+tokio = { version = "=1.54.1", features = ["time"], optional = true }
 bms-supervisor = { path = "../../../crates/supervisor", features = ["regular-profile-preview"], optional = true }
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 # Setup: Start menu and desktop shortcuts (COM) and the per-user Apps entry.

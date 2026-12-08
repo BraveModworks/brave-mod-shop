@@ -13,9 +13,9 @@ pub(crate) struct UpdateStatus {
 }
 
 #[cfg(all(windows, feature = "regular-profile-dev"))]
-mod github;
+pub(crate) mod github;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
-mod release;
+pub(crate) mod release;
 
 #[tauri::command]
 pub(crate) async fn check_manager_update(app: AppHandle) -> Res<UpdateStatus> {

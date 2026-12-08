@@ -1,4 +1,6 @@
 {
+  "native.runtimeRevision": "Runtime revision {revision}",
+  "native.runtimeUpdateReady": "Runtime update ready. Restart Brave to apply it.",
   "native.action": "Use in Brave",
   "native.running": "Active in Brave",
   "native.starting": "Starting Brave",
