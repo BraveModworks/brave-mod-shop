@@ -137,9 +137,10 @@ export class Installer {
       this.complete = true;
     } catch (e) {
       const failure = asFailure(e);
-      // Only a verified manager can trigger consent. Other locks remain errors.
-      if (this.mode === 'install' && !forceClose &&
-          ((!closeRunning && failure.key === 'installer.running') || failure.key === 'installer.forceCloseRequired')) {
+      // A native session can start after setup first offers process termination.
+      const needsClosePrompt = !forceClose &&
+        ((!closeRunning && failure.key === 'installer.running') || failure.key === 'installer.forceCloseRequired');
+      if (this.mode === 'install' && (needsClosePrompt || failure.key === 'installer.nativeBusy')) {
         this.closePrompt = failure.key;
         this.step = 1;
         return;

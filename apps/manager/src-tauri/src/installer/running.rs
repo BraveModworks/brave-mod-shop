@@ -67,6 +67,7 @@ enum Occupancy {
     Ready,
     Window,
     Background,
+    NativeBusy,
     Locked,
 }
 
@@ -174,7 +175,16 @@ pub fn prepare_update(exe: &Path, close_running: bool, force_close: bool) -> Res
     }
     prepare(
         close_running,
-        || occupancy(exe),
+        || {
+            let state = occupancy(exe)?;
+            if cfg!(feature = "regular-profile-dev")
+                && matches!(state, Occupancy::Window | Occupancy::Background)
+                && process::native_preview_active()?
+            {
+                return Ok(Occupancy::NativeBusy);
+            }
+            Ok(state)
+        },
         || request_close(exe),
         || thread::sleep(POLL),
         RETRIES,
@@ -212,6 +222,7 @@ fn prepare(
     let initial = probe().map_err(check_error)?;
     let requested = match initial {
         Occupancy::Ready => return Ok(()),
+        Occupancy::NativeBusy => return Err(native_busy()),
         Occupancy::Background => {
             return Err(Failure::new("check", "installer.forceCloseRequired", ""))
         }
@@ -228,6 +239,7 @@ fn prepare(
     for _ in 0..retries {
         match probe().map_err(check_error)? {
             Occupancy::Ready => return Ok(()),
+            Occupancy::NativeBusy => return Err(native_busy()),
             // Do not close a newly appeared window without a fresh choice.
             Occupancy::Window if !requested => {
                 return Err(Failure::new("check", "installer.running", ""));
@@ -240,6 +252,7 @@ fn prepare(
     }
     match probe().map_err(check_error)? {
         Occupancy::Ready => Ok(()),
+        Occupancy::NativeBusy => Err(native_busy()),
         Occupancy::Window if requested => {
             Err(Failure::new("check", "installer.forceCloseRequired", ""))
         }
@@ -247,6 +260,10 @@ fn prepare(
         Occupancy::Window => Err(Failure::new("check", "installer.running", "")),
         Occupancy::Locked => Err(Failure::new("check", "installer.fileBusy", "")),
     }
+}
+
+fn native_busy() -> Failure {
+    Failure::new("check", "installer.nativeBusy", "")
 }
 
 #[cfg(test)]

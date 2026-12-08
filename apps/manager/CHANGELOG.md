@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- When a native preview is active, Windows setup explains how to stop it and retry before closing the manager.
+
 ## 0.2.4-sdk-preview.1
 
 ### Features

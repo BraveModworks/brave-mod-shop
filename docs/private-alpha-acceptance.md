@@ -22,8 +22,10 @@ Use a fresh Windows x64 VM snapshot and a standard user with no existing manager
    a blocked close offers explicit end-process consent. Exercise a headless
    installed manager process and confirm cancellation leaves it untouched,
    while consent closes only that exact process and resumes installation.
-   Verify an active native runtime blocks forced closure and recovery state
-   remains intact. Hold a temporary exclusive lock after the manager window closes:
+   In the SDK native preview, run setup with an active session. Confirm setup
+   asks to stop the session and leaves the manager open. Stop it through the
+   manager, close the manager, then retry and confirm the update completes.
+   Hold a temporary exclusive lock after the manager window closes:
    setup should wait for release and resume without prompting again, or report
    the persistent lock after the bounded wait. Confirm other installed editions
    and Brave remain open. Check the installed executable hash after the update.
