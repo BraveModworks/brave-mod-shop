@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.5-sdk-preview.1 - 2026-12-08
 
 ### Features
 
@@ -10,7 +10,11 @@
 
 - When a native preview is active, Windows setup explains how to stop it and retry before closing the manager.
 
-## 0.2.4-sdk-preview.1
+### Distribution
+
+- Windows x64 SDK native development preview for isolated testing on official Brave 158.1.100.62. Mods are installed separately.
+
+## 0.2.4-sdk-preview.1 - 2026-12-08
 
 ### Features
 
