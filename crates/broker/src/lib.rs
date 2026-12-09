@@ -28,8 +28,8 @@ pub use native_recovery::{
 pub use native_rows::{NativeRowModel, NativeRowPlan};
 pub use worker::{run_declarative_worker, WorkerError, MAX_WORKER_BYTES, MAX_WORKER_STEPS};
 
-pub const MAX_FRAME_BYTES: usize = 1024;
-pub const MAX_WINDOWS: usize = 16;
+pub const MAX_FRAME_BYTES: usize = 12 * 1024;
+pub const MAX_WINDOWS: usize = 32;
 pub const MAX_SESSIONS: usize = 32;
 pub const SESSION_BURST: u64 = 16;
 pub const GLOBAL_BURST: u64 = 128;

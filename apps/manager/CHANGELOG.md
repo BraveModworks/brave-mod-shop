@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.7-sdk-preview.1 - 2026-12-09
+
+### Features
+
+- Support multiple regular Brave windows concurrently (up to 32 windows per session), including restored multi-window startups, new `Ctrl+N` windows, independent window closure, window resizing, and per-window fullscreen/minimize/Private-window handling without retiring other open windows.
+- Support up to 512 tabs and 255 tab groups per window with compressed overlap row layout when crowded, removing the 32-item row cap and 64px minimum tab width refusal.
+
+### Fixes
+
+- Preserve embedded runtime revisions against accidental downgrades to older first-party runtime releases.
+
+### Distribution
+
+- Windows x64 SDK native development preview for isolated testing on official Brave 158.1.100.62 with embedded runtime revision 2. Mods are installed separately.
+
 ## 0.2.6-sdk-preview.1 - 2026-12-09
 
 ### Fixes

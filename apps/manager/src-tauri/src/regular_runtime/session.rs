@@ -263,7 +263,10 @@ impl RegularRuntime {
     }
 
     pub(super) fn has_seen_update(&self, build: &str, revision: u32) -> bool {
-        self.next_runtime
+        assets::embedded().ok().is_some_and(|bundled| {
+            bundled.revision > 0 && bundled.pins.version == build && bundled.revision >= revision
+        }) || self
+            .next_runtime
             .as_ref()
             .is_some_and(|runtime| runtime.pins.version == build && runtime.revision >= revision)
             || self

@@ -1,6 +1,6 @@
-use super::{Decision, Frame, Item, MAX_TABS};
+use super::{Decision, Frame, Item, V1_MAX_TABS};
 
-pub const CAPTURE_BYTES: usize = 64 + 2 * MAX_TABS * 12;
+pub const CAPTURE_BYTES: usize = 64 + 2 * V1_MAX_TABS * 12;
 pub const DECISION_BYTES: usize = 16;
 
 impl Frame {
@@ -35,7 +35,7 @@ impl Frame {
             hit: word(56),
             remembered: word(60),
             tabs: items(64),
-            groups: items(64 + MAX_TABS * 12),
+            groups: items(64 + V1_MAX_TABS * 12),
         }
     }
 

@@ -152,15 +152,17 @@ upper limit. The regular controller bounds admission and the authenticated
 activation exchange to 60 seconds. Confirmed activation starts a separate
 20-second scope-observation interval, still bounded by the signed lease and
 Stop reserve. A slow startup cannot consume that interval; absent scope or
-retirement still fails closed. It is limited to the admitted regular tab strip, with the
-existing window, DPI, model and stock-layout restrictions. Initially maximized
-windows are eligible in the SDK runtime at 100% scaling if the remaining
-stock-layout and geometry checks pass. The 0.2.3 SDK preview supports an
-initially restored or maximized window with pinned tabs. Brave owns the pinned
+retirement still fails closed. The v2 regular-profile adapter supports up to
+32 concurrent regular Brave windows and up to 512 tabs per window (with
+compressed overlap placement on crowded rows), while keeping private/Incognito
+windows untouched. Initially restored or maximized windows are eligible at 100%
+scaling if the remaining stock-layout and geometry checks pass, and window
+resizing no longer retires the session. Brave owns the pinned
 tabs' position and behavior, and Stack Tabs places regular tabs in the remaining
-width. Minimization, fullscreen, unsupported
-DPI or subsequent presentation changes still retire or refuse policy. Stop or loss of the authenticated
-connection requests restoration on the owning UI thread. The retained
+width. Minimization, fullscreen, or unsupported DPI pause policy for that
+window without retiring other open regular windows. Stop or loss of the
+authenticated connection requests restoration across all admitted windows on the
+owning UI thread. The retained
 process job cannot be forcibly terminated by the controller; a successful
 authenticated restoration leaves Brave open. Unverified restoration retains
 the recovery latch and requires a normal browser restart. Once Stop begins,
