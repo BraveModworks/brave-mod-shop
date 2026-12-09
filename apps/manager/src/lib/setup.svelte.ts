@@ -57,6 +57,10 @@ class Setup {
   go(step: number) { this.step = Math.max(0, Math.min(SETUP_STEPS.length - 1, step)); }
 
   async detect() {
+    if (!inTauri()) {
+      this.brave = [];
+      return;
+    }
     this.detecting = true;
     try { this.brave = await api.detectBrave(); app.brave = this.brave; }
     catch (e) { this.brave = []; app.notify(errText(e), true); }
@@ -81,7 +85,8 @@ class Setup {
         this.brave = found; app.brave = found;
         const r = found.find((b) => b.channel === 'Release' && b.build);
         if (r?.build) return ['done', copy('setup.braveDetail', { build: r.build, short: braveShort(r.build) })];
-        return found.length ? ['warn', copy('setup.otherFound', { channels: found.map(b => b.channel).join(', ') })] : ['warn', copy('setup.braveMissingDetail')];
+        const others = found.filter((b) => b.channel !== 'Release' && b.build);
+        return others.length ? ['warn', copy('setup.otherFound', { channels: others.map(b => b.channel).join(', ') })] : ['warn', copy('setup.braveMissingDetail')];
       }
       case 'storage': {
         const u = await api.usage();

@@ -4,7 +4,10 @@ use reqwest::{redirect::Policy, Client, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::Duration,
 };
 
@@ -15,6 +18,7 @@ const MAX_JSON: usize = 2 * 1024 * 1024;
 static PAGE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static LISTING_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static STATUS_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static SHARED_CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,13 +105,19 @@ impl Drop for RequestGuard {
 }
 
 fn client() -> Result<Client> {
-    Client::builder()
+    let mut cached = SHARED_CLIENT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = cached.as_ref() {
+        return Ok(existing.clone());
+    }
+    let built = Client::builder()
         .https_only(true)
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|_| MarketplaceError::Unavailable)
+        .map_err(|_| MarketplaceError::Unavailable)?;
+    *cached = Some(built.clone());
+    Ok(built)
 }
 
 fn endpoint(path: &str) -> Url {

@@ -8,7 +8,7 @@
 
 mod ops;
 pub(crate) mod running;
-mod win;
+pub(crate) mod win;
 
 use ops::{Entry, Failure, Product, System};
 use serde::Serialize;
@@ -135,7 +135,9 @@ pub fn run(mode: Mode, mut context: tauri::Context) {
     };
 
     let Some(_instance) = win::SingleInstance::acquire(&config.identifier) else {
-        win::message(&title, "Setup is already running.");
+        if !win::focus_existing_window(&title) {
+            win::message(&title, "Setup is already running.");
+        }
         return;
     };
     if tauri::webview_version().is_err() {
@@ -152,6 +154,7 @@ pub fn run(mode: Mode, mut context: tauri::Context) {
     let temp = std::env::temp_dir().join(format!("BraveModworks-setup-{}", std::process::id()));
     let cleanup = temp.clone();
 
+    let window_title = title.clone();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -177,16 +180,33 @@ pub fn run(mode: Mode, mut context: tauri::Context) {
                 "window.__BMW_INSTALLER__ = {};",
                 serde_json::to_string(&mode)?
             );
-            WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
-                .title(&title)
-                .inner_size(880.0, 640.0)
-                .resizable(false)
-                .maximizable(false)
-                .decorations(false)
-                .center()
-                .data_directory(temp.join("webview"))
-                .initialization_script(&script)
-                .build()?;
+            let window =
+                WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
+                    .title(&window_title)
+                    .inner_size(880.0, 640.0)
+                    .resizable(false)
+                    .maximizable(false)
+                    .decorations(false)
+                    .center()
+                    .data_directory(temp.join("webview"))
+                    .initialization_script(&script)
+                    .build()?;
+            // Fit inside smaller/high-DPI laptop work areas (e.g., 1366x768 @ 125-150%)
+            // so footer action buttons are never pushed off-screen.
+            if let Ok(Some(monitor)) = window.current_monitor() {
+                let scale = monitor.scale_factor();
+                let work = monitor.work_area().size;
+                let max_w = ((work.width as f64 / scale) - 24.0).max(620.0);
+                let max_h = ((work.height as f64 / scale) - 24.0).max(460.0);
+                if max_w < 880.0 || max_h < 640.0 {
+                    let _ = window.set_resizable(true);
+                    let _ = window.set_size(tauri::LogicalSize::new(
+                        880.0_f64.min(max_w),
+                        640.0_f64.min(max_h),
+                    ));
+                    let _ = window.center();
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -205,8 +225,17 @@ pub fn run(mode: Mode, mut context: tauri::Context) {
             installer_uninstall,
             installer_launch,
         ])
-        .build(context)
-        .expect("error while starting BraveModworks setup");
+        .build(context);
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            win::message(
+                &title,
+                &format!("BraveModworks setup couldn't start.\n\n{e}"),
+            );
+            return;
+        }
+    };
     app.run(move |_, event| {
         if let RunEvent::Exit = event {
             remove_later(&cleanup);
@@ -230,6 +259,29 @@ fn relaunch_from_temp(exe: &Path) -> std::io::Result<()> {
         .map(drop)
 }
 
+/// Builds the cmd.exe cleanup script using environment-variable expansion (`!_BMS_CLEAN_N!`)
+/// so special characters in `%TEMP%` (e.g., `&`, `^`, `%`, `(`, `)`) are never interpreted as
+/// shell metacharacters, and retries briefly while WebView2 child processes release locks.
+fn cleanup_command(folders: &[PathBuf]) -> Command {
+    let mut cmd = Command::new(win::system_exe(r"System32\cmd.exe"));
+    let mut removes = String::new();
+    let mut check = String::new();
+    for (index, folder) in folders.iter().enumerate() {
+        let var = format!("_BMS_CLEAN_{index}");
+        cmd.env(&var, folder);
+        removes.push_str(&format!(
+            "if exist \"!{var}!\" rmdir /s /q \"!{var}!\" 2>nul & "
+        ));
+        check.push_str(&format!("if exist \"!{var}!\" set _BMS_LEFT=1 & "));
+    }
+    let script = format!(
+        "for /L %i in (1,1,15) do (ping -n 2 127.0.0.1 >nul & {removes}set _BMS_LEFT= & {check}if not defined _BMS_LEFT exit /b 0)"
+    );
+    cmd.raw_arg(format!("/d /v:on /c \"{script}\""))
+        .creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
 /// Deletes the webview profile, and a temporary uninstall copy, once this process exits.
 fn remove_later(temp: &Path) {
     let mut folders = vec![temp.to_path_buf()];
@@ -237,7 +289,9 @@ fn remove_later(temp: &Path) {
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
     {
-        let in_temp = dir.starts_with(std::env::temp_dir());
+        let in_temp = dir
+            .parent()
+            .is_some_and(|p| ops::same_path(p, &std::env::temp_dir()));
         if in_temp
             && dir
                 .file_name()
@@ -246,14 +300,7 @@ fn remove_later(temp: &Path) {
             folders.push(dir);
         }
     }
-    let mut script = String::from("ping -n 4 127.0.0.1 >nul");
-    for folder in folders {
-        script.push_str(&format!(" & rmdir /s /q \"{}\"", folder.display()));
-    }
-    let _ = Command::new("cmd.exe")
-        .raw_arg(format!("/d /c \"{script}\""))
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+    let _ = cleanup_command(&folders).spawn();
 }
 
 #[derive(Serialize)]
@@ -414,9 +461,10 @@ async fn installer_uninstall(
     on_event: Channel<ops::Event>,
 ) -> Result<usize, Failure> {
     let _busy = Busy::take(&s.busy)?;
-    let folders = win::start_menu().and_then(|start| Ok((start, win::desktop()?)));
-    let (start, desk) =
-        folders.map_err(|e| Failure::new("shortcuts", "installer.folderMissing", e))?;
+    let start =
+        win::start_menu().map_err(|e| Failure::new("shortcuts", "installer.folderMissing", e))?;
+    // Desktop may be redirected or unavailable; never block uninstall if Start menu is valid.
+    let desk = win::desktop().ok();
     let (product, dir) = (s.product.clone(), s.target.clone());
     let data = if remove_data {
         s.data.clone()
@@ -428,7 +476,7 @@ async fn installer_uninstall(
             product: &product,
             dir: &dir,
             start_menu: &start,
-            desktop: &desk,
+            desktop: desk.as_deref(),
             data: &data,
             pace: PACE,
         };
@@ -465,6 +513,23 @@ mod tests {
     fn mode(args: &[&str], exe: &str) -> Option<Mode> {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         mode_for(&args, Path::new(exe))
+    }
+
+    #[test]
+    fn cleanup_command_passes_special_paths_via_env_without_shell_interpolation() {
+        let tricky = PathBuf::from(r"C:\Users\A & B^%OS%\AppData\Local\Temp\BraveModworks-setup-1");
+        let cmd = cleanup_command(std::slice::from_ref(&tricky));
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs
+            .iter()
+            .any(|(k, v)| *k == "_BMS_CLEAN_0" && *v == Some(tricky.as_os_str())));
+        let args: String = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(args.contains("!_BMS_CLEAN_0!"));
+        assert!(!args.contains("A & B"));
     }
 
     #[test]

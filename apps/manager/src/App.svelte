@@ -34,7 +34,7 @@
   const mq = (q: string) => window.matchMedia(q);
   let systemLight = $state(mq('(prefers-color-scheme: light)').matches);
   let systemReduce = $state(mq('(prefers-reduced-motion: reduce)').matches);
-  let narrow = $state(window.innerWidth < 960);
+  let mainEl = $state<HTMLElement | null>(null);
   $effect(() => {
     const a = mq('(prefers-color-scheme: light)'), b = mq('(prefers-reduced-motion: reduce)');
     const onA = (e: MediaQueryListEvent) => (systemLight = e.matches), onB = (e: MediaQueryListEvent) => (systemReduce = e.matches);
@@ -49,13 +49,17 @@
     root.classList.toggle('comfortable', app.prefs.density === 'comfortable');
     root.classList.toggle('reduce-motion', app.prefs.motion === 'always' || (app.prefs.motion === 'system' && systemReduce));
   });
-  const collapsed = $derived(app.on('sidebarCollapsed') || (app.on('autoCollapse') && narrow));
+  $effect(() => {
+    void app.route;
+    if (mainEl) mainEl.scrollTop = 0;
+  });
+  const collapsed = $derived(app.sidebarCollapsed);
 
   function onKey(e: KeyboardEvent) {
     if (!e.ctrlKey || setup.open) return;
     const k = e.key.toLowerCase();
     if (k === 'k') { e.preventDefault(); app.paletteOpen = !app.paletteOpen; }
-    if (k === 'b') { e.preventDefault(); app.setPref('sidebarCollapsed', String(!collapsed)); }
+    if (k === 'b') { e.preventDefault(); app.toggleSidebar(); }
     if (k === ',') { e.preventDefault(); app.go({ name: 'settings' }); }
   }
 
@@ -68,7 +72,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} onresize={() => (narrow = window.innerWidth < 960)} />
+<svelte:window onkeydown={onKey} onresize={() => app.setNarrow(window.innerWidth < 960)} />
 
 {#if setup.open}<Setup />{:else}
 <div class="flex h-full flex-col">
@@ -98,7 +102,7 @@
   {/if}
   <div class="flex min-h-0 flex-1">
     {#if app.route.name !== 'settings'}<Sidebar {collapsed} />{/if}
-    <main class="min-w-0 flex-1 overflow-auto bg-bg">
+    <main bind:this={mainEl} class="min-w-0 flex-1 overflow-auto bg-bg">
       {#if desktop && (app.route.name === 'discover' || app.route.name === 'mod')}<MarketplaceDiscover />
       {:else if app.route.name === 'discover'}<Discover />
       {:else if app.route.name === 'mod'}<ModDetails id={app.route.id} />

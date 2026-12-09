@@ -46,6 +46,8 @@ class App {
   #prefWrites: Promise<unknown> = Promise.resolve();
   busy = $state(false);
   paletteOpen = $state(false);
+  narrow = $state(typeof window !== 'undefined' && window.innerWidth < 960);
+  #narrowExpanded = $state(false);
   toast = $state<{ text: string; err: boolean } | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -56,7 +58,11 @@ class App {
   conflictReviewed = $state(false);
 
   async load() {
-    if (inTauri()) void this.#persistPreferences(async (current) => current);
+    if (!inTauri()) {
+      this.brave = [];
+      return;
+    }
+    void this.#persistPreferences(async (current) => current);
     try {
       this.store = await api.status();
       this.storeError = null;
@@ -66,7 +72,29 @@ class App {
       this.storeNeedsMigration = isStoreProblem(error) && error.requiresMigration;
     }
     try { this.brave = await api.detectBrave(); } catch { this.brave = []; }
-    if (inTauri()) await this.refreshRegular();
+    await this.refreshRegular();
+  }
+
+  setNarrow(isNarrow: boolean) {
+    if (this.narrow !== isNarrow) {
+      this.narrow = isNarrow;
+      this.#narrowExpanded = false;
+    }
+  }
+
+  get sidebarCollapsed() {
+    return this.on('sidebarCollapsed') || (this.on('autoCollapse') && this.narrow && !this.#narrowExpanded);
+  }
+
+  toggleSidebar() {
+    if (this.sidebarCollapsed) {
+      if (this.on('sidebarCollapsed')) this.setPref('sidebarCollapsed', 'false');
+      if (this.narrow && this.on('autoCollapse')) this.#narrowExpanded = true;
+    } else if (this.narrow && this.on('autoCollapse') && this.#narrowExpanded) {
+      this.#narrowExpanded = false;
+    } else {
+      this.setPref('sidebarCollapsed', 'true');
+    }
   }
 
   get regularBusy() { return this.regular.id !== null; }

@@ -118,16 +118,28 @@ fn read_range(
 fn map_rva(sections: &[u8], rva: u32, length: usize) -> Result<u64, ProbeError> {
     let mut found = None;
     for s in sections.as_chunks::<40>().0 {
+        let virtual_size = u32_at(s, 8) as u64;
         let va = u32_at(s, 12) as u64;
         let raw_size = u32_at(s, 16) as u64;
         let raw_start = u32_at(s, 20) as u64;
+        if raw_start == 0 || raw_size == 0 {
+            continue;
+        }
+        let mapped_size = if virtual_size > 0 {
+            raw_size.min(virtual_size)
+        } else {
+            raw_size
+        };
         let Some(delta) = (rva as u64).checked_sub(va) else {
             continue;
         };
-        if raw_size < length as u64 || delta > raw_size - length as u64 {
+        if mapped_size < length as u64 || delta > mapped_size - length as u64 {
             continue;
         }
-        if found.replace(raw_start + delta).is_some() {
+        let offset = raw_start
+            .checked_add(delta)
+            .ok_or(ProbeError::Invalid("image RVA offset overflow"))?;
+        if found.replace(offset).is_some() {
             return Err(ProbeError::Invalid("ambiguous image RVA"));
         }
     }

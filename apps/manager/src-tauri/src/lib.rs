@@ -330,7 +330,10 @@ async fn storage_usage(s: State<'_, Store>) -> Res<Usage> {
 async fn open_store_folder(s: State<'_, Store>) -> Res<()> {
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer.exe")
+        if s.dir.as_os_str().is_empty() || !s.dir.is_dir() {
+            return Err("The preview store folder is not available yet.".into());
+        }
+        std::process::Command::new(installer::win::system_exe("explorer.exe"))
             .arg(&s.dir)
             .spawn()
             .map(|_| ())
@@ -423,14 +426,41 @@ fn latest_build(app_dir: &Path) -> Option<String> {
         .map(|(_, n)| n)
 }
 
-/// Read-only detection from standard install folders. Never launches Brave or opens a profile.
-#[tauri::command]
-async fn detect_brave() -> Vec<BraveInstall> {
-    let roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .collect();
+fn brave_search_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for var in [
+        "ProgramW6432",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "LOCALAPPDATA",
+    ] {
+        let Some(raw) = std::env::var_os(var) else {
+            continue;
+        };
+        let path = PathBuf::from(raw);
+        if path.as_os_str().is_empty() {
+            continue;
+        }
+        let seen = roots.iter().any(|existing: &PathBuf| {
+            #[cfg(windows)]
+            {
+                existing
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&path.to_string_lossy())
+            }
+            #[cfg(not(windows))]
+            {
+                existing == &path
+            }
+        });
+        if !seen {
+            roots.push(path);
+        }
+    }
+    roots
+}
+
+fn detect_brave_in(roots: &[PathBuf]) -> Vec<BraveInstall> {
     [
         ("Release", "Brave-Browser"),
         ("Beta", "Brave-Browser-Beta"),
@@ -440,6 +470,9 @@ async fn detect_brave() -> Vec<BraveInstall> {
     .map(|(channel, folder)| {
         let found = roots.iter().find_map(|r| {
             let dir = r.join("BraveSoftware").join(folder).join("Application");
+            if !dir.join("brave.exe").is_file() {
+                return None;
+            }
             latest_build(&dir).map(|b| (dir, b))
         });
         BraveInstall {
@@ -449,6 +482,12 @@ async fn detect_brave() -> Vec<BraveInstall> {
         }
     })
     .collect()
+}
+
+/// Read-only detection from standard install folders. Never launches Brave or opens a profile.
+#[tauri::command]
+async fn detect_brave() -> Vec<BraveInstall> {
+    detect_brave_in(&brave_search_roots())
 }
 
 #[derive(Serialize)]
@@ -582,9 +621,53 @@ pub fn run() {
     if let Some(mode) = installer::mode() {
         return installer::run(mode, context);
     }
-    tauri::Builder::default()
+    #[cfg(windows)]
+    let _instance = {
+        let title = context
+            .config()
+            .app
+            .windows
+            .first()
+            .map(|w| w.title.as_str())
+            .unwrap_or("BraveModworks");
+        let mutex_name = format!("Local\\{}.manager", context.config().identifier);
+        match installer::win::SingleInstance::acquire_named(&mutex_name) {
+            Some(guard) => guard,
+            None => {
+                if !installer::win::focus_existing_window(title) {
+                    installer::win::message(title, "BraveModworks Manager is already running.");
+                }
+                return;
+            }
+        }
+    };
+    #[cfg(windows)]
+    if tauri::webview_version().is_err() {
+        installer::win::message(
+            "BraveModworks",
+            "BraveModworks Manager needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes.\n\n\
+             Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and open the manager again.",
+        );
+        return;
+    }
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(Some(monitor)) = window.current_monitor() {
+                    let scale = monitor.scale_factor();
+                    let work = monitor.work_area().size;
+                    let max_w = ((work.width as f64 / scale) - 24.0).max(800.0);
+                    let max_h = ((work.height as f64 / scale) - 24.0).max(480.0);
+                    if max_w < 1280.0 || max_h < 820.0 {
+                        let _ = window.set_size(tauri::LogicalSize::new(
+                            1280.0_f64.min(max_w),
+                            820.0_f64.min(max_h),
+                        ));
+                        let _ = window.center();
+                    }
+                }
+            }
             let dir = app
                 .path()
                 .app_data_dir()
@@ -672,8 +755,16 @@ pub fn run() {
             prompt::prompt_ready,
             prompt::prompt_answer,
         ])
-        .run(context)
-        .expect("error while running the BraveModworks manager");
+        .run(context);
+    if let Err(error) = result {
+        #[cfg(windows)]
+        installer::win::message(
+            "BraveModworks",
+            &format!("BraveModworks Manager couldn't start.\n\n{error}"),
+        );
+        #[cfg(not(windows))]
+        eprintln!("error while running the BraveModworks manager: {error}");
+    }
 }
 
 #[cfg(test)]
@@ -803,5 +894,35 @@ mod tests {
         assert_eq!(latest_build(&dir).as_deref(), Some("158.1.100.59"));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(latest_build(&dir), None);
+    }
+
+    #[test]
+    fn detect_brave_requires_brave_exe_and_falls_back_to_next_root() {
+        let root = scratch("detect-brave");
+        let ghost = root.join("program-files");
+        let ghost_app = ghost
+            .join("BraveSoftware")
+            .join("Brave-Browser")
+            .join("Application");
+        fs::create_dir_all(ghost_app.join("159.1.101.0")).unwrap();
+        // Leftover folder with no brave.exe must not shadow the real per-user install.
+        let local = root.join("local-app-data");
+        let real_app = local
+            .join("BraveSoftware")
+            .join("Brave-Browser")
+            .join("Application");
+        fs::create_dir_all(real_app.join("158.1.100.59")).unwrap();
+        fs::write(real_app.join("brave.exe"), b"MZ").unwrap();
+
+        let found = detect_brave_in(&[ghost, local]);
+        let release = found.iter().find(|i| i.channel == "Release").unwrap();
+        assert_eq!(release.build.as_deref(), Some("158.1.100.59"));
+        assert_eq!(
+            release.path.as_deref(),
+            Some(real_app.display().to_string().as_str())
+        );
+        let beta = found.iter().find(|i| i.channel == "Beta").unwrap();
+        assert!(beta.build.is_none() && beta.path.is_none());
+        fs::remove_dir_all(&root).unwrap();
     }
 }

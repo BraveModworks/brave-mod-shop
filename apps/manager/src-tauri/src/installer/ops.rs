@@ -150,7 +150,7 @@ impl Progress<'_> {
 /// new, empty or already holds this product. Returns a catalog message key.
 pub fn check_location(dir: &Path, exe: &str) -> Result<(), &'static str> {
     let local_disk = matches!(dir.components().next(), Some(Component::Prefix(p))
-        if matches!(p.kind(), std::path::Prefix::Disk(_)));
+        if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)));
     if !local_disk || !dir.is_absolute() || dir.parent().is_none() {
         return Err("installer.locationInvalid");
     }
@@ -174,7 +174,28 @@ pub fn check_location(dir: &Path, exe: &str) -> Result<(), &'static str> {
 }
 
 pub(super) fn is_sharing_violation(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(32 | 33))
+    matches!(error.raw_os_error(), Some(32 | 33 | 1224))
+}
+
+fn is_transient_lock(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Retries file moves/deletes briefly when Windows Defender or an indexer
+/// transiently holds a newly written executable open.
+fn retry_fs<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const DELAYS_MS: [u64; 7] = [25, 50, 100, 150, 250, 400, 500];
+    let mut attempt = 0;
+    loop {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(err) if is_transient_lock(&err) && attempt < DELAYS_MS.len() => {
+                thread::sleep(Duration::from_millis(DELAYS_MS[attempt]));
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 /// Probe the executable without modifying it. A sharing or lock violation
@@ -190,10 +211,9 @@ pub fn in_use(path: &Path) -> io::Result<bool> {
 
 pub fn same_path(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
-        p.to_string_lossy()
-            .trim_end_matches(['\\', '/'])
-            .replace('/', "\\")
-            .to_lowercase()
+        let raw = p.to_string_lossy().replace('/', "\\");
+        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        stripped.trim_end_matches('\\').to_lowercase()
     };
     norm(a) == norm(b)
 }
@@ -465,13 +485,13 @@ impl<S: System> Install<'_, S> {
         if target.exists() {
             let backup = self.staging.join("backup").join(rel);
             fs::create_dir_all(backup.parent().unwrap_or(&self.staging))?;
-            fs::rename(target, &backup)?;
+            retry_fs(|| fs::rename(target, &backup))?;
             self.undo.push(Undo::Restore {
                 backup,
                 target: target.to_path_buf(),
             });
         }
-        fs::rename(from, target)?;
+        retry_fs(|| fs::rename(from, target))?;
         self.undo.push(Undo::Remove(target.to_path_buf()));
         Ok(())
     }
@@ -506,10 +526,12 @@ impl<S: System> Install<'_, S> {
         while let Some(step) = self.undo.pop() {
             ok &= match step {
                 Undo::Remove(path) => {
-                    !matches!(fs::remove_file(&path), Err(e) if e.kind() != io::ErrorKind::NotFound)
+                    !matches!(retry_fs(|| fs::remove_file(&path)), Err(e) if e.kind() != io::ErrorKind::NotFound)
                 }
-                Undo::Restore { backup, target } => fs::rename(backup, target).is_ok(),
-                Undo::Write { path, bytes } => fs::write(path, bytes).is_ok(),
+                Undo::Restore { backup, target } => {
+                    retry_fs(|| fs::rename(&backup, &target)).is_ok()
+                }
+                Undo::Write { path, bytes } => retry_fs(|| fs::write(&path, &bytes)).is_ok(),
                 Undo::Entry(snapshot) => self.sys.restore(&self.req.product.name, snapshot).is_ok(),
             };
         }
@@ -549,7 +571,7 @@ pub struct UninstallRequest<'a> {
     pub product: &'a Product,
     pub dir: &'a Path,
     pub start_menu: &'a Path,
-    pub desktop: &'a Path,
+    pub desktop: Option<&'a Path>,
     /// The manager's data folders, removed only when the person asked for that.
     pub data: &'a [PathBuf],
     pub pace: Duration,
@@ -594,10 +616,11 @@ fn uninstall_steps<S: System>(sys: &S, req: &UninstallRequest, p: &mut Progress)
 
     p.start("shortcuts");
     let mut removed = 0;
-    for folder in [req.start_menu, req.desktop] {
+    for folder in std::iter::once(req.start_menu).chain(req.desktop) {
         let link = folder.join(link_name(product));
         if link.is_file() {
-            fs::remove_file(&link).map_err(fail("shortcuts", "installer.removeFailed"))?;
+            retry_fs(|| fs::remove_file(&link))
+                .map_err(fail("shortcuts", "installer.removeFailed"))?;
             removed += 1;
         }
     }
@@ -620,7 +643,7 @@ fn uninstall_steps<S: System>(sys: &S, req: &UninstallRequest, p: &mut Progress)
         if !path.starts_with(dir) || path.components().any(|c| c == Component::ParentDir) {
             continue;
         }
-        match fs::remove_file(&path) {
+        match retry_fs(|| fs::remove_file(&path)) {
             Ok(()) => remove_empty_dirs(path.parent().unwrap_or(dir), dir),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(Failure::new("files", "installer.removeFailed", e)),
@@ -891,7 +914,7 @@ mod tests {
             product: &product,
             dir: &dir,
             start_menu: &start,
-            desktop: &desk,
+            desktop: Some(&desk),
             data: &[],
             pace: Duration::ZERO,
         };
@@ -927,7 +950,7 @@ mod tests {
             product: &product,
             dir: &dir,
             start_menu: &start,
-            desktop: &desk,
+            desktop: Some(&desk),
             data: &[],
             pace: Duration::ZERO,
         };
@@ -980,9 +1003,66 @@ mod tests {
             Path::new("C:\\Apps\\BMW\\"),
             Path::new("c:/apps/bmw")
         ));
+        assert!(same_path(
+            Path::new(r"\\?\C:\Apps\BMW\"),
+            Path::new("c:/apps/bmw")
+        ));
         assert!(!same_path(
             Path::new("C:\\Apps\\BMW"),
             Path::new("C:\\Apps\\BMW2")
         ));
+    }
+
+    #[test]
+    fn check_location_accepts_verbatim_disk_paths() {
+        let s = Scratch::new("verbatim");
+        let exe = "BraveModworks Manager.exe";
+        let canonical = fs::canonicalize(s.path("start")).unwrap();
+        assert_eq!(check_location(&canonical, exe), Ok(()));
+    }
+
+    #[test]
+    fn uninstall_succeeds_without_a_desktop_folder() {
+        let s = Scratch::new("no-desktop");
+        let sys = Fake::default();
+        run_install(&sys, &s, false).0.unwrap();
+        let (product, dir, start) = (product(), s.path("app"), s.path("start"));
+        let req = UninstallRequest {
+            product: &product,
+            dir: &dir,
+            start_menu: &start,
+            desktop: None,
+            data: &[],
+            pace: Duration::ZERO,
+        };
+        assert_eq!(uninstall(&sys, &req, &mut |_| {}).unwrap(), 0);
+        assert!(!dir.exists());
+        assert!(!s.path("start/BraveModworks Manager.lnk").exists());
+        assert!(sys.entries.borrow().is_empty());
+    }
+
+    #[test]
+    fn retry_fs_recovers_from_transient_sharing_violations() {
+        let mut attempts = 0;
+        let value = retry_fs(|| {
+            attempts += 1;
+            if attempts < 3 {
+                Err(io::Error::from_raw_os_error(32))
+            } else {
+                Ok("ok")
+            }
+        })
+        .unwrap();
+        assert_eq!(value, "ok");
+        assert_eq!(attempts, 3);
+
+        let mut permanent_attempts = 0;
+        let err = retry_fs::<()>(|| {
+            permanent_attempts += 1;
+            Err(io::Error::new(io::ErrorKind::NotFound, "missing"))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(permanent_attempts, 1);
     }
 }

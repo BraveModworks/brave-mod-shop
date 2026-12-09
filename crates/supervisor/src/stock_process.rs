@@ -209,13 +209,23 @@ struct OwnedJob {
     disposable: bool,
 }
 impl OwnedJob {
+    #[cfg(any(test, feature = "isolated-tab-preview"))]
     fn spawn(exe: &Path, args: &[&OsStr], cwd: &Path) -> io::Result<Self> {
-        Self::spawn_with_policy(exe, args, cwd, true)
+        Self::spawn_with_policy(exe, args, cwd, true, |_| Ok(()))
+    }
+
+    fn spawn_verified(
+        exe: &Path,
+        args: &[&OsStr],
+        cwd: &Path,
+        before_resume: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        Self::spawn_with_policy(exe, args, cwd, true, before_resume)
     }
 
     #[cfg(feature = "regular-profile-preview")]
     fn spawn_retained(exe: &Path, args: &[&OsStr], cwd: &Path) -> io::Result<Self> {
-        Self::spawn_with_policy(exe, args, cwd, false)
+        Self::spawn_with_policy(exe, args, cwd, false, |_| Ok(()))
     }
 
     fn spawn_with_policy(
@@ -223,6 +233,7 @@ impl OwnedJob {
         args: &[&OsStr],
         cwd: &Path,
         disposable: bool,
+        before_resume: impl FnOnce(&Path) -> io::Result<()>,
     ) -> io::Result<Self> {
         let application = wide(exe.as_os_str())?;
         let working = wide(cwd.as_os_str())?;
@@ -300,12 +311,14 @@ impl OwnedJob {
         // On failure, dropping the private job also terminates the suspended child.
         let checked = (|| {
             owned.verify_owned()?;
-            if fs::canonicalize(process_image_path(owned.process.0)?)? != fs::canonicalize(exe)? {
+            let observed = process_image_path(owned.process.0)?;
+            if fs::canonicalize(&observed)? != fs::canonicalize(exe)? {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "unexpected root executable",
                 ));
             }
+            before_resume(&observed)?;
             Ok(())
         })();
         if let Err(error) = checked {
@@ -544,8 +557,13 @@ impl OwnedJob {
             }
         }
         let start = Instant::now();
-        // Job accounting can reach zero before the root process handle signals.
+        // Job accounting can reach zero before the root process handle signals,
+        // and an in-flight child spawn can land right after the first terminate.
         while self.active_processes()? != 0 || self.exit_code()?.is_none() {
+            if self.active_processes()? != 0 {
+                // SAFETY: terminates only this private job object.
+                let _ = unsafe { TerminateJobObject(self.job.0, 1) };
+            }
             if start.elapsed() >= timeout {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -556,6 +574,18 @@ impl OwnedJob {
         }
         Ok(())
     }
+}
+
+/// Chromium rejects `\\?\` verbatim prefixes in `--user-data-dir=` for normal
+/// paths; strip it whenever the standard Win32 path fits below `MAX_PATH`.
+fn strip_verbatim_for_chromium(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(stripped) = text.strip_prefix(r"\\?\") {
+        if !stripped.starts_with("UNC\\") && stripped.len() < 248 {
+            return PathBuf::from(stripped);
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Stock-only smoke session. The host selects an audited copied executable
@@ -589,7 +619,12 @@ impl StockSession {
         Self::launch(exe, profile_root, StockRunMode::Observe)
     }
 
-    fn launch(exe: &Path, profile_root: &Path, mode: StockRunMode) -> io::Result<Self> {
+    fn launch_with_check(
+        exe: &Path,
+        profile_root: &Path,
+        mode: StockRunMode,
+        before_resume: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
         let invalid = |e: crate::StateError| io::Error::new(io::ErrorKind::InvalidInput, e);
         let parent = exe.parent().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "missing application directory")
@@ -612,8 +647,9 @@ impl StockSession {
             .prefix("bms-stock-")
             .tempdir_in(profile_root)?
             .keep();
+        let profile_for_flag = strip_verbatim_for_chromium(&profile);
         let mut profile_arg = std::ffi::OsString::from("--user-data-dir=");
-        profile_arg.push(&profile);
+        profile_arg.push(&profile_for_flag);
         let mut args = vec![
             &profile_arg,
             OsStr::new("--no-first-run"),
@@ -629,8 +665,12 @@ impl StockSession {
             }
             args.push(OsStr::new("about:blank"));
         }
-        let job = OwnedJob::spawn(exe, &args, parent)?;
+        let job = OwnedJob::spawn_verified(exe, &args, parent, before_resume)?;
         Ok(Self { job, profile })
+    }
+
+    fn launch(exe: &Path, profile_root: &Path, mode: StockRunMode) -> io::Result<Self> {
+        Self::launch_with_check(exe, profile_root, mode, |_| Ok(()))
     }
 
     pub fn profile(&self) -> &Path {
@@ -668,10 +708,11 @@ impl<'a> CheckedStockSession<'a> {
         mode: StockRunMode,
     ) -> io::Result<Self> {
         images.verify_exe(exe)?;
-        let session = StockSession::launch(exe, profile_root, mode)?;
-        // A one-shot process may exit before this post-launch check; fail closed.
-        session.job.verify_owned()?;
-        images.verify_exe(&process_image_path(session.job.process.0)?)?;
+        // Verify the suspended root's pinned file identity before ResumeThread so
+        // fast-exiting one-shot modes (e.g., Complete) cannot race post-resume checks.
+        let session = StockSession::launch_with_check(exe, profile_root, mode, |observed| {
+            images.verify_exe(observed)
+        })?;
         Ok(Self {
             session,
             images,

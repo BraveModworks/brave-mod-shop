@@ -41,7 +41,22 @@ mod windows {
     struct Enumeration {
         names: BTreeSet<String>,
         callbacks: usize,
-        overflow: bool,
+    }
+
+    fn record_family(state: &mut Enumeration, name: Option<String>) -> bool {
+        state.callbacks += 1;
+        if state.callbacks > MAX_CALLBACKS {
+            return false;
+        }
+        if let Some(name) = name {
+            if !name.starts_with('@') {
+                if state.names.len() >= MAX_FONT_FAMILIES && !state.names.contains(&name) {
+                    return false;
+                }
+                state.names.insert(name);
+            }
+        }
+        state.names.len() < MAX_FONT_FAMILIES
     }
 
     unsafe extern "system" fn collect(
@@ -57,26 +72,13 @@ mod windows {
         }) else {
             return 0;
         };
-        state.callbacks += 1;
-        if state.callbacks > MAX_CALLBACKS {
-            state.overflow = true;
-            return 0;
-        }
         let end = font
             .lfFaceName
             .iter()
             .position(|&unit| unit == 0)
             .unwrap_or(font.lfFaceName.len());
-        if let Ok(name) = String::from_utf16(&font.lfFaceName[..end]) {
-            if !name.starts_with('@') {
-                state.names.insert(name);
-            }
-        }
-        if state.names.len() > MAX_FONT_FAMILIES {
-            state.overflow = true;
-            return 0;
-        }
-        1
+        let name = String::from_utf16(&font.lfFaceName[..end]).ok();
+        i32::from(record_family(state, name))
     }
 
     pub(super) fn enumerate() -> FontInventory {
@@ -101,11 +103,20 @@ mod windows {
             );
             ReleaseDC(null_mut(), dc);
         }
-        if state.overflow {
-            FontInventory::default()
-        } else {
-            FontInventory::from_host(state.names)
+        FontInventory::from_host(state.names.into_iter().take(MAX_FONT_FAMILIES))
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_bounded_enumeration() {
+        let mut state = Enumeration::default();
+        for i in 0..=(MAX_FONT_FAMILIES + 25) {
+            if !record_family(&mut state, Some(format!("Font {i:04}"))) {
+                break;
+            }
         }
+        assert_eq!(state.names.len(), MAX_FONT_FAMILIES);
+        let inventory = FontInventory::from_host(state.names.into_iter().take(MAX_FONT_FAMILIES));
+        assert_eq!(inventory.names().count(), MAX_FONT_FAMILIES);
     }
 }
 
@@ -117,6 +128,12 @@ mod tests {
     #[test]
     fn no_inventory_for_a_form_without_font_fields() {
         assert!(for_schema(&json!({"groups":[{"fields":[{"type":"text"}]}]})).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn large_font_libraries_cap_instead_of_returning_empty() {
+        windows::test_bounded_enumeration();
     }
 
     #[cfg(windows)]

@@ -202,6 +202,17 @@ impl TrustCache {
         Ok((self.summary()?, self.state.catalog.as_ref()))
     }
 
+    /// Read the verified cached `root.json` bytes once initialized (revision > 1),
+    /// or `None` on an uninitialized cache so callers fall back to the out-of-band pin.
+    pub fn cached_root_bytes(&self) -> Result<Option<Vec<u8>>> {
+        self.verify_current()?;
+        if self.state.revision <= 1 {
+            return Ok(None);
+        }
+        let path = self.root.join(METADATA_DIR).join("root.json");
+        read_bounded(&path, inventory::MAX_FILE_BYTES).map(Some)
+    }
+
     /// Publish and flush an interruption marker before the non-atomic
     /// verifier datastore can be touched.
     pub fn begin_refresh(&mut self) -> Result<Refresh<'_>> {
@@ -234,8 +245,12 @@ impl Refresh<'_> {
     }
 
     fn finish(&mut self) -> Result<()> {
-        fs::remove_file(self.cache.root.join(PENDING))
-            .map_err(|_| fail("cannot clear trust refresh marker"))?;
+        let pending = self.cache.root.join(PENDING);
+        #[cfg(windows)]
+        let removed = crate::windows_snapshot::remove_file_with_retry(&pending);
+        #[cfg(not(windows))]
+        let removed = fs::remove_file(&pending);
+        removed.map_err(|_| fail("cannot clear trust refresh marker"))?;
         sync_directory(&self.cache.root)?;
         self.cache.faulted = false;
         Ok(())

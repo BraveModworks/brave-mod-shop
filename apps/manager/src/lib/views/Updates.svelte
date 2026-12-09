@@ -91,7 +91,7 @@
             <p class="text-[12px] text-text-3">{tr('palette.by', { name: app.mod(d.id)?.authors[0].name ?? '' })} · {d.size}</p>
           </div>
           {#if dState === 'idle'}
-            <Button size="sm" variant="ghost" onclick={() => (skipped = true)}>{tr('updates.skip')}</Button>
+            <Button size="sm" variant="outline" onclick={() => (skipped = true)}>{tr('updates.skip')}</Button>
             <Button size="sm" variant="outline" onclick={() => { agree = false; dialog = true; }}>{tr('updates.anywayAction')}</Button>
           {:else if dState === 'busy'}<span class="flex items-center gap-1 text-[12.5px]"><LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />{tr('common.updating')}</span>
           {:else if dState === 'done'}<span class="text-[12.5px] text-warn">{tr('updates.untestedUpdated')}</span>
@@ -153,7 +153,7 @@
     <p class="text-[12.5px] text-text-2">{tr('updates.backedUp', { version: d.from })}</p>
     <label class="flex items-start gap-2 text-[12.5px]"><input type="checkbox" bind:checked={agree} class="mt-0.5 accent-[var(--accent)]" />{tr('updates.acceptRisk')}</label>
     <Dialog.Footer>
-      <Button variant="ghost" onclick={() => (dialog = false)}>{tr('updates.keepVersion', { version: d.from })}</Button>
+      <Button variant="outline" onclick={() => (dialog = false)}>{tr('updates.keepVersion', { version: d.from })}</Button>
       <Button disabled={!agree} onclick={() => { dialog = false; app.sampleUpdate(d.id); }}>{tr('updates.anyway')}</Button>
     </Dialog.Footer>
   </Dialog.Content>

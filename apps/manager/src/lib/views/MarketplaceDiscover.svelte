@@ -76,7 +76,7 @@
     </Button>
   </header>
 
-  <div class="rounded-lg border border-line bg-raised p-4">
+  <div class="rounded-lg border border-line bg-sunken/70 p-4">
     <p class="font-medium">{tr('marketplace.readOnly')}</p>
     <p class="mt-1 max-w-[75ch] text-text-2">{tr('marketplace.trustNotice')}</p>
     <p class="mt-2 max-w-[75ch] text-text-2">{tr('marketplace.nativeModWarning')}</p>
@@ -105,7 +105,7 @@
     {#if visible.length > 0}
       <ul class="flex flex-col divide-y divide-line overflow-hidden rounded-lg border border-line bg-raised">
         {#each visible as listing (listing.id)}
-          <li class="min-w-0 p-4">
+          <li class="min-w-0 p-4 transition-colors duration-[var(--dur-fast)] hover:bg-hover/50">
             <div class="flex flex-wrap items-baseline justify-between gap-2">
               <h3 class="min-w-0 break-words font-semibold">
                 <button id="listing-{listing.id}" class="text-left text-accent-text hover:underline"

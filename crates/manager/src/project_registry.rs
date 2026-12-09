@@ -73,7 +73,12 @@ fn write(root: &Path, registry: &Registry, initial: bool) -> Result<()> {
             .map_err(|_| fail("cannot initialize project registry"))?;
     } else {
         regular_file(&target)?;
-        fs::rename(&pending.0, &target).map_err(|_| fail("cannot commit project registry"))?;
+        let result = fs::rename(&pending.0, &target);
+        #[cfg(windows)]
+        crate::windows_snapshot::finish_replace(root, &pending.0, &target, result)
+            .map_err(|_| fail("cannot commit project registry"))?;
+        #[cfg(not(windows))]
+        result.map_err(|_| fail("cannot commit project registry"))?;
     }
     sync_directory(root)
 }

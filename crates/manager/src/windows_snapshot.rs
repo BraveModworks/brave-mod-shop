@@ -1,9 +1,22 @@
 use crate::{fail, regular_directory, regular_file, Result};
-use std::{fs, io, path::Path, thread, time::Duration};
+use std::{
+    fs::{self, File, OpenOptions},
+    io,
+    path::Path,
+    thread,
+    time::Duration,
+};
 
 const ERROR_ACCESS_DENIED: i32 = 5;
 const ERROR_SHARING_VIOLATION: i32 = 32;
 const RETRY_DELAYS_MS: [u64; 10] = [10, 20, 40, 80, 100, 150, 200, 300, 400, 600];
+
+fn is_transient_sharing_error(err: &io::Error) -> bool {
+    matches!(
+        err.raw_os_error(),
+        Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+    )
+}
 
 pub(super) fn finish_replace(
     root: &Path,
@@ -14,11 +27,11 @@ pub(super) fn finish_replace(
     // A Windows reader that omits delete sharing can block an atomic rename
     // with either code. Retry with up to 1.9 seconds of scheduled backoff.
     for delay in RETRY_DELAYS_MS {
-        let error_code = result.as_ref().err().and_then(io::Error::raw_os_error);
-        if !matches!(
-            error_code,
-            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
-        ) {
+        if !result
+            .as_ref()
+            .err()
+            .is_some_and(is_transient_sharing_error)
+        {
             break;
         }
         thread::sleep(Duration::from_millis(delay));
@@ -28,6 +41,38 @@ pub(super) fn finish_replace(
         result = fs::rename(staged, target);
     }
     result.map_err(|_| fail("cannot commit store snapshot"))
+}
+
+pub(super) fn open_for_sync(path: &Path) -> io::Result<File> {
+    let mut result = OpenOptions::new().read(true).write(true).open(path);
+    for delay in RETRY_DELAYS_MS {
+        if !result
+            .as_ref()
+            .err()
+            .is_some_and(is_transient_sharing_error)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(delay));
+        result = OpenOptions::new().read(true).write(true).open(path);
+    }
+    result
+}
+
+pub(super) fn remove_file_with_retry(path: &Path) -> io::Result<()> {
+    let mut result = fs::remove_file(path);
+    for delay in RETRY_DELAYS_MS {
+        if !result
+            .as_ref()
+            .err()
+            .is_some_and(is_transient_sharing_error)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(delay));
+        result = fs::remove_file(path);
+    }
+    result
 }
 
 #[cfg(test)]

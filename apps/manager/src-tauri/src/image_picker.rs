@@ -1,11 +1,9 @@
 //! Native, user-operated image picker; no source paths or bytes are accepted
 //! through IPC. The manager verifies the exact bundle and revision again.
 use super::{status, with, Res, Status, Store};
-use std::{
-    fs::{self, OpenOptions},
-    io::Read,
-    path::Path,
-};
+#[cfg(any(not(windows), test))]
+use std::fs;
+use std::{io::Read, path::Path};
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 
@@ -14,35 +12,10 @@ fn read_selected_image(path: &Path, limit: usize) -> Res<Vec<u8>> {
         return Err("Choose a local image file.".into());
     }
     #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        if !matches!(path.components().next(), Some(Component::Prefix(prefix))
-            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-        {
-            return Err("Choose a local image file.".into());
-        }
-    }
-    let metadata = fs::symlink_metadata(path).map_err(|_| "Cannot read selected image.")?;
-    if !regular(&metadata) || metadata.len() > limit as u64 {
-        return Err("Choose a regular image file within the size limit.".into());
-    }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options
-        .open(path)
-        .map_err(|_| "Cannot open selected image.")?;
-    let metadata = file
-        .metadata()
-        .map_err(|_| "Cannot inspect selected image.")?;
-    if !regular(&metadata) || metadata.len() > limit as u64 {
-        return Err("Choose a regular image file within the size limit.".into());
-    }
+    let file = win_file::open_regular(path, limit)?;
+    #[cfg(not(windows))]
+    let file = open_regular_unix(path, limit)?;
+
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
@@ -53,16 +26,145 @@ fn read_selected_image(path: &Path, limit: usize) -> Res<Vec<u8>> {
     Ok(bytes)
 }
 
-fn regular(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return false;
-        }
+#[cfg(not(windows))]
+fn open_regular_unix(path: &Path, limit: usize) -> Res<fs::File> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| "Cannot read selected image.")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > limit as u64 {
+        return Err("Choose a regular image file within the size limit.".into());
     }
-    metadata.is_file() && !metadata.file_type().is_symlink()
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .open(path)
+        .map_err(|_| "Cannot open selected image.")?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Cannot inspect selected image.")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > limit as u64 {
+        return Err("Choose a regular image file within the size limit.".into());
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+mod win_file {
+    use super::Res;
+    use std::{
+        fs::{self, OpenOptions},
+        mem::{size_of, zeroed},
+        os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+        path::{Component, Path, Prefix},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
+    };
+
+    const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
+    const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
+
+    #[derive(PartialEq, Eq)]
+    enum FileId {
+        Extended { volume: u64, id: [u8; 16] },
+        Legacy { volume: u32, high: u32, low: u32 },
+    }
+
+    fn is_redirect_tag(tag: u32) -> bool {
+        tag == 0 || (tag & REPARSE_TAG_NAME_SURROGATE) != 0 || tag == IO_REPARSE_TAG_APPEXECLINK
+    }
+
+    fn attr_tag(file: &fs::File) -> Option<FILE_ATTRIBUTE_TAG_INFO> {
+        let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { zeroed() };
+        // SAFETY: info is a valid FILE_ATTRIBUTE_TAG_INFO buffer for this live handle.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileAttributeTagInfo,
+                &mut info as *mut _ as *mut _,
+                size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        };
+        (ok != 0).then_some(info)
+    }
+
+    fn file_id(file: &fs::File) -> Option<FileId> {
+        let mut ext: FILE_ID_INFO = unsafe { zeroed() };
+        // SAFETY: ext is a valid FILE_ID_INFO buffer for this live handle.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileIdInfo,
+                &mut ext as *mut _ as *mut _,
+                size_of::<FILE_ID_INFO>() as u32,
+            )
+        };
+        if ok != 0 {
+            return Some(FileId::Extended {
+                volume: ext.VolumeSerialNumber,
+                id: ext.FileId.Identifier,
+            });
+        }
+        let mut legacy: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
+        // SAFETY: legacy is a valid BY_HANDLE_FILE_INFORMATION buffer for this live handle.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut legacy) };
+        (ok != 0).then_some(FileId::Legacy {
+            volume: legacy.dwVolumeSerialNumber,
+            high: legacy.nFileIndexHigh,
+            low: legacy.nFileIndexLow,
+        })
+    }
+
+    /// Opens a local regular file without following symlinks/junctions, while
+    /// still allowing transparent Windows storage filters (OneDrive Cloud Files,
+    /// Compact OS WOF, NTFS deduplication).
+    pub(super) fn open_regular(path: &Path, limit: usize) -> Res<fs::File> {
+        if !matches!(path.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        {
+            return Err("Choose a local image file.".into());
+        }
+        let raw = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(|_| "Cannot open selected image.")?;
+        let tag = attr_tag(&raw).ok_or("Cannot inspect selected image.")?;
+        if tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            return Err("Choose a regular image file within the size limit.".into());
+        }
+        let is_reparse = tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        if is_reparse && is_redirect_tag(tag.ReparseTag) {
+            return Err("Choose a regular image file within the size limit.".into());
+        }
+        let meta = raw
+            .metadata()
+            .map_err(|_| "Cannot inspect selected image.")?;
+        if !meta.is_file() || meta.len() > limit as u64 {
+            return Err("Choose a regular image file within the size limit.".into());
+        }
+        if !is_reparse {
+            return Ok(raw);
+        }
+        // Transparent filter reparse point (e.g. OneDrive placeholder or WOF):
+        // re-open normally so the filter can hydrate/decompress, and confirm via
+        // FileId while `raw` stays open that the path was not swapped to a link.
+        let expected_id = file_id(&raw).ok_or("Cannot inspect selected image.")?;
+        let hydrated = OpenOptions::new()
+            .read(true)
+            .open(path)
+            .map_err(|_| "Cannot open selected image.")?;
+        let hydrated_id = file_id(&hydrated).ok_or("Cannot inspect selected image.")?;
+        if hydrated_id != expected_id {
+            return Err("Choose a regular image file within the size limit.".into());
+        }
+        let hydrated_meta = hydrated
+            .metadata()
+            .map_err(|_| "Cannot inspect selected image.")?;
+        if !hydrated_meta.is_file() || hydrated_meta.len() > limit as u64 {
+            return Err("Choose a regular image file within the size limit.".into());
+        }
+        Ok(hydrated)
+    }
 }
 
 #[tauri::command]

@@ -104,31 +104,31 @@
 {/snippet}
 
 <div class="flex h-full min-h-0">
-  <nav aria-label={tr('nav.settings')} class="flex w-[250px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-line bg-sunken p-2">
+  <nav aria-label={tr('nav.settings')} class="flex w-[250px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-line bg-sunken p-2 pb-3">
     <button onclick={() => app.go({ name: 'discover' })} class="mb-1 flex h-8 items-center gap-2 rounded-sm px-2 text-[13px] text-text-2 hover:bg-hover hover:text-text"><ArrowLeft class="size-4" aria-hidden="true" />{tr('settings.back')}</button>
-    <label class="mb-2 flex h-8 items-center gap-2 rounded-sm border border-line-2 bg-bg px-2 text-text-3 focus-within:border-accent-text">
+    <label class="mb-1.5 flex h-8 items-center gap-2 rounded-sm border border-line-2 bg-bg px-2 text-text-3 focus-within:border-accent-text">
       <Search class="size-3.5" aria-hidden="true" />
       <input bind:this={search} type="search" bind:value={q} placeholder={tr('settings.search')} aria-label={tr('settings.search')} class="min-w-0 flex-1 bg-transparent text-[13px] text-text outline-none placeholder:text-text-3" />
       <kbd class="mono rounded-xs border border-line-2 px-1 text-[10.5px]">Ctrl F</kbd>
     </label>
     {#each NAV as [group, items] (group)}
-      <p class="px-2 pt-2 pb-1 text-[11.5px] font-medium text-text-3">{tr(group)}</p>
+      <p class="px-2 pt-2 pb-0.5 text-[11px] font-medium text-text-3">{tr(group)}</p>
       {#each items as [id, Icon] (id)}
         {@const label = localizedPage(id)[1]}
         {@const badge = id === 'brave' ? (app.releaseBrave?.short ?? '') : id === 'storage' && usage ? bytes(usage.bytes) : id === 'conflicts' && conflict && !app.conflictReviewed ? '1' : ''}
         <button onclick={() => app.go({ name: 'settings', page: id })} aria-current={page === id && !q ? 'page' : undefined} title={label}
-          class="flex min-h-8 w-full items-center gap-2.5 rounded-sm px-2 py-1 text-left text-[13px] {page === id && !q ? 'bg-active text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
-          <Icon class="size-4 shrink-0" aria-hidden="true" /><span class="min-w-0 flex-1">{label}</span>
+          class="flex min-h-7 w-full items-center gap-2.5 rounded-sm px-2 py-1 text-left text-[13px] transition-colors duration-[var(--dur-fast)] {page === id && !q ? 'bg-active font-medium text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
+          <Icon class="size-4 shrink-0" aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{label}</span>
           {#if badge}<span class="mono rounded-xs px-1 text-[11px] {id === 'conflicts' ? 'bg-warn-soft text-warn' : 'text-text-3'}">{badge}</span>{/if}
         </button>
       {/each}
     {/each}
-    <div class="pt-2"></div>
+    <div class="pt-1.5"></div>
     <button onclick={() => app.go({ name: 'settings', page: 'about' })} aria-current={page === 'about' && !q ? 'page' : undefined}
-      class="flex h-8 w-full items-center gap-2.5 rounded-sm px-2 text-left text-[13px] {page === 'about' && !q ? 'bg-active text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
+      class="flex min-h-7 w-full items-center gap-2.5 rounded-sm px-2 py-1 text-left text-[13px] transition-colors duration-[var(--dur-fast)] {page === 'about' && !q ? 'bg-active font-medium text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
       <Info class="size-4 shrink-0" aria-hidden="true" /><span class="flex-1">{tr('settings.about')}</span><span class="mono text-[11px] text-text-3">0.1.0</span>
     </button>
-    <p class="mt-auto px-2 pt-4 text-[11.5px] text-text-3">{tr('settings.modSettingsHint')}</p>
+    <p class="mt-auto px-2 pt-3 text-[11.5px] leading-4 text-text-3">{tr('settings.modSettingsHint')}</p>
   </nav>
 
   <section class="min-w-0 flex-1 overflow-auto">
@@ -154,7 +154,7 @@
             <h1 class="text-[20px] leading-7 font-semibold">{pageInfo[1]}</h1>
             <p class="text-text-2">{pageInfo[2]}</p>
           </div>
-          {#if modified}<Button variant="ghost" size="sm" onclick={() => app.resetPrefs(PAGE_KEYS[page])}>{tr('settings.resetPage')}</Button>{/if}
+          {#if modified}<Button variant="outline" size="sm" onclick={() => app.resetPrefs(PAGE_KEYS[page])}>{tr('settings.resetPage')}</Button>{/if}
           {#if PAGE_KEYS[page]}<span class="text-[12px] text-text-3">{page === 'appearance' || page === 'updates' ? tr('settings.savedManager') : tr('settings.savedLocal')}</span>{/if}
         </header>
 
@@ -164,9 +164,24 @@
               <p class="text-[12px] text-text-3">{app.prefs.theme === 'system' ? tr('appearance.followTheme') : tr('appearance.thisPC')}</p>
               <div id="row-theme" role="radiogroup" aria-label={tr('appearance.theme')} class="grid grid-cols-3 gap-3 rounded-md transition-colors duration-500 {flash === 'theme' ? 'bg-accent-soft' : ''}">
                 {#each THEMES as [v, l, a, b] (v)}
-                  <button role="radio" aria-checked={app.prefs.theme === v} onclick={() => app.setPref('theme', v)} class="flex flex-col gap-2 rounded-md border-2 p-2 text-left {app.prefs.theme === v ? 'border-accent-text' : 'border-line hover:border-line-2'}">
-                    <span class="flex h-14 overflow-hidden rounded-sm border border-line" aria-hidden="true"><span class="flex-1" style="background: {a}"></span><span class="flex-1" style="background: {b}"></span></span>
-                    <span class="text-[12.5px]">{l}</span>
+                  {@const selected = app.prefs.theme === v}
+                  <button role="radio" aria-checked={selected} onclick={() => app.setPref('theme', v)} class="flex flex-col gap-2 rounded-md border-2 p-2 text-left transition-colors duration-[var(--dur-fast)] {selected ? 'border-accent-text bg-accent-soft/20' : 'border-line hover:border-line-2'}">
+                    <span class="relative flex h-16 overflow-hidden rounded-sm border border-line" aria-hidden="true">
+                      <span class="relative flex-1 overflow-hidden p-1.5" style="background: {a}">
+                        <span class="block h-1.5 w-3/4 rounded-full" style="background: {a === '#F7F8FA' ? '#CBD0D7' : '#2D323A'}"></span>
+                        <span class="mt-1.5 block h-5 rounded-[3px] border" style="background: {a === '#F7F8FA' ? '#FFFFFF' : '#1F2329'}; border-color: {a === '#F7F8FA' ? '#E1E4E9' : '#2A2E35'}"></span>
+                        <span class="mt-1.5 block h-1.5 w-1/2 rounded-full bg-[var(--accent)]"></span>
+                      </span>
+                      <span class="relative flex-1 overflow-hidden border-l p-1.5" style="background: {b}; border-color: {v === 'system' ? 'rgba(128,128,128,0.25)' : 'transparent'}">
+                        <span class="block h-1.5 w-2/3 rounded-full" style="background: {b === '#F7F8FA' ? '#CBD0D7' : '#2D323A'}"></span>
+                        <span class="mt-1.5 block h-5 rounded-[3px] border" style="background: {b === '#F7F8FA' ? '#FFFFFF' : '#1F2329'}; border-color: {b === '#F7F8FA' ? '#E1E4E9' : '#2A2E35'}"></span>
+                        <span class="mt-1.5 block h-1.5 w-2/5 rounded-full" style="background: {b === '#F7F8FA' ? '#E1E4E9' : '#3A3F48'}"></span>
+                      </span>
+                    </span>
+                    <span class="flex items-center justify-between text-[12.5px] {selected ? 'font-medium text-text' : 'text-text-2'}">
+                      <span>{l}</span>
+                      {#if selected}<CircleCheck class="size-3.5 text-accent-text" aria-hidden="true" />{/if}
+                    </span>
                   </button>
                 {/each}
               </div>
@@ -175,9 +190,9 @@
           {@render card(tr('appearance.theme'), themeBody)}
           {#snippet layoutBody()}
             <Row id="density" label={tr('appearance.density')} hint={tr('appearance.densityHint')} flash={flash === 'density'}>
-              <div role="radiogroup" aria-label={tr('appearance.density')} class="flex rounded-sm bg-sunken p-0.5">
+              <div role="radiogroup" aria-label={tr('appearance.density')} class="flex rounded-sm border border-line bg-sunken p-0.5">
                 {#each [['compact', tr('appearance.compact')], ['comfortable', tr('appearance.comfortable')]] as [v, l] (v)}
-                  <button role="radio" aria-checked={app.prefs.density === v} onclick={() => app.setPref('density', v)} class="h-7 rounded-xs px-3 text-[12.5px] {app.prefs.density === v ? 'bg-active font-medium text-text ring-1 ring-line-2' : 'text-text-2 hover:text-text'}">{l}</button>
+                  <button role="radio" aria-checked={app.prefs.density === v} onclick={() => app.setPref('density', v)} class="h-7 rounded-xs px-3 text-[12.5px] transition-colors duration-[var(--dur-fast)] {app.prefs.density === v ? 'bg-raised font-medium text-text shadow-xs ring-1 ring-line-2' : 'text-text-2 hover:text-text'}">{l}</button>
                 {/each}
               </div>
             </Row>
@@ -302,9 +317,11 @@
 
         {:else if page === 'diagnostics'}
           {#snippet diagnosticsBody()}
-            <Row id="store" label={tr('settings.previewStore')} hint={app.storeError ?? (app.store ? tr('settings.storeStatus', { revision: app.store.revision, count: app.store.previews.length }) : tr('settings.checking'))} flash={flash === 'store'}>
+            <Row id="store" label={tr('settings.previewStore')} hint={app.storeError ?? (!inTauri() ? tr('settings.notAvailable') : app.store ? tr('settings.storeStatus', { revision: app.store.revision, count: app.store.previews.length }) : tr('settings.checking'))} flash={flash === 'store'}>
               {#if app.storeError}
                 <span class="flex items-center gap-1 text-[12.5px] text-err"><TriangleAlert class="size-3.5" aria-hidden="true" />{tr('settings.unavailable')}</span>
+              {:else if !inTauri()}
+                <span class="text-[12.5px] text-text-3">{tr('settings.notAvailable')}</span>
               {:else if app.store}
                 <span class="flex items-center gap-1 text-[12.5px] text-ok"><CircleCheck class="size-3.5" aria-hidden="true" />OK</span>
               {/if}
@@ -345,7 +362,7 @@
             </p>
             <div class="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" disabled={inTauri() && desktopUpdate.busy} onclick={() => inTauri() ? desktopUpdate.check() : appUpdate.check()}><RefreshCw aria-hidden="true" />{tr('settings.checkUpdates')}</Button>
-              <Button size="sm" variant="ghost" onclick={() => setup.restart()}>{tr('settings.runSetup')}</Button>
+              <Button size="sm" variant="outline" onclick={() => setup.restart()}>{tr('settings.runSetup')}</Button>
             </div>
             <p class="text-text-2">{tr('settings.independent')}</p>
             <dl class="grid grid-cols-[120px_1fr] gap-y-1 text-[12.5px]">

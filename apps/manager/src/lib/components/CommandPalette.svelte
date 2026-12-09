@@ -20,7 +20,7 @@
     { group: 'commands', label: tr('palette.openStudio'), hint: '', run: () => app.go({ name: 'studio' }) },
     { group: 'commands', label: tr('palette.openSettings'), hint: 'Ctrl ,', run: () => app.go({ name: 'settings' }) },
     { group: 'commands', label: tr('palette.import'), hint: tr('nav.installed'), run: () => { app.go({ name: 'installed' }); app.run(() => api.importPreview(), tr('palette.imported')); } },
-    { group: 'commands', label: tr('palette.toggleSidebar'), hint: 'Ctrl B', run: () => { app.setPref('sidebarCollapsed', String(!app.on('sidebarCollapsed'))); app.paletteOpen = false; } },
+    { group: 'commands', label: tr('palette.toggleSidebar'), hint: 'Ctrl B', run: () => { app.toggleSidebar(); app.paletteOpen = false; } },
     { group: 'commands', label: tr('palette.darkTheme'), hint: '', run: () => { app.setPref('theme', 'dark'); app.paletteOpen = false; } },
     { group: 'commands', label: tr('palette.lightTheme'), hint: '', run: () => { app.setPref('theme', 'light'); app.paletteOpen = false; } },
     { group: 'commands', label: tr('palette.safeMode'), hint: tr('palette.stopPreviews'), run: () => { app.paletteOpen = false; app.run(() => api.setSafeMode(true), tr('nav.safeModeOn')); } }
