@@ -88,7 +88,7 @@
   <section aria-labelledby="check-h" class="flex flex-col gap-3 rounded-lg border border-line bg-raised p-4">
     <h2 id="check-h" class="text-[15px] font-semibold">{tr('studio.checkBundle')}</h2>
     <p class="text-text-2">{tr('studio.checkHelp')}</p>
-    <pre class="mono overflow-x-auto rounded-md bg-sunken p-3 text-[12px]">cargo run --locked --manifest-path sdk/Cargo.toml -- pack sdk/examples/compact-layout compact-layout.bmsdev</pre>
+    <pre class="mono select-all overflow-x-auto rounded-md border border-line bg-sunken p-3 text-[12px]">cargo run --locked --manifest-path sdk/Cargo.toml -- pack sdk/examples/compact-layout compact-layout.bmsdev</pre>
     <div class="flex flex-wrap gap-2">
       <Button onclick={check} disabled={checking}><FileSearch aria-hidden="true" />{tr('studio.chooseBundle')}</Button>
       <Button variant="outline" onclick={() => app.go({ name: 'installed' })}>{tr('studio.importInstalled')}</Button>
@@ -115,7 +115,7 @@
     <h2 id="tpl-h" class="mb-2 text-[13px] font-semibold">{tr('studio.templates')}</h2>
     <ul class="grid gap-2 sm:grid-cols-3 xl:grid-cols-6">
       {#each templates as t (t.kind)}
-        <li><button onclick={() => startNew(t.kind)} disabled={!inTauri()} class="flex w-full flex-col gap-1.5 rounded-md border border-line bg-raised p-2.5 text-left hover:bg-hover">
+        <li class="h-full"><button onclick={() => startNew(t.kind)} disabled={!inTauri()} class="flex h-full w-full flex-col gap-1.5 rounded-md border border-line bg-raised p-2.5 text-left transition-colors duration-[var(--dur-fast)] hover:border-line-2 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:border-line disabled:hover:bg-raised">
           <ModThumb region="tabs" tint="#2F343C" height={52} rect={t.rect} label={tr('studio.templateLabel', { name: t.name })} />
           <span class="font-medium">{t.name}</span><span class="text-[12px] text-text-3">{t.hint}</span>
         </button></li>
@@ -163,7 +163,7 @@
         {/key}
       </section>
     {:else}
-      <p class="rounded-lg border border-line bg-raised p-4 text-text-2">{tr('studio.selectProject')}</p>
+      <p class="flex items-center rounded-lg border border-dashed border-line-2 bg-sunken/50 p-6 text-text-2">{tr('studio.selectProject')}</p>
     {/if}
   </div>
   <GroupedSchemaCheck />

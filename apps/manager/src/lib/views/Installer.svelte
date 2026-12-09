@@ -155,9 +155,9 @@
       </button>
     </div>
 
-    <div class="relative min-h-0 flex-1 overflow-hidden">
+    <div class="relative min-h-0 flex-1 overflow-y-auto">
       {#key `${s}:${!!inst.info}:${!!loadError}`}
-        <div in:fly={enter} class="absolute inset-0 flex flex-col gap-6 px-12 pt-4 pb-1">
+        <div in:fly={enter} class="flex min-h-full flex-col gap-6 px-12 pt-4 pb-2">
 
           {#if loadError}
             <div class="flex items-start gap-3 rounded-xl border border-err/40 bg-err-soft p-4">

@@ -141,6 +141,36 @@ impl System for Windows {
     }
 }
 
+/// Resolves a Windows system executable under `%SystemRoot%` so `CreateProcess`
+/// never falls back to searching the current directory or untrusted PATH entries.
+pub fn system_exe(relative: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join(relative)
+}
+
+/// Attempts to restore and foreground an existing top-level window by title.
+pub fn focus_existing_window(title: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+    let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    // SAFETY: wide is NUL-terminated and lives across FindWindowW.
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+        if hwnd.is_null() {
+            return false;
+        }
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd);
+        true
+    }
+}
+
 /// A native message for problems found before the window can open.
 pub fn message(title: &str, text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
@@ -157,19 +187,20 @@ pub fn message(title: &str, text: &str) {
     }
 }
 
-/// Holds a named mutex so only one setup or uninstall window runs at a time.
+/// Holds a named mutex so only one setup/uninstall or manager window runs at a time.
 pub struct SingleInstance(windows_sys::Win32::Foundation::HANDLE);
 
 impl SingleInstance {
     pub fn acquire(identifier: &str) -> Option<Self> {
+        Self::acquire_named(&format!("Local\\{identifier}.setup"))
+    }
+
+    pub fn acquire_named(mutex_name: &str) -> Option<Self> {
         use windows_sys::Win32::{
             Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
             System::Threading::CreateMutexW,
         };
-        let name: Vec<u16> = format!("Local\\{identifier}.setup")
-            .encode_utf16()
-            .chain([0])
-            .collect();
+        let name: Vec<u16> = mutex_name.encode_utf16().chain([0]).collect();
         // SAFETY: the name is NUL-terminated; the handle is closed on drop or here.
         unsafe {
             let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());

@@ -169,11 +169,11 @@ pub(super) fn seal(directory: &Path) -> Result<Vec<FileRecord>> {
     for record in &records {
         let path = directory.join(&record.name);
         regular_file(&path)?;
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .and_then(|file| file.sync_all())
+        #[cfg(windows)]
+        let file = crate::windows_snapshot::open_for_sync(&path);
+        #[cfg(not(windows))]
+        let file = fs::OpenOptions::new().read(true).write(true).open(&path);
+        file.and_then(|file| file.sync_all())
             .map_err(|_| fail("cannot flush cached trust metadata"))?;
     }
     sync_directory(directory)?;

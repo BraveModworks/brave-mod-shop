@@ -10,29 +10,63 @@ use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom},
+    mem::{size_of, zeroed},
     os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::{
     Foundation::HANDLE,
-    Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION},
+    Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO,
+    },
     System::Threading::QueryFullProcessImageNameW,
 };
 
 #[derive(PartialEq, Eq)]
-struct FileId(u32, u32, u32);
+enum FileId {
+    /// 128-bit NTFS/ReFS file identifier (safe on Windows 11 Dev Drives / ReFS).
+    Extended { volume: u64, id: [u8; 16] },
+    /// 64-bit fallback for filesystems without `FileIdInfo` (e.g., FAT32/exFAT).
+    Legacy { volume: u32, high: u32, low: u32 },
+}
 
 fn file_id(file: &File) -> io::Result<FileId> {
+    let mut ext: FILE_ID_INFO = unsafe { zeroed() };
+    // SAFETY: live read-only file handle and writable initialized FILE_ID_INFO.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&mut ext as *mut FILE_ID_INFO).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    } != 0
+    {
+        return Ok(FileId::Extended {
+            volume: ext.VolumeSerialNumber,
+            id: ext.FileId.Identifier,
+        });
+    }
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: live read-only file handle and writable initialized structure.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(FileId(
-        info.dwVolumeSerialNumber,
-        info.nFileIndexHigh,
-        info.nFileIndexLow,
-    ))
+    Ok(FileId::Legacy {
+        volume: info.dwVolumeSerialNumber,
+        high: info.nFileIndexHigh,
+        low: info.nFileIndexLow,
+    })
+}
+
+fn paths_match_windows(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('/', "\\");
+        let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        s.trim_end_matches('\\').to_ascii_lowercase()
+    };
+    norm(a) == norm(b)
 }
 
 fn invalid(reason: &'static str) -> io::Error {
@@ -165,13 +199,17 @@ impl StockImages {
         dll: &Path,
         expected_dll: &ImageIdentity,
     ) -> io::Result<Self> {
+        let same_parent = match (dll.parent().and_then(Path::parent), exe.parent()) {
+            (Some(a), Some(b)) => paths_match_windows(a, b),
+            _ => false,
+        };
         if !exe
             .file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("brave.exe"))
             || !dll
                 .file_name()
                 .is_some_and(|n| n.eq_ignore_ascii_case("chrome.dll"))
-            || dll.parent().and_then(Path::parent) != exe.parent()
+            || !same_parent
         {
             return Err(invalid(
                 "expected brave.exe and chrome.dll in its version directory",
@@ -182,6 +220,11 @@ impl StockImages {
             return Err(invalid("launcher SHA-256 mismatch"));
         }
         let mut dll = PinnedFile::open(dll)?;
+        if dll.path.parent().and_then(Path::parent) != exe.path.parent() {
+            return Err(invalid(
+                "expected brave.exe and chrome.dll in its version directory",
+            ));
+        }
         let size = dll.file.metadata()?.len();
         if size != expected_dll.size {
             return Err(invalid("browser DLL size mismatch"));

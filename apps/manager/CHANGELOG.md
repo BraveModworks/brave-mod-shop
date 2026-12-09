@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.6-sdk-preview.1 - 2026-12-09
+
+### Fixes
+
+- Allow transparent Windows storage filters (OneDrive Cloud Files, Compact OS WOF, NTFS deduplication) while continuing to block symlinks, junctions, mount points, and app-exec links in host state and the preview image picker.
+- Add bounded retry/backoff on transient Windows file locks (Defender/AV scans) across manager snapshot persistence, trust cache updates, and Windows setup/uninstall, and accept canonical `\\?\` local disk paths.
+- Upgrade pinned file identity verification to 128-bit `FileIdInfo` (ReFS / Dev Drive safe with 64-bit fallback), verify launched browser executables while suspended before `ResumeThread`, drain job children reliably, and fix Windows pipe exit-race and PE section RVA bounds handling.
+- Harden the Windows manager and setup entrypoints: single-instance mutex with existing-window focus, explicit WebView2/startup error dialogs, small-screen/high-DPI work-area clamping, shell-safe delayed temp cleanup, optional Desktop folder on uninstall, `brave.exe` + `ProgramW6432` validation in Brave detection, bounded host font enumeration (up to 2,048 families instead of emptying), case-insensitive `.bmsdev` export validation, and cached HTTP client pooling.
+- Require verified `policy/revocations.json` during catalog refresh and continue TUF root rotation from the cached verified root metadata.
+- Polish the desktop UI across Dark and Light themes and 800×600 viewports: fix CSS focus-outline layering inside wrapped inputs, fix secondary/disabled button contrast and hover states, add themed scrollbars and dialog/select elevation, upgrade mod thumbnails and theme swatches to crisp wireframes, fix narrow-window sidebar expand/collapse and route scroll reset, remove false Brave Beta/Nightly rows in first-run setup, and add Back/Close escape paths on setup failure.
+
+### Distribution
+
+- Windows x64 SDK native development preview for isolated testing on official Brave 158.1.100.62. Mods are installed separately.
+
 ## 0.2.5-sdk-preview.1 - 2026-12-08
 
 ### Features

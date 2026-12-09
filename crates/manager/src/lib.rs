@@ -274,6 +274,9 @@ struct PendingFile(PathBuf);
 impl Drop for PendingFile {
     fn drop(&mut self) {
         // This exact path was created exclusively by this process.
+        #[cfg(windows)]
+        let _ = windows_snapshot::remove_file_with_retry(&self.0);
+        #[cfg(not(windows))]
         let _ = fs::remove_file(&self.0);
     }
 }

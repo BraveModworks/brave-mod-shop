@@ -66,11 +66,13 @@
         {:else}{tr('installed.description')} <Pending issue="service" kind="off" />{/if}
       </p>
     </div>
-    <Button variant="outline" size="sm" disabled={app.busy || app.regularBlocked || !app.store} onclick={importBundle}><FileUp aria-hidden="true" />{tr('installed.import')}</Button>
-    <Button variant="outline" size="sm" onclick={openFolder}><FolderOpen aria-hidden="true" />{tr(inTauri() ? 'settings.openFolder' : 'installed.folder')}</Button>
-    <Button variant="ghost" size="sm" onclick={pauseAll} disabled={inTauri() && (app.busy || !app.activePreviewId)}>
-      <Pause aria-hidden="true" />{tr(inTauri() ? 'installed.stopPreview' : 'installed.pauseAll')}
-    </Button>
+    <div class="flex shrink-0 flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" disabled={app.busy || app.regularBlocked || !app.store} onclick={importBundle}><FileUp aria-hidden="true" />{tr('installed.import')}</Button>
+      <Button variant="outline" size="sm" onclick={openFolder}><FolderOpen aria-hidden="true" />{tr(inTauri() ? 'settings.openFolder' : 'installed.folder')}</Button>
+      <Button variant="outline" size="sm" onclick={pauseAll} disabled={inTauri() && (app.busy || !app.activePreviewId)}>
+        <Pause aria-hidden="true" />{tr(inTauri() ? 'installed.stopPreview' : 'installed.pauseAll')}
+      </Button>
+    </div>
   </header>
   {#if conflictOn}
     <div role="alert" class="flex flex-wrap items-center gap-3 border-b border-warn/40 bg-warn-soft px-6 py-2.5 text-[12.5px]">
@@ -82,11 +84,11 @@
   {/if}
 
   <div class="flex min-h-0 flex-1">
-    <section aria-label={tr('installed.mods')} class="flex w-[330px] shrink-0 flex-col border-r border-line">
+    <section aria-label={tr('installed.mods')} class="flex w-[356px] shrink-0 flex-col border-r border-line">
       <div class="flex flex-col gap-2 p-3">
-        <div role="group" aria-label={tr('installed.filter')} class="flex flex-wrap gap-1">
+        <div role="group" aria-label={tr('installed.filter')} class="flex flex-wrap items-center gap-1">
           {#each FILTERS as [v, l] (v)}
-            <button aria-pressed={filter === v} onclick={() => (filter = v)} class="min-h-7 rounded-sm px-2 py-0.5 text-[12.5px] {filter === v ? 'bg-active text-text' : 'text-text-2 hover:bg-hover'}">{l} <span class="mono text-text-3">{counts[v]}</span></button>
+            <button aria-pressed={filter === v} onclick={() => (filter = v)} class="min-h-7 whitespace-nowrap rounded-sm px-2 py-0.5 text-[12px] transition-colors duration-[var(--dur-fast)] {filter === v ? 'bg-active font-medium text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">{l} <span class="mono text-[11px] text-text-3">{counts[v]}</span></button>
           {/each}
         </div>
         <label class="flex h-8 items-center gap-2 rounded-sm border border-line-2 bg-bg px-2 text-text-3 focus-within:border-accent-text">

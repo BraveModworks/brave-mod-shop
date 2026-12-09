@@ -208,3 +208,32 @@ fn missing_lock_is_not_silently_recreated() {
     assert!(HostStore::open_existing(&path, public()).is_err());
     assert!(!path.join("state.lock").exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn accepts_canonical_verbatim_disk_paths_and_retries_transient_locks() {
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt, thread, time::Duration};
+
+    let (temp, path, store) = fixture();
+    drop(store);
+    let canonical = fs::canonicalize(&path).unwrap();
+    let mut store = HostStore::open_existing(&canonical, public()).unwrap();
+
+    // Hold a read handle without FILE_SHARE_DELETE briefly, modeling Windows Defender.
+    const FILE_SHARE_READ_WRITE: u32 = 1 | 2;
+    let state_path = path.join("state.json");
+    let reader = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ_WRITE)
+        .open(&state_path)
+        .unwrap();
+    let release = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(120));
+        drop(reader);
+    });
+    store.arm_recovery().unwrap();
+    release.join().unwrap();
+    assert!(store.recovery_latched());
+    drop(store);
+    drop(temp);
+}

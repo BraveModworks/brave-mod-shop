@@ -15,7 +15,7 @@ futures-util = "=0.3.34"
 icu_properties = "=2.4.0"
 jiff = "=0.2.45"
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "native-tls"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 tough = { version = "=0.24.0", default-features = false }

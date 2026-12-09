@@ -49,7 +49,7 @@
   </header>
   {#if details}
     {@const { listing, releases } = details}
-    <div class="rounded-lg border border-line bg-raised p-4">
+    <div class="rounded-lg border border-line bg-sunken/70 p-4">
       <p class="font-medium">{tr('marketplace.readOnly')}</p>
       <p class="mt-1 text-text-2">{tr('marketplace.trustNotice')}</p>
     </div>

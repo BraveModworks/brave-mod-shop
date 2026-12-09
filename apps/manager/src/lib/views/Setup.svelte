@@ -13,8 +13,8 @@
   import { ShieldCheck, Crosshair, LockKeyhole, ArrowRight, ArrowLeft, LoaderCircle, CircleCheck, TriangleAlert, RefreshCw, Package, Download, ChevronDown } from '@lucide/svelte';
   import symbol from '../../assets/symbol-256.png';
 
-  const win = () => getCurrentWindow();
   const desktop = inTauri();
+  const win = () => (desktop ? getCurrentWindow() : null);
   const MODES = $derived([
     ['installCompatible', tr('settings.installCompatible'), tr('settings.updateModeHint')],
     ['downloadThenAsk', tr('settings.downloadAsk'), ''],
@@ -35,6 +35,7 @@
 
   $effect(() => { if (s === 1 && setup.brave === null && !setup.detecting) setup.detect(); });
   const modeLabel = $derived(MODES.find(([v]) => v === app.prefs.updMode)?.[1] ?? app.prefs.updMode);
+  const otherBrave = $derived(setup.brave?.filter((b) => b.channel !== 'Release' && b.build) ?? []);
   const summary = $derived([
     [tr('setup.store'), setup.usage?.path ?? tr('setup.storeReady')],
     ['Brave', setup.release?.build ? `Release ${setup.release.build}` : tr('setup.notFoundYet')],
@@ -48,34 +49,38 @@
     <img src={symbol} alt="" class="pointer-events-none size-5" />
     <span data-tauri-drag-region class="flex-1 text-[13px] font-semibold">Brave<span class="text-accent-text">Mod</span>works <span class="font-normal text-text-3">{tr('setup.title')}</span></span>
     <div class="flex h-full">
-      <button aria-label={tr('window.minimize')} onclick={() => win().minimize()} class="grid w-[46px] place-items-center text-text-2 transition-colors duration-[var(--dur-fast)] hover:bg-hover hover:text-text">
+      <button aria-label={tr('window.minimize')} onclick={() => void win()?.minimize()} class="grid w-[46px] place-items-center text-text-2 transition-colors duration-[var(--dur-fast)] hover:bg-hover hover:text-text">
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" /></svg>
       </button>
-      <button aria-label={tr('window.close')} onclick={() => win().close()} class="grid w-[46px] place-items-center text-text-2 transition-colors duration-[var(--dur-fast)] hover:bg-[#C42B1C] hover:text-white">
+      <button aria-label={tr('window.close')} onclick={() => void win()?.close()} class="grid w-[46px] place-items-center text-text-2 transition-colors duration-[var(--dur-fast)] hover:bg-[#C42B1C] hover:text-white">
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9" stroke="currentColor" /></svg>
       </button>
     </div>
   </header>
 
   <div class="flex min-h-0 flex-1">
-    <nav aria-label={tr('setup.steps')} class="flex w-[232px] shrink-0 flex-col justify-between border-r border-line bg-sunken px-3 pt-6 pb-4">
-      <div>
-        <p class="px-2.5 pb-3 text-[11.5px] font-medium tracking-[0.06em] text-text-3 uppercase">{tr('setup.title')}</p>
-        <ol class="flex flex-col gap-1">
+    <nav aria-label={tr('setup.steps')} class="relative flex w-[236px] shrink-0 flex-col justify-between overflow-hidden border-r border-line bg-sunken px-4 pt-6 pb-4">
+      <div aria-hidden="true" class="setup-rail-glow pointer-events-none absolute inset-0"></div>
+      <div class="relative">
+        <p class="px-2 pb-4 text-[11px] font-semibold tracking-[0.08em] text-text-3 uppercase">{tr('setup.title')}</p>
+        <ol class="flex flex-col">
           {#each SETUP_STEPS as label, i (label)}
             {@const st = stepState(i)}
-            <li aria-current={st === 'active' ? 'step' : undefined} class="flex min-h-10 items-center gap-3 rounded-md px-2.5 py-1 {st === 'active' ? 'bg-active' : ''}">
-              {#if st === 'done'}
-                <span class="grid size-6 place-items-center rounded-full bg-ok-soft"><CircleCheck class="size-4 text-ok" aria-hidden="true" /></span>
-              {:else}
-                <span class="mono grid size-6 place-items-center rounded-full border text-[12px] {st === 'active' ? 'border-2 border-accent-text font-semibold text-accent-text' : 'border-line-2 text-text-3'}">{i + 1}</span>
+            <li aria-current={st === 'active' ? 'step' : undefined} class="relative flex items-start gap-3 rounded-md px-2 py-2 {st === 'active' ? 'bg-active/70' : ''}">
+              {#if i < SETUP_STEPS.length - 1}
+                <span aria-hidden="true" class="absolute top-[36px] bottom-[-6px] left-[19px] w-0.5 rounded-full {st === 'done' ? 'bg-ok/50' : 'bg-line-2/60'}"></span>
               {/if}
-              <span class="text-[13.5px] {st === 'active' ? 'font-semibold text-text' : st === 'done' ? 'text-text-2' : 'text-text-3'}"><span aria-hidden="true">{tr(label)}</span><span class="sr-only-x">{st === 'done' ? tr('setup.stepDone', { label: tr(label) }) : st === 'active' ? tr('setup.stepActive', { label: tr(label) }) : tr(label)}</span></span>
+              {#if st === 'done'}
+                <span class="relative grid size-6 shrink-0 place-items-center rounded-full bg-ok-soft ring-1 ring-ok/30"><CircleCheck class="size-4 text-ok" aria-hidden="true" /></span>
+              {:else}
+                <span class="mono relative grid size-6 shrink-0 place-items-center rounded-full border text-[12px] {st === 'active' ? 'border-2 border-[var(--accent)] bg-bg font-semibold text-accent-text shadow-[0_0_0_4px_var(--accent-soft)]' : 'border-line-2 bg-sunken text-text-3'}">{i + 1}</span>
+              {/if}
+              <span class="pt-0.5 text-[13.5px] {st === 'active' ? 'font-semibold text-text' : st === 'done' ? 'text-text-2' : 'text-text-3'}"><span aria-hidden="true">{tr(label)}</span><span class="sr-only-x">{st === 'done' ? tr('setup.stepDone', { label: tr(label) }) : st === 'active' ? tr('setup.stepActive', { label: tr(label) }) : tr(label)}</span></span>
             </li>
           {/each}
         </ol>
       </div>
-      <div class="flex flex-col gap-2">
+      <div class="relative flex flex-col gap-2">
         <span id="setup-lang-label" class="text-[12px] text-text-3">{tr('appearance.language')}</span>
         <Select.Root type="single" value={app.prefs.lang} onValueChange={(v: string) => app.setPref('lang', v)}>
           <Select.Trigger aria-labelledby="setup-lang-label" class="h-auto min-h-8 whitespace-normal text-left">{LANGUAGE_NAMES[app.prefs.lang as keyof typeof LANGUAGE_NAMES] ?? LANGUAGE_NAMES['en-US']}</Select.Trigger>
@@ -134,9 +139,9 @@
                 </div>
               </section>
             {/if}
-            {#if setup.brave?.some((b) => b.channel !== 'Release')}
+            {#if otherBrave.length}
               <ul aria-label={tr('setup.otherChannels')} class="overflow-hidden rounded-lg border border-line bg-raised">
-                {#each setup.brave.filter((b) => b.channel !== 'Release') as b (b.channel)}
+                {#each otherBrave as b (b.channel)}
                   <li class="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0"><span class="w-16 font-medium">{b.channel}</span><span class="mono flex-1 truncate text-[12px] text-text-3">{b.build ?? tr('setup.unknownVersion')}</span><span class="text-[12px] text-text-3">{tr('setup.offDefault')}</span></li>
                 {/each}
               </ul>
@@ -198,10 +203,17 @@
             </div>
             <ul aria-label={tr('setup.runningSteps')} class="flex flex-col gap-0.5 rounded-lg border border-line bg-raised p-1.5">
               {#each setup.tasks as t (t.id)}
-                <li class="flex min-h-9 items-center gap-3 rounded-md px-2.5 py-1 {t.state === 'active' ? 'bg-hover' : ''}">
-                  <StepIcon state={t.state} />
-                  <span class="flex-1 {t.state === 'active' ? 'font-semibold' : t.state === 'pending' ? 'text-text-3' : 'text-text-2'}">{tr(t.label)}</span>
-                  <span class="mono max-w-[55%] truncate text-[11.5px] {t.state === 'done' ? 'text-ok' : t.state === 'warn' ? 'text-warn' : t.state === 'failed' ? 'text-err' : t.state === 'active' ? 'text-accent-text' : 'text-text-3'}" title={formatCopy(t.detail)}>{formatCopy(t.detail)}</span>
+                <li class="flex flex-col gap-1 rounded-md px-2.5 py-2 {t.state === 'active' ? 'bg-hover' : t.state === 'failed' ? 'bg-err-soft/50' : ''}">
+                  <div class="flex items-center gap-3">
+                    <StepIcon state={t.state} />
+                    <span class="flex-1 {t.state === 'active' ? 'font-semibold' : t.state === 'pending' ? 'text-text-3' : 'text-text-2'}">{tr(t.label)}</span>
+                    {#if t.state !== 'failed'}
+                      <span class="mono max-w-[55%] truncate text-[11.5px] {t.state === 'done' ? 'text-ok' : t.state === 'warn' ? 'text-warn' : t.state === 'active' ? 'text-accent-text' : 'text-text-3'}" title={formatCopy(t.detail)}>{formatCopy(t.detail)}</span>
+                    {/if}
+                  </div>
+                  {#if t.state === 'failed'}
+                    <p class="mono pl-7 text-[11.5px] leading-4 break-words text-err">{formatCopy(t.detail)}</p>
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -231,7 +243,10 @@
             </div>
             <dl class="grid grid-cols-1 overflow-hidden rounded-lg border border-line bg-raised sm:grid-cols-2">
               {#each summary as [k, v], i (i)}
-                <div class="flex min-w-0 flex-col gap-0.5 border-b border-line px-4 py-3 sm:odd:border-r">
+                {@const fullRow = summary.length % 2 === 1 && i === 0}
+                {@const lastRow = fullRow ? summary.length === 1 : i >= summary.length - 2}
+                {@const leftCol = !fullRow && (summary.length % 2 === 1 ? i % 2 === 1 : i % 2 === 0)}
+                <div class="flex min-w-0 flex-col gap-0.5 px-4 py-3 {fullRow ? 'sm:col-span-2' : ''} {lastRow ? '' : 'border-b border-line'} {leftCol ? 'sm:border-r sm:border-line' : ''}">
                   <dt class="text-[12px] text-text-3">{k}</dt><dd class="truncate {i === 0 ? 'mono text-[12px]' : ''}" title={v}>{v}</dd>
                 </div>
               {/each}
@@ -245,7 +260,10 @@
         {#if s === 1 || s === 2}
           <Button variant="outline" onclick={() => setup.go(s - 1)}><ArrowLeft aria-hidden="true" />{tr('common.back')}</Button>
         {:else if s === 3 && setup.failed}
-          <span class="text-[12.5px] text-text-3">{tr('setup.retryHelp')}</span>
+          <div class="flex flex-wrap items-center gap-3">
+            <Button variant="outline" onclick={() => setup.go(2)}><ArrowLeft aria-hidden="true" />{tr('common.back')}</Button>
+            <span class="text-[12.5px] text-text-3">{tr('setup.retryHelp')}</span>
+          </div>
         {:else}<span></span>{/if}
 
         {#if s === 0 || s === 1}
@@ -253,7 +271,11 @@
         {:else if s === 2}
           <Button onclick={() => setup.run()}><Download aria-hidden="true" />{tr('setup.setUp')}</Button>
         {:else if s === 3}
-          {#if setup.failed}<Button onclick={() => setup.run()}><RefreshCw aria-hidden="true" />{tr('marketplace.retry')}</Button>
+          {#if setup.failed}
+            <div class="flex gap-2">
+              <Button variant="outline" onclick={() => (setup.open = false)}>{tr('window.close')}</Button>
+              <Button onclick={() => setup.run()}><RefreshCw aria-hidden="true" />{tr('marketplace.retry')}</Button>
+            </div>
           {:else}<Button onclick={() => setup.go(4)} disabled={!setup.complete}>{tr('common.next')}<ArrowRight aria-hidden="true" /></Button>{/if}
         {:else}
           <Button onclick={() => setup.finish()}>{tr('setup.open')}<ArrowRight aria-hidden="true" /></Button>
@@ -262,3 +284,7 @@
     </main>
   </div>
 </div>
+
+<style>
+  .setup-rail-glow { background: radial-gradient(140% 50% at 0% 0%, var(--accent-soft), transparent 70%); }
+</style>

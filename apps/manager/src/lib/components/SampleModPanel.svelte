@@ -88,7 +88,10 @@
 
     {#if s.update}
       <div class="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-raised p-3.5">
-        <p class="min-w-0 flex-1"><span class="font-medium">{tr('sample.updateAvailable', { version: s.update })}</span> <span class="text-[12.5px] {s.status === 'incompat' ? 'text-warn' : 'text-ok'}">{s.status === 'incompat' ? tr('sample.untested', { build: SAMPLE_BRAVE.short }) : tr('sample.compatible', { build: SAMPLE_BRAVE.build })}</span></p>
+        <div class="min-w-0 flex-1">
+          <p class="font-medium">{tr('sample.updateAvailable', { version: s.update })}</p>
+          <p class="text-[12.5px] {s.status === 'incompat' ? 'text-warn' : 'text-ok'}">{s.status === 'incompat' ? tr('sample.untested', { build: SAMPLE_BRAVE.short }) : tr('sample.compatible', { build: SAMPLE_BRAVE.build })}</p>
+        </div>
         {#if s.status === 'incompat'}<Button size="sm" variant="outline" onclick={() => app.go({ name: 'updates' })}>{tr('common.review')}</Button>
         {:else}<Button size="sm" disabled={!!busy} onclick={() => app.sampleUpdate(id)}>{busy ? tr(busy) : tr('common.update')}</Button>{/if}
       </div>
@@ -114,11 +117,11 @@
       <Button variant="outline" size="sm" onclick={() => app.go({ name: 'mod', id })}>{tr('sample.modPage')}</Button>
       <Button variant="outline" size="sm" onclick={resetSettings}>{tr('mod.form.resetAll')}</Button>
       {#if confirmUninstall}
-        <span class="text-[12.5px] text-text-2">{tr('sample.confirmUninstall', { name: m.name })}</span>
-        <Button variant="ghost" size="sm" onclick={() => (confirmUninstall = false)}>{tr('sample.keep')}</Button>
+        <span class="self-center text-[12.5px] text-text-2">{tr('sample.confirmUninstall', { name: m.name })}</span>
+        <Button variant="outline" size="sm" onclick={() => (confirmUninstall = false)}>{tr('sample.keep')}</Button>
         <Button variant="destructive" size="sm" onclick={() => { confirmUninstall = false; app.sampleUninstall(id); }}>{tr('sample.uninstall')}</Button>
       {:else}
-        <Button variant="ghost" size="sm" disabled={!!busy} onclick={() => (confirmUninstall = true)}>{tr('sample.uninstall')}</Button>
+        <Button variant="outline" size="sm" class="text-err hover:border-err/40 hover:bg-err-soft hover:text-err" disabled={!!busy} onclick={() => (confirmUninstall = true)}>{tr('sample.uninstall')}</Button>
       {/if}
     </div>
   </div>

@@ -182,7 +182,12 @@ pub(super) fn write(root: &Path, state: &Checkpoint, initial: bool) -> Result<()
             .map_err(|_| fail("cannot initialize trust checkpoint"))?;
     } else {
         regular_file(&target)?;
-        fs::rename(&pending.0, &target).map_err(|_| fail("cannot commit trust checkpoint"))?;
+        let result = fs::rename(&pending.0, &target);
+        #[cfg(windows)]
+        crate::windows_snapshot::finish_replace(root, &pending.0, &target, result)
+            .map_err(|_| fail("cannot commit trust checkpoint"))?;
+        #[cfg(not(windows))]
+        result.map_err(|_| fail("cannot commit trust checkpoint"))?;
     }
     sync_directory(root)
 }
