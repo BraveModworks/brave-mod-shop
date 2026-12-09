@@ -28,8 +28,23 @@ impl TabSession {
         scope: Scope,
         exclusive_slot: bool,
     ) -> Result<Self, RuntimeError> {
-        let groups =
-            TabGroupRuntime::from_approved_bytes(bytes, approved_digest, scope, exclusive_slot)?;
+        Self::admit_with_max_stack_members(bytes, approved_digest, scope, exclusive_slot, 0)
+    }
+
+    pub fn admit_with_max_stack_members(
+        bytes: &[u8],
+        approved_digest: Option<[u8; 32]>,
+        scope: Scope,
+        exclusive_slot: bool,
+        max_stack_members: u16,
+    ) -> Result<Self, RuntimeError> {
+        let groups = TabGroupRuntime::from_approved_bytes_with_limit(
+            bytes,
+            approved_digest,
+            scope,
+            exclusive_slot,
+            max_stack_members,
+        )?;
         Ok(Self { scope, groups })
     }
 

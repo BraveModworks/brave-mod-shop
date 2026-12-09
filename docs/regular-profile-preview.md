@@ -39,8 +39,11 @@ A refused or unanswered request times out without force termination.
 No separate program needs to be downloaded or started by the user.
 
 Only SDK tab policies with both row and group declarations, the three tab
-capabilities, and no unsupported settings are admitted by this mode.
-Selection is revision-bound and checked again after consent. Mutations of
+capabilities, and either no settings or `settings.local` bound solely to a
+supported tab-group integer limit (`maxMembersSetting`, 2–512) are admitted
+by this mode. Configured local setting overrides are validated against the
+bundle's immutable settings schema and carried over the authenticated runtime
+activation offer. Selection is revision-bound and checked again after consent. Mutations of
 the preview store are blocked while a native session is active; safe mode
 requests stop. Closing the manager closes its private control pipe and
 requests restoration. An authenticated completion marker allows recovery

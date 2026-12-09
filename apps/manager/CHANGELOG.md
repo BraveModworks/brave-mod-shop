@@ -6,6 +6,7 @@
 
 - Support multiple regular Brave windows concurrently (up to 32 windows per session), including restored multi-window startups, new `Ctrl+N` windows, independent window closure, window resizing, and per-window fullscreen/minimize/Private-window handling without retiring other open windows.
 - Support up to 512 tabs and 255 tab groups per window with compressed overlap row layout when crowded, removing the 32-item row cap and 64px minimum tab width refusal.
+- Support mod-declared `maxMembersSetting` (`settings.local`) in native tab policies so mods such as Stack Tabs can expose a configurable per-stack tab cap (2–512) through BraveModworks' Settings page and apply the saved value on activation.
 
 ### Fixes
 

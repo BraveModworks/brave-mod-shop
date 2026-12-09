@@ -42,10 +42,22 @@ static_assert(std::is_trivially_copyable_v<ResponseV2> &&
 
 extern "C" std::uint32_t bms_prepare_runtime_tab_v2(
     const std::uint8_t* package, std::uint32_t length, const std::uint8_t* digest,
-    std::uint64_t profile, std::uint64_t lifetime);
+    std::uint64_t profile, std::uint64_t lifetime, std::uint32_t max_stack_members);
 extern "C" std::uint32_t bms_runtime_tab_rows_v2(
     std::uint64_t lifetime, std::uint64_t window_id,
     const PolicyObservationV2* observation, ResponseV2* out);
 extern "C" void bms_forget_runtime_window_v2(std::uint64_t window_id);
 extern "C" void bms_retire_runtime_tab_v2();
 } // namespace bms_layout
+
+#ifdef _WIN32
+// Expanded regular-profile worker callback: Activate (1) passes max_stack_members
+// (0 = bundle default, or 2..=512); Restore (2) passes null buffers and zeros.
+using BmsRuntimeTabNotifyV2 = std::int32_t (*)(void*, std::uint32_t,
+    const std::uint8_t*, std::uint32_t, const std::uint8_t*,
+    std::uint64_t, std::uint64_t, std::uint64_t, std::uint32_t);
+extern "C" std::int32_t bms_supervised_regular_tab_v2(
+    const std::uint8_t* token, std::uint32_t supervisor_pid,
+    const std::uint8_t* supervisor_sha256, void* context,
+    BmsRuntimeTabNotifyV2 notify);
+#endif

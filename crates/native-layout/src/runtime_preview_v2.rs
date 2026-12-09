@@ -19,6 +19,7 @@ struct Grant {
     digest: [u8; 32],
     profile: u64,
     lifetime: u64,
+    max_stack_members: u16,
 }
 
 struct WindowSession {
@@ -39,19 +40,34 @@ enum MultiWindowSlot {
 }
 
 impl MultiWindowSlot {
-    fn prepare(&mut self, bytes: &[u8], digest: [u8; 32], profile: u64, lifetime: u64) -> bool {
+    fn prepare(
+        &mut self,
+        bytes: &[u8],
+        digest: [u8; 32],
+        profile: u64,
+        lifetime: u64,
+        max_stack_members: u16,
+    ) -> bool {
         if !matches!(self, Self::Empty) || profile == 0 || lifetime == 0 {
             self.retire_all();
             return false;
         }
-        // Validate the approved bundle once before admitting any windows.
+        // Validate the approved bundle and setting override once before admitting any windows.
         let check_scope = Scope {
             profile,
             window: 1,
             target_generation: lifetime,
             private: false,
         };
-        if TabSession::admit(bytes, Some(digest), check_scope, true).is_err() {
+        if TabSession::admit_with_max_stack_members(
+            bytes,
+            Some(digest),
+            check_scope,
+            true,
+            max_stack_members,
+        )
+        .is_err()
+        {
             *self = Self::Sealed;
             return false;
         }
@@ -61,6 +77,7 @@ impl MultiWindowSlot {
                 digest,
                 profile,
                 lifetime,
+                max_stack_members,
             },
             windows: BTreeMap::new(),
         };
@@ -89,8 +106,13 @@ impl MultiWindowSlot {
                 target_generation: grant.lifetime,
                 private: false,
             };
-            let Ok(session) = TabSession::admit(&grant.package, Some(grant.digest), scope, true)
-            else {
+            let Ok(session) = TabSession::admit_with_max_stack_members(
+                &grant.package,
+                Some(grant.digest),
+                scope,
+                true,
+                grant.max_stack_members,
+            ) else {
                 return Decision::effect(RESTORE, 0, 0, 0);
             };
             let flags = session.drag_presentation_flags();
@@ -175,9 +197,14 @@ pub unsafe extern "C" fn bms_prepare_runtime_tab_v2(
     digest: *const [u8; 32],
     profile: u64,
     lifetime: u64,
+    max_stack_members: u32,
 ) -> u32 {
     SLOT_V2.with(|slot| {
         let Ok(mut slot) = slot.try_borrow_mut() else {
+            return 0;
+        };
+        let Ok(limit) = u16::try_from(max_stack_members) else {
+            slot.retire_all();
             return 0;
         };
         if package.is_null() || digest.is_null() || !(1..=MAX_PACKAGE_BYTES).contains(&length) {
@@ -187,7 +214,7 @@ pub unsafe extern "C" fn bms_prepare_runtime_tab_v2(
         // SAFETY: bounded readable buffers are required by the trusted ABI.
         let bytes = unsafe { std::slice::from_raw_parts(package, length as usize) };
         let digest = unsafe { *digest };
-        u32::from(slot.prepare(bytes, digest, profile, lifetime))
+        u32::from(slot.prepare(bytes, digest, profile, lifetime, limit))
     })
 }
 

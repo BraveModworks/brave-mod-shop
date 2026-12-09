@@ -13,6 +13,7 @@ pub(crate) const OFFER_BYTES: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabPackageOffer {
     length: u32,
+    max_stack_members: u16,
     digest: [u8; 32],
     scope: Scope,
 }
@@ -27,12 +28,31 @@ impl TabPackageOffer {
         scope: Scope,
         exclusive_slot: bool,
     ) -> Result<Self, RuntimeError> {
+        Self::new_with_max_stack_members(bytes, approved_digest, scope, exclusive_slot, 0)
+    }
+
+    /// Construct an authenticated offer with an optional validated per-stack
+    /// member cap (`0` uses the bundle's declared default).
+    pub fn new_with_max_stack_members(
+        bytes: &[u8],
+        approved_digest: [u8; 32],
+        scope: Scope,
+        exclusive_slot: bool,
+        max_stack_members: u16,
+    ) -> Result<Self, RuntimeError> {
         if !(1..=MAX_TAB_PACKAGE_BYTES).contains(&bytes.len()) {
             return Err(RuntimeError::InvalidBundle);
         }
-        TabGroupRuntime::from_approved_bytes(bytes, Some(approved_digest), scope, exclusive_slot)?;
+        TabGroupRuntime::from_approved_bytes_with_limit(
+            bytes,
+            Some(approved_digest),
+            scope,
+            exclusive_slot,
+            max_stack_members,
+        )?;
         Ok(Self {
             length: bytes.len() as u32,
+            max_stack_members,
             digest: approved_digest,
             scope,
         })
@@ -40,6 +60,10 @@ impl TabPackageOffer {
 
     pub fn length(self) -> usize {
         self.length as usize
+    }
+
+    pub fn max_stack_members(self) -> u16 {
+        self.max_stack_members
     }
 
     pub fn digest(self) -> [u8; 32] {
@@ -55,13 +79,20 @@ impl TabPackageOffer {
         if bytes.len() != self.length() {
             return Err(RuntimeError::InvalidBundle);
         }
-        Self::new(bytes, self.digest, self.scope, true)?;
+        Self::new_with_max_stack_members(
+            bytes,
+            self.digest,
+            self.scope,
+            true,
+            self.max_stack_members,
+        )?;
         Ok(())
     }
 
     pub(crate) fn to_wire(self) -> [u8; OFFER_BYTES] {
         let mut wire = [0; OFFER_BYTES];
-        wire[..4].copy_from_slice(&1u32.to_le_bytes());
+        wire[..2].copy_from_slice(&1u16.to_le_bytes());
+        wire[2..4].copy_from_slice(&self.max_stack_members.to_le_bytes());
         wire[4..8].copy_from_slice(&self.length.to_le_bytes());
         wire[8..16].copy_from_slice(&self.scope.profile.to_le_bytes());
         wire[16..24].copy_from_slice(&self.scope.window.to_le_bytes());
@@ -71,7 +102,8 @@ impl TabPackageOffer {
     }
 
     pub(crate) fn from_wire(wire: &[u8; OFFER_BYTES]) -> Result<Self, ProtocolError> {
-        let version = u32::from_le_bytes(wire[..4].try_into().unwrap());
+        let version = u16::from_le_bytes(wire[..2].try_into().unwrap());
+        let max_stack_members = u16::from_le_bytes(wire[2..4].try_into().unwrap());
         let length = u32::from_le_bytes(wire[4..8].try_into().unwrap());
         let scope = Scope {
             profile: u64::from_le_bytes(wire[8..16].try_into().unwrap()),
@@ -80,6 +112,8 @@ impl TabPackageOffer {
             private: false,
         };
         if version != 1
+            || (max_stack_members != 0
+                && !(2..=bms_sdk::tab_groups::MAX_TABS).contains(&usize::from(max_stack_members)))
             || !(1..=MAX_TAB_PACKAGE_BYTES).contains(&(length as usize))
             || scope.profile == 0
             || scope.window == 0
@@ -89,6 +123,7 @@ impl TabPackageOffer {
         }
         Ok(Self {
             length,
+            max_stack_members,
             scope,
             digest: wire[32..].try_into().unwrap(),
         })

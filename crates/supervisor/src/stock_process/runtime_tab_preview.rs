@@ -38,6 +38,7 @@ pub struct RuntimeTabPreview<'a> {
     pub approved_package_digest: [u8; 32],
     pub package_expires_at: u64,
     pub scope: Scope,
+    pub max_stack_members: u16,
 }
 
 struct Images {
@@ -122,9 +123,14 @@ impl RuntimeTabPreview<'_> {
             }
             _ => validate_fixture(self.fixture_root, self.brave_version)?,
         };
-        let offer =
-            TabPackageOffer::new(self.package, self.approved_package_digest, self.scope, true)
-                .map_err(|_| io::Error::other("exact preview package or scope refused"))?;
+        let offer = TabPackageOffer::new_with_max_stack_members(
+            self.package,
+            self.approved_package_digest,
+            self.scope,
+            true,
+            self.max_stack_members,
+        )
+        .map_err(|_| io::Error::other("exact preview package or scope refused"))?;
         let now = unix_now()?;
         let registry = VerifiedRegistry::verify(
             self.registry_payload,

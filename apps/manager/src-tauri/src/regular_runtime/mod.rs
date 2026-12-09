@@ -66,7 +66,13 @@ impl RegularRuntime {
         Err("native.runtimeUnavailable".into())
     }
 
-    pub fn start(&mut self, _package: Package, _digest: &str, _bytes: &[u8]) -> Result<(), String> {
+    pub fn start(
+        &mut self,
+        _package: Package,
+        _digest: &str,
+        _bytes: &[u8],
+        _max_stack_members: u16,
+    ) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 

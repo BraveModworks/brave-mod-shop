@@ -106,7 +106,7 @@ fn multi_window_sessions_are_independent_and_isolated() {
     let (bytes, hash) = package();
     std::thread::spawn(move || {
         let ok = unsafe {
-            bms_prepare_runtime_tab_v2(bytes.as_ptr(), bytes.len() as u32, &hash, 1, LIFETIME)
+            bms_prepare_runtime_tab_v2(bytes.as_ptr(), bytes.len() as u32, &hash, 1, LIFETIME, 0)
         };
         assert_eq!(ok, 1);
 
@@ -166,7 +166,7 @@ fn crowded_500_tab_window_plans_compressed_rows_and_group_frames() {
     let (bytes, hash) = package();
     std::thread::spawn(move || {
         let ok = unsafe {
-            bms_prepare_runtime_tab_v2(bytes.as_ptr(), bytes.len() as u32, &hash, 1, LIFETIME)
+            bms_prepare_runtime_tab_v2(bytes.as_ptr(), bytes.len() as u32, &hash, 1, LIFETIME, 0)
         };
         assert_eq!(ok, 1);
         let ready = control_v2(READY);
@@ -203,6 +203,142 @@ fn crowded_500_tab_window_plans_compressed_rows_and_group_frames() {
                 assert!(resp.rects[i].x >= resp.rects[i - 1].x);
             }
         }
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn runtime_max_stack_members_override_caps_group_growth_per_window() {
+    let dir = std::env::temp_dir().join(format!("bms-native-layout-v2-cap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("manifest.json"),
+        r#"{
+            "schemaVersion": 1,
+            "id": "org.example.capped-stacks",
+            "name": "Capped Stacks",
+            "version": "0.1.0",
+            "sdk": ">=0.1.0 <0.2.0",
+            "entry": {"kind": "declarative", "path": "layout.json"},
+            "capabilities": ["ui.layout.tabs", "ui.layout.rows", "ui.tab-groups", "settings.local"],
+            "settingsSchema": "settings.schema.json",
+            "slots": [{"id": "tab-strip", "mode": "exclusive"}],
+            "license": "MIT"
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("layout.json"),
+        r#"{
+            "tabHeightPx": 32,
+            "tabGapPx": 2,
+            "rowPolicy": {"version": 1, "rules": [{"group": "activeGroup", "minMembers": 2, "row": 1}]},
+            "tabGroupPolicy": {
+                "version": 1,
+                "drag": {
+                    "dwellMs": 250,
+                    "reorderMembers": true,
+                    "unstackToPrimary": true,
+                    "dissolveUnnamedSingleton": true
+                },
+                "collapseInactive": true,
+                "restoreLastActive": true,
+                "ungroup": true,
+                "appearance": {"memberCount": true, "representative": true},
+                "maxMembersSetting": "maxStackedTabs"
+            }
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("settings.schema.json"),
+        r#"{
+            "schemaVersion": 2,
+            "groups": [{
+                "label": "Tab stacks",
+                "fields": [{
+                    "key": "maxStackedTabs",
+                    "label": "Max tabs per stack",
+                    "type": "number",
+                    "min": 2,
+                    "max": 512,
+                    "step": 1,
+                    "default": 512
+                }]
+            }]
+        }"#,
+    )
+    .unwrap();
+    let bytes = pack_directory(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let hash: [u8; 32] = digest(&SHA256, &bytes).as_ref().try_into().unwrap();
+
+    std::thread::spawn(move || {
+        // Override max_stack_members to 2.
+        let ok = unsafe {
+            bms_prepare_runtime_tab_v2(bytes.as_ptr(), bytes.len() as u32, &hash, 1, LIFETIME, 2)
+        };
+        assert_eq!(ok, 1);
+        let ready = control_v2(READY);
+        assert_eq!(
+            unsafe { bms_runtime_tab_group_v2(1, &ready) }.kind,
+            AVAILABLE
+        );
+
+        // Drag ungrouped tab 4 onto center of group 1 (already has 2 tabs) -> Stock (0).
+        let mut drag_full = control_v2(5); // drag
+        drag_full.revision = 1;
+        drag_full.at_ms = 100;
+        drag_full.flags = 3;
+        drag_full.count = 4;
+        drag_full.group_count = 2;
+        drag_full.active = 4;
+        drag_full.subject = 4;
+        drag_full.target = 1;
+        drag_full.hit = 2; // group_center
+        drag_full.tabs[0] = Item {
+            id: 1,
+            group: 1,
+            flags: 0,
+        };
+        drag_full.tabs[1] = Item {
+            id: 2,
+            group: 1,
+            flags: 0,
+        };
+        drag_full.tabs[2] = Item {
+            id: 3,
+            group: 2,
+            flags: 0,
+        };
+        drag_full.tabs[3] = Item {
+            id: 4,
+            group: 0,
+            flags: 0,
+        };
+        drag_full.groups[0] = Item {
+            id: 1,
+            group: 0,
+            flags: 0,
+        };
+        drag_full.groups[1] = Item {
+            id: 2,
+            group: 0,
+            flags: 0,
+        };
+        assert_eq!(unsafe { bms_runtime_tab_group_v2(1, &drag_full) }.kind, 0);
+
+        // Drag ungrouped tab 4 onto center of group 2 (has 1 tab) -> Pending (2), then Armed (3).
+        let mut drag_open = drag_full;
+        drag_open.revision = 2;
+        drag_open.at_ms = 200;
+        drag_open.target = 2;
+        assert_eq!(unsafe { bms_runtime_tab_group_v2(1, &drag_open) }.kind, 2);
+        drag_open.revision = 3;
+        drag_open.at_ms = 500;
+        assert_eq!(unsafe { bms_runtime_tab_group_v2(1, &drag_open) }.kind, 3);
     })
     .join()
     .unwrap();

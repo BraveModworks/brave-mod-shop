@@ -52,7 +52,13 @@ impl Prepared {
         })
     }
 
-    pub(super) fn spawn(self, root: &Path, package: Package, digest: &str) -> io::Result<Session> {
+    pub(super) fn spawn(
+        self,
+        root: &Path,
+        package: Package,
+        digest: &str,
+        max_stack_members: u16,
+    ) -> io::Result<Session> {
         let name = self
             .directory
             .file_name()
@@ -61,7 +67,8 @@ impl Prepared {
         let pending = root.join("pending");
         // Never overwrite an earlier fault, even if another instance starts.
         assets::write_new(&pending, name.as_bytes())?;
-        let child = Command::new(self.directory.join("bms-regular-host.exe"))
+        let mut command = Command::new(self.directory.join("bms-regular-host.exe"));
+        command
             .arg(&self.host)
             .arg(&self.pins.version)
             .arg(&self.package)
@@ -72,7 +79,11 @@ impl Prepared {
             .arg(&self.pins.chrome_sha256)
             .arg(&self.pins.controller_sha256)
             .arg(self.host.join("runtime-state"))
-            .arg("--managed-session")
+            .arg("--managed-session");
+        if max_stack_members != 0 {
+            command.arg(format!("--max-stack-members={max_stack_members}"));
+        }
+        let child = command
             .current_dir(&self.directory)
             .creation_flags(NO_WINDOW)
             .stdin(Stdio::piped())
@@ -178,7 +189,8 @@ mod tests {
                     id: "github.repository.r123".into(),
                     version: "1.0.0".into()
                 },
-                "00"
+                "00",
+                0
             )
             .is_err());
         assert!(!root.path().join("pending").exists());
@@ -197,7 +209,8 @@ mod tests {
                     id: "github.repository.r123".into(),
                     version: "1.0.0".into()
                 },
-                "00"
+                "00",
+                0
             )
             .is_err());
         assert_eq!(fs::read_to_string(marker).unwrap(), "session-3-4");
