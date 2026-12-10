@@ -26,7 +26,8 @@ on:
         type: boolean
         default: false
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: brave-runtime-auto-build
@@ -232,6 +233,8 @@ jobs:
   sdk-source:
     needs: [check, bindings]
     if: ${{ !cancelled() && needs.check.outputs.should_build == 'true' && needs.bindings.result == 'success' }}
+    permissions:
+      contents: read
     uses: ./.github/workflows/sdk-source.yml
     with:
       revision: ${{ needs.check.outputs.shop_sha }}
