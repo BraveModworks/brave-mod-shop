@@ -120,6 +120,7 @@ jobs:
           python3 -B tools/test_quality_evidence.py
           python3 -B tools/test_brave_release_qualification.py
           python3 -B tools/test_brave_runtime_release.py
+          python3 -B tools/test_brave_channel_preflight.py
       - name: Install checksum-pinned scanners
         shell: bash
         run: bash tools/install-quality-scanners.sh "$RUNNER_TEMP/quality-scanners"

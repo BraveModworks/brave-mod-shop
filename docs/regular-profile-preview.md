@@ -135,6 +135,13 @@ The `shop_ref` and `native_ref` inputs select the source branches or commits to
 build (defaulting to `feat/multi-window-high-tabs` while regular-profile
 preview remains off `main`). The workflow never triggers on pull requests.
 
+To catch Chromium major-version C++ changes weeks before they reach Brave
+Stable, `.github/workflows/brave-beta-abi-preflight.yml` runs daily on
+`ubuntu-24.04` against Brave Beta (via `tools/plan-brave-channel-preflight.py`,
+also manually dispatchable for Nightly). When an ABI check fails on a
+pre-release channel, it opens or updates a single deduplicated GitHub issue
+(`brave-abi-preflight`) and closes it automatically once updated bindings pass.
+
 ### Package an isolated SDK native development preview
 
 Use the dedicated package mode only for synthetic default-profile tests in
