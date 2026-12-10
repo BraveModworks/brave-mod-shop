@@ -105,6 +105,36 @@ the ready banner offers **Restart Brave**. The update uses the existing Stop,
 restart and recovery checks. A failed runtime startup still requires normal
 recovery to stock Brave.
 
+### Automated Brave runtime CI pipeline
+
+`.github/workflows/brave-runtime-auto-build.yml` checks Brave's official stable
+release feed on a schedule (every six hours) and on manual `workflow_dispatch`:
+
+1. `tools/plan-brave-runtime-release.py` verifies Brave's latest official stable
+   tag, annotated Git signature, and Windows x64 archive SHA-256, and skips the
+   build immediately if a `runtime-v1-brave-<build>-r*` prerelease already exists
+   (unless `force_revision` is requested).
+2. On `ubuntu-24.04`, the workflow downloads the verified Brave archive and
+   matching official `chrome.dll.pdb` from `brave-symbols.s3.brave.com`, then
+   runs `generate-native-bindings.mjs --auto-verify-abi` from
+   `Beelzebub2/brave-stack-tabs-native`. It structurally verifies all required
+   C++ symbols, vtable slots, inheritance offsets, `std::__Cr::optional` storage
+   layouts, `gfx` geometry types, and bounded member offsets. If Brave changed
+   any tab-strip symbol or ABI, the check fails closed before starting any
+   Windows runner.
+3. On `windows-2022`, `tools/build-regular-runtime.ps1` builds the pinned
+   `bms-supervisor` controller, `bms-native-layout` static library, native
+   adapter DLL, and launcher, runs the C++ unit tests and manifest validation,
+   and publishes `runtime-v1-brave-<build>-r<revision>` (unless `dry_run` is
+   enabled).
+
+Configure repository secret `NATIVE_ADAPTER_DEPLOY_KEY` (a read-only SSH deploy
+key registered on `Beelzebub2/brave-stack-tabs-native`) so scheduled and manual
+workflow runs on `main` can check out the private native adapter repository.
+The `shop_ref` and `native_ref` inputs select the source branches or commits to
+build (defaulting to `feat/multi-window-high-tabs` while regular-profile
+preview remains off `main`). The workflow never triggers on pull requests.
+
 ### Package an isolated SDK native development preview
 
 Use the dedicated package mode only for synthetic default-profile tests in
