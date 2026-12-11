@@ -20,6 +20,7 @@
   import wordLight from '../../assets/wordmark-on-light.png';
 
   const SOURCE_REPOSITORY = 'BraveModworks/brave-mod-shop';
+  const DEFAULT_VERSION = '0.3.0-beta.1';
 
   const page = $derived(app.route.name === 'settings' && app.route.page && PAGES[app.route.page] ? app.route.page : 'appearance');
   let q = $state('');
@@ -126,7 +127,7 @@
     <div class="pt-1.5"></div>
     <button onclick={() => app.go({ name: 'settings', page: 'about' })} aria-current={page === 'about' && !q ? 'page' : undefined}
       class="flex min-h-7 w-full items-center gap-2.5 rounded-sm px-2 py-1 text-left text-[13px] transition-colors duration-[var(--dur-fast)] {page === 'about' && !q ? 'bg-active font-medium text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
-      <Info class="size-4 shrink-0" aria-hidden="true" /><span class="flex-1">{tr('settings.about')}</span><span class="mono text-[11px] text-text-3">0.1.0</span>
+      <Info class="size-4 shrink-0" aria-hidden="true" /><span class="flex-1">{tr('settings.about')}</span><span class="mono text-[11px] text-text-3">{desktopUpdate.status?.current ?? DEFAULT_VERSION}</span>
     </button>
     <p class="mt-auto px-2 pt-3 text-[11.5px] leading-4 text-text-3">{tr('settings.modSettingsHint')}</p>
   </nav>
@@ -355,7 +356,7 @@
         {:else}
           <div id="row-version" class="flex flex-col gap-3 rounded-lg border border-line bg-raised p-4">
             <img src={lightNow ? wordLight : wordDark} alt="BraveModworks" class="h-10 w-fit" />
-            <p class="font-medium">{tr('settings.prototype')}</p>
+            <p class="font-medium">{inTauri() && desktopUpdate.status?.current ? tr('settings.betaAbout', { version: desktopUpdate.status.current }) : tr('settings.prototype')}</p>
             <p class="flex flex-wrap items-center gap-2 text-[12.5px] text-text-3">
               {#if inTauri()}{desktopUpdate.status?.current ?? ''} {desktopUpdate.text}
               {:else}{tr('settings.sampleRelease')} <Pending issue="service" />{/if}

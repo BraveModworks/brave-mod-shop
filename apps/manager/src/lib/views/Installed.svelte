@@ -3,6 +3,8 @@
   import { app } from '$lib/app.svelte';
   import { api, inTauri } from '$lib/api';
   import { SAMPLE_INSTALLED } from '$lib/sample';
+  import { knownIconFor, marketplacePage } from '$lib/marketplace';
+  import ModIcon from '$lib/components/ModIcon.svelte';
   import ModThumb from '$lib/components/ModThumb.svelte';
   import PreviewPanel from '$lib/components/PreviewPanel.svelte';
   import SampleModPanel from '$lib/components/SampleModPanel.svelte';
@@ -16,6 +18,11 @@
   let bannerHidden = $state(false);
 
   const previews = $derived(app.store?.previews ?? []);
+  let iconTick = $state(0);
+  $effect(() => {
+    if (!inTauri() || !previews.some((p) => !knownIconFor(p.id))) return;
+    void marketplacePage(0).then(() => { iconTick++; }).catch(() => {});
+  });
   const samples = $derived(SAMPLE_INSTALLED.filter((s) => app.sample[s.id]).map((s) => ({ def: s, st: app.sample[s.id], mod: app.mod(s.id)! })));
   const attention = (st: { status: string; update?: string }, conflict?: string) => st.status === 'incompat' || st.status === 'failed' || (!!conflict && !app.conflictReviewed && !!app.sample[conflict]);
   const matchQ = (name: string) => !q.trim() || name.toLowerCase().includes(q.trim().toLowerCase());
@@ -110,9 +117,14 @@
           <ul class="mb-2 flex flex-col gap-0.5">
             {#each shownPreviews as b (b.id)}
               {@const on = app.activePreviewId === b.id}
+              {@const icon = (void iconTick, knownIconFor(b.id))}
               <li><button onclick={() => app.go({ name: 'installed', id: b.id })} aria-current={selId === b.id ? 'true' : undefined} data-row
                 class="flex w-full items-center gap-3 rounded-md p-2 text-left {selId === b.id ? 'bg-active' : 'hover:bg-hover'}">
-                <FlaskConical class="size-4 shrink-0 text-text-3" aria-hidden="true" />
+                {#if inTauri() || icon}
+                  <ModIcon name={b.name} iconPath={icon?.path} iconAlt={icon?.alt} size={32} />
+                {:else}
+                  <FlaskConical class="size-4 shrink-0 text-text-3" aria-hidden="true" />
+                {/if}
                 <span class="min-w-0 flex-1"><span class="flex items-center gap-1.5"><span class="truncate font-medium">{b.name}</span><span class="rounded-xs bg-sunken px-1 text-[10.5px] text-text-2">{tr('common.local')}</span></span>
                   <span class="flex items-center gap-1 text-[12px] {on ? 'text-ok' : 'text-text-3'}">{#if app.regular.id === b.id}<CircleCheck class="size-3" aria-hidden="true" />{tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting')}{:else if on}<CircleCheck class="size-3" aria-hidden="true" />{tr('installed.previewing')}{:else}<CirclePause class="size-3" aria-hidden="true" />{tr('common.off')}{/if}<span class="mono text-text-3">· {b.version}</span></span></span>
               </button></li>

@@ -23,6 +23,20 @@ pub(crate) async fn regular_status(s: State<'_, Store>) -> Res<RegularStatus> {
 }
 
 #[tauri::command]
+pub(crate) async fn check_runtime_update(app: tauri::AppHandle, s: State<'_, Store>) -> Res<RegularStatus> {
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    {
+        super::update::refresh(&app).await?;
+        Ok(snapshot(&s)?.0)
+    }
+    #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+    {
+        let _ = (app, s);
+        Err("native.runtimeUnavailable".into())
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn set_crash_logging(s: State<'_, Store>, enabled: bool) -> Res<RegularStatus> {
     #[cfg(all(windows, feature = "regular-profile-dev"))]
     {

@@ -3,12 +3,15 @@
   import { tr } from '$lib/i18n.svelte';
   import { app } from '$lib/app.svelte';
   import { api, bundleSettingCount, bytes, describeCapability, errText, type Bundle } from '$lib/api';
+  import { knownIconFor } from '$lib/marketplace';
+  import ModIcon from './ModIcon.svelte';
   import SettingsCard from './SettingsCard.svelte';
   import { Switch } from '$lib/components/ui/switch';
   import { Button } from '$lib/components/ui/button';
   import * as Dialog from '$lib/components/ui/dialog';
 
   let { bundle: b }: { bundle: Bundle } = $props();
+  const icon = $derived(knownIconFor(b.id));
   const nativeMode = $derived(app.regular.available && b.nativeTabPolicy === true);
   const nativeSelected = $derived(app.regular.id === b.id);
   const active = $derived(app.activePreviewId === b.id);
@@ -51,6 +54,9 @@
 
 <div class="mx-auto flex max-w-[820px] flex-col gap-5 p-6">
   <header class="flex flex-wrap items-start gap-4">
+    {#if icon}
+      <ModIcon name={b.name} iconPath={icon.path} iconAlt={icon.alt} size={44} />
+    {/if}
     <div class="min-w-0 flex-1">
       <div class="flex items-center gap-2"><h2 class="text-[20px] leading-7 font-semibold">{b.name}</h2><span class="rounded-xs bg-sunken px-1.5 text-[11px] text-text-2">{tr('common.local')}</span></div>
       <p class="mono text-[12px] text-text-3">{b.id} · {b.version} · {bytes(b.size)}</p>
