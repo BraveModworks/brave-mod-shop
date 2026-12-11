@@ -8,6 +8,7 @@ use std::{
 };
 
 struct Embedded {
+    revision: u32,
     manifest: &'static [u8],
     controller: &'static [u8],
     launcher: &'static [u8],
@@ -84,7 +85,7 @@ pub(super) fn embedded() -> io::Result<Runtime> {
         .ok_or_else(|| io::Error::other("runtime unavailable"))?;
     Ok(Runtime {
         pins: parse_pins(embedded.manifest)?,
-        revision: 0,
+        revision: embedded.revision,
         files: [embedded.controller, embedded.launcher, embedded.adapter].map(Cow::Borrowed),
     })
 }

@@ -1,44 +1,223 @@
 <script lang="ts">
-  import { RefreshCw } from '@lucide/svelte';
+  import { onMount } from 'svelte';
+  import { CircleCheck, Download, RefreshCw } from '@lucide/svelte';
   import { app } from '$lib/app.svelte';
+  import { api, bytes, type Bundle } from '$lib/api';
+  import { desktopUpdate } from '$lib/desktopUpdate.svelte';
+  import ModIcon from '$lib/components/ModIcon.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tr, type Message } from '$lib/i18n.svelte';
-  import { marketplaceError, marketplaceStatus } from '$lib/marketplace';
+  import {
+    compareSemver,
+    knownIconFor,
+    marketplaceError,
+    marketplaceInstall,
+    marketplaceListing,
+    type MarketplaceRelease
+  } from '$lib/marketplace';
 
-  let busy = $state(false);
-  let result = $state<Message | null>(null);
+  type ModUpdateItem = {
+    installed: Bundle;
+    latest: MarketplaceRelease;
+    iconPath: string | null;
+    iconAlt: string | null;
+  };
 
-  async function check() {
-    busy = true;
-    result = null;
+  const DEFAULT_VERSION = '0.3.0-beta.2';
+  const formatBrave = (build: string) => `Brave ${build}`;
+  let checkingMods = $state(false);
+  let checkedOnce = $state(false);
+  let modError = $state<Message | null>(null);
+  let modUpdates = $state<ModUpdateItem[]>([]);
+  let updatingId = $state<string | null>(null);
+
+  let checkingRuntime = $state(false);
+  let runtimeNote = $state<string | null>(null);
+
+  async function checkModUpdates() {
+    const installed = app.store?.previews ?? [];
+    checkingMods = true;
+    modError = null;
     try {
-      const { distributionAdvertised } = await marketplaceStatus();
-      result = distributionAdvertised ? 'marketplace.distributionAdvertised' : 'marketplace.distributionOff';
+      const pending: ModUpdateItem[] = [];
+      for (const item of installed) {
+        try {
+          const details = await marketplaceListing(item.id);
+          const newest = details.releases?.find((r) => !!r.id);
+          if (newest?.id && compareSemver(newest.version, item.version) > 0) {
+            pending.push({
+              installed: item,
+              latest: newest,
+              iconPath: details.listing.icon_path ?? knownIconFor(item.id)?.path ?? null,
+              iconAlt: details.listing.icon_alt ?? knownIconFor(item.id)?.alt ?? null
+            });
+          }
+        } catch (reason) {
+          if (reason !== 'notFound') throw reason;
+        }
+      }
+      modUpdates = pending;
+      checkedOnce = true;
     } catch (reason) {
-      result = marketplaceError(reason);
+      modError = marketplaceError(reason);
     } finally {
-      busy = false;
+      checkingMods = false;
     }
   }
+
+  async function applyModUpdate(item: ModUpdateItem) {
+    if (!item.latest.id || updatingId || app.busy || app.regularBlocked) return;
+    updatingId = item.installed.id;
+    try {
+      const next = await app.run(
+        () => marketplaceInstall(item.installed.id, item.latest.id!),
+        tr('marketplace.installedSuccess', { name: item.installed.name })
+      );
+      if (next) await checkModUpdates();
+    } catch (reason) {
+      app.notify(tr(marketplaceError(reason)), true);
+    } finally {
+      updatingId = null;
+    }
+  }
+
+  async function checkRuntime() {
+    if (checkingRuntime) return;
+    checkingRuntime = true;
+    runtimeNote = null;
+    try {
+      app.regular = await api.checkRuntimeUpdate();
+      runtimeNote = tr('marketplace.runtimeChecked');
+    } catch (reason) {
+      const msg = String(reason);
+      runtimeNote = msg.startsWith('native.') ? tr(msg as Message) : tr('marketplace.unavailable');
+    } finally {
+      checkingRuntime = false;
+    }
+  }
+
+  function restartRuntime() {
+    const store = app.store;
+    const current = store?.previews.find(({ id }) => id === app.regular.id);
+    if (store && current) {
+      void app.runRegular(() => api.enableRegular(current.id, current.sha256, store.revision));
+    }
+  }
+
+  onMount(() => {
+    void checkModUpdates();
+    if (!desktopUpdate.status && !desktopUpdate.busy) void desktopUpdate.check();
+  });
 </script>
 
 <div class="mx-auto flex max-w-[900px] flex-col gap-5 p-6">
   <header class="flex flex-wrap items-start justify-between gap-3">
     <div>
       <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em]">{tr('nav.updates')}</h1>
-      <p class="text-text-2">{tr('marketplace.signedUpdatesRequired')}</p>
+      <p class="text-text-2">{tr('marketplace.betaChannel')}</p>
     </div>
-    <Button variant="outline" onclick={check} disabled={busy}>
-      <RefreshCw class="size-4" aria-hidden="true" />{tr('marketplace.checkStatus')}
+    <Button variant="outline" onclick={checkModUpdates} disabled={checkingMods}>
+      <RefreshCw class="size-4" aria-hidden="true" />{tr('marketplace.checkMods')}
     </Button>
   </header>
-  <section class="rounded-lg border border-line bg-raised p-4" aria-labelledby="marketplace-update-heading">
-    <h2 id="marketplace-update-heading" class="font-semibold">{tr('marketplace.serviceStatus')}</h2>
-    <p role="status" class="mt-1 text-text-2">
-      {tr(busy ? 'settings.checking' : (result ?? 'marketplace.statusUnchecked'))}
-    </p>
-    <Button class="mt-3" size="sm" variant="outline" onclick={() => app.go({ name: 'discover' })}>
-      {tr('installed.browse')}
-    </Button>
+
+  <section class="rounded-lg border border-line bg-raised p-4" aria-labelledby="mods-update-heading">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="mods-update-heading" class="font-semibold">{tr('marketplace.updatesHeading')}</h2>
+    </div>
+    {#if app.regularBlocked && modUpdates.length > 0}
+      <p role="status" class="mt-2 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px]">{tr('marketplace.stopBeforeInstall')}</p>
+    {/if}
+    {#if checkingMods}
+      <p role="status" class="mt-2 text-text-2">{tr('settings.checking')}</p>
+    {:else if modError}
+      <p role="status" class="mt-2 text-err">{tr(modError)}</p>
+    {:else if modUpdates.length === 0}
+      <p role="status" class="mt-2 flex items-center gap-1.5 text-text-2">
+        {#if checkedOnce}<CircleCheck class="size-4 text-ok" aria-hidden="true" />{/if}
+        {tr('marketplace.noModUpdates')}
+      </p>
+      <div class="mt-3">
+        <Button size="sm" variant="outline" onclick={() => app.go({ name: 'discover' })}>{tr('installed.browse')}</Button>
+      </div>
+    {:else}
+      <ul class="mt-3 flex flex-col divide-y divide-line rounded-md border border-line">
+        {#each modUpdates as item (item.installed.id)}
+          {@const builds = item.latest.verified_builds?.map(b => b.brave).filter(Boolean).join(', ')}
+          <li class="flex flex-wrap items-center gap-3 p-3">
+            <ModIcon name={item.installed.name} iconPath={item.iconPath} iconAlt={item.iconAlt} size={40} />
+            <div class="min-w-0 flex-1">
+              <p class="font-medium">
+                {item.installed.name}
+                <span class="mono ml-1.5 text-[12px] font-normal text-text-3">{item.installed.version} &rarr; {item.latest.version}</span>
+              </p>
+              <p class="text-[12px] text-text-3">
+                {#if builds}{tr('marketplace.verifiedForBrave', { builds })}{/if}
+                {#if item.latest.byte_length} · {bytes(item.latest.byte_length)}{/if}
+              </p>
+              {#if item.latest.changelog}
+                <p class="mt-1 line-clamp-2 text-[12.5px] text-text-2">{item.latest.changelog}</p>
+              {/if}
+            </div>
+            <Button size="sm" disabled={!!updatingId || app.busy || app.regularBlocked} onclick={() => applyModUpdate(item)}>
+              <Download aria-hidden="true" />{updatingId === item.installed.id ? tr('common.updating') : tr('common.update')}
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   </section>
+
+  <section class="rounded-lg border border-line bg-raised p-4" aria-labelledby="desktop-update-heading">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="desktop-update-heading" class="font-semibold">{tr('marketplace.desktopSection')}</h2>
+      <Button size="sm" variant="outline" disabled={desktopUpdate.busy} onclick={() => desktopUpdate.check()}>
+        <RefreshCw class="size-3.5" aria-hidden="true" />{tr('settings.checkUpdates')}
+      </Button>
+    </div>
+    <p class="mt-1.5 text-[13px] text-text-2">
+      {tr('marketplace.currentVersion', { version: desktopUpdate.status?.current ?? DEFAULT_VERSION })}
+    </p>
+    {#if desktopUpdate.status?.version}
+      <p role="status" class="mt-2 font-medium text-accent-text">
+        {tr('appUpdate.availableDescription', { version: desktopUpdate.status.version, current: desktopUpdate.status.current })}
+      </p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" disabled={desktopUpdate.busy || app.regularBlocked || app.busy} onclick={() => desktopUpdate.install()}>
+          {desktopUpdate.busy ? tr('appUpdate.download') : tr('appUpdate.now')}
+        </Button>
+      </div>
+    {:else if desktopUpdate.message}
+      <p role="status" class="mt-1.5 text-[12.5px] text-text-2">{desktopUpdate.text}</p>
+    {/if}
+  </section>
+
+  {#if app.regular.available}
+    <section class="rounded-lg border border-line bg-raised p-4" aria-labelledby="runtime-update-heading">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="runtime-update-heading" class="font-semibold">{tr('marketplace.runtimeSection')}</h2>
+        <Button size="sm" variant="outline" disabled={checkingRuntime || app.busy} onclick={checkRuntime}>
+          <RefreshCw class="size-3.5" aria-hidden="true" />{tr('marketplace.runtimeCheck')}
+        </Button>
+      </div>
+      <p class="mt-1.5 text-[13px] text-text-2">
+        {#if app.regular.runtimeRevision}
+          {tr('marketplace.runtimeCurrent', { revision: app.regular.runtimeRevision })}
+        {:else}
+          {tr('marketplace.runtimeNotActive')}
+        {/if}
+      </p>
+      {#if app.releaseBrave}
+        <p class="mono mt-1 text-[12px] text-text-3">{formatBrave(app.releaseBrave.build)}</p>
+      {/if}
+      {#if runtimeNote}
+        <p role="status" class="mt-1.5 text-[12.5px] text-text-2">{runtimeNote}</p>
+      {/if}
+      {#if app.regular.phase === 'running' && app.regular.runtimeUpdateReady}
+        <div class="mt-3">
+          <Button size="sm" disabled={app.busy || !app.store} onclick={restartRuntime}>{tr('native.restartConfirm')}</Button>
+        </div>
+      {/if}
+    </section>
+  {/if}
 </div>

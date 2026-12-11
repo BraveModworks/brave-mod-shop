@@ -1,6 +1,6 @@
 //! Stage a verified setup under a fresh per-user cache directory. No path or
 //! executable content is accepted from IPC.
-use super::super::release::{Update, ASSET, MAX_INSTALLER};
+use super::super::release::{Update, MAX_INSTALLER};
 use crate::Res;
 use std::{
     fs::{self, OpenOptions},
@@ -46,7 +46,7 @@ fn stage_in(cache: &Path, update: &Update, bytes: &[u8]) -> Res<Staged> {
         .tempdir_in(cache)
         .map_err(|_| fail)?;
     check_parents(dir.path())?;
-    let path = dir.path().join(ASSET);
+    let path = dir.path().join(update.asset_name());
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -63,7 +63,7 @@ impl Staged {
     fn open_verified(&self, update: &Update) -> Res<fs::File> {
         let fail = "appUpdate.failed";
         check_parents(self.dir.path())?;
-        let path = self.dir.path().join(ASSET);
+        let path = self.dir.path().join(update.asset_name());
         let mut file = OpenOptions::new()
             .read(true)
             .share_mode(SHARE_READ)
@@ -88,7 +88,7 @@ impl Staged {
 
     pub(super) fn launch(self, update: &Update) -> Res<()> {
         let fail = "appUpdate.failed";
-        let path = self.dir.path().join(ASSET);
+        let path = self.dir.path().join(update.asset_name());
         let file = self.open_verified(update)?;
         // Keep the read handle open through CreateProcess so the verified
         // installer cannot be replaced or modified during handoff.
@@ -116,7 +116,7 @@ mod tests {
         let bytes = b"MZ synthetic setup";
         let update = test_update(bytes);
         let stage = stage_in(root.path(), &update, bytes).unwrap();
-        let path = stage.dir.path().join(ASSET);
+        let path = stage.dir.path().join(update.asset_name());
         let file = stage.open_verified(&update).unwrap();
         assert!(OpenOptions::new().write(true).open(&path).is_err());
         drop(file);

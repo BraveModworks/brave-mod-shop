@@ -66,6 +66,7 @@ export const api = {
   enable: (id: string, sha256: string) => invoke<Status>('enable_preview', { id, sha256 }),
   disable: () => invoke<Status>('disable_preview'),
   regularStatus: () => invoke<RegularStatus>('regular_status'),
+  checkRuntimeUpdate: () => invoke<RegularStatus>('check_runtime_update'),
   enableRegular: (id: string, sha256: string, revision: number) =>
     invoke<RegularStatus>('enable_regular_preview', { id, sha256, revision }),
   disableRegular: () => invoke<RegularStatus>('disable_regular_preview'),

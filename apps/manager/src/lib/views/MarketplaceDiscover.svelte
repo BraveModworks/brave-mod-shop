@@ -2,15 +2,29 @@
   import { onMount, tick } from 'svelte';
   import { tr, type Message } from '$lib/i18n.svelte';
   import { app } from '$lib/app.svelte';
-  import { appendListings, marketplaceError, marketplacePage, searchListings, type MarketplaceListing } from '$lib/marketplace';
+  import {
+    appendListings,
+    compareSemver,
+    marketplaceError,
+    marketplaceInstall,
+    marketplaceListing,
+    marketplacePage,
+    marketplaceStatus,
+    searchListings,
+    type MarketplaceListing
+  } from '$lib/marketplace';
+  import ModIcon from '$lib/components/ModIcon.svelte';
   import { Button } from '$lib/components/ui/button';
   import MarketplaceMod from './MarketplaceMod.svelte';
-  import { RefreshCw, Search } from '@lucide/svelte';
+  import { Download, RefreshCw, Search } from '@lucide/svelte';
 
   let listings = $state<MarketplaceListing[]>([]);
   let nextOffset = $state<number | null>(null);
   let busy = $state(true);
+  let downloadsAdvertised = $state(false);
   let error = $state<Message | null>(null);
+  let installingId = $state<string | null>(null);
+  let latestVersions = $state<Record<string, { id: string; version: string }>>({});
   let retryOffset = 0;
   let query = $state('');
   let disposed = false;
@@ -25,10 +39,26 @@
     busy = true;
     error = null;
     try {
-      const page = await marketplacePage(offset);
+      const [status, page] = await Promise.all([
+        offset === 0 ? marketplaceStatus().catch(() => null) : Promise.resolve(null),
+        marketplacePage(offset)
+      ]);
       if (!disposed) {
+        if (status) downloadsAdvertised = status.downloadsAdvertised;
         listings = offset === 0 ? page.listings : appendListings(listings, page.listings);
         nextOffset = page.nextOffset;
+        if (status?.downloadsAdvertised) {
+          for (const item of page.listings) {
+            if (!latestVersions[item.id]) {
+              void marketplaceListing(item.id).then((d) => {
+                const top = d.releases?.find((r) => !!r.id);
+                if (!disposed && top?.id) {
+                  latestVersions = { ...latestVersions, [item.id]: { id: top.id, version: top.version } };
+                }
+              }).catch(() => {});
+            }
+          }
+        }
       }
     } catch (reason) {
       if (!disposed) {
@@ -37,6 +67,32 @@
       }
     } finally {
       if (!disposed) busy = false;
+    }
+  }
+
+  async function installFromCard(listing: MarketplaceListing) {
+    if (installingId || app.busy || app.regularBlocked) return;
+    installingId = listing.id;
+    try {
+      let release = latestVersions[listing.id];
+      if (!release) {
+        const details = await marketplaceListing(listing.id);
+        const top = details.releases?.find((r) => !!r.id);
+        if (top?.id) release = { id: top.id, version: top.version };
+      }
+      if (!release) {
+        app.notify(tr('marketplace.noReleases'), true);
+        return;
+      }
+      const next = await app.run(
+        () => marketplaceInstall(listing.id, release.id),
+        tr('marketplace.installedSuccess', { name: listing.name })
+      );
+      if (next) app.go({ name: 'installed', id: listing.id });
+    } catch (reason) {
+      app.notify(tr(marketplaceError(reason)), true);
+    } finally {
+      installingId = null;
     }
   }
 
@@ -77,8 +133,8 @@
   </header>
 
   <div class="rounded-lg border border-line bg-sunken/70 p-4">
-    <p class="font-medium">{tr('marketplace.readOnly')}</p>
-    <p class="mt-1 max-w-[75ch] text-text-2">{tr('marketplace.trustNotice')}</p>
+    <p class="font-medium">{tr(downloadsAdvertised ? 'marketplace.betaChannel' : 'marketplace.readOnly')}</p>
+    <p class="mt-1 max-w-[75ch] text-text-2">{tr(downloadsAdvertised ? 'marketplace.installHelp' : 'marketplace.trustNotice')}</p>
     <p class="mt-2 max-w-[75ch] text-text-2">{tr('marketplace.nativeModWarning')}</p>
   </div>
 
@@ -105,18 +161,53 @@
     {#if visible.length > 0}
       <ul class="flex flex-col divide-y divide-line overflow-hidden rounded-lg border border-line bg-raised">
         {#each visible as listing (listing.id)}
+          {@const installed = app.preview(listing.id)}
+          {@const latest = latestVersions[listing.id]}
+          {@const hasUpdate = !!installed && !!latest && compareSemver(latest.version, installed.version) > 0}
           <li class="min-w-0 p-4 transition-colors duration-[var(--dur-fast)] hover:bg-hover/50">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 class="min-w-0 break-words font-semibold">
-                <button id="listing-{listing.id}" class="text-left text-accent-text hover:underline"
-                  onclick={() => app.go({ name: 'mod', id: listing.id })}>{listing.name}</button>
-              </h3>
-              <span class="text-[12px] text-text-2">{listing.category}</span>
+            <div class="flex flex-wrap items-start gap-3.5">
+              <ModIcon name={listing.name} iconPath={listing.icon_path} iconAlt={listing.icon_alt} size={44} />
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="min-w-0 break-words font-semibold">
+                      <button id="listing-{listing.id}" class="text-left text-accent-text hover:underline"
+                        onclick={() => app.go({ name: 'mod', id: listing.id })}>{listing.name}</button>
+                    </h3>
+                    {#if latest}
+                      <span class="mono rounded-xs bg-sunken px-1.5 py-0.5 text-[11px] text-text-2">{latest.version}</span>
+                    {/if}
+                    {#if hasUpdate && latest}
+                      <span class="rounded-xs bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent-text">{tr('marketplace.updateTo', { version: latest.version })}</span>
+                    {:else if installed}
+                      <span class="rounded-xs bg-ok-soft px-1.5 py-0.5 text-[11px] text-ok">{tr('common.installed')}</span>
+                    {/if}
+                  </div>
+                  <span class="text-[12px] text-text-2">{listing.category}</span>
+                </div>
+                {#if listing.authors.length > 0}
+                  <p class="mt-0.5 break-words text-[12px] text-text-2">{tr('marketplace.authors', { names: listing.authors.map(a => a.name).join(', ') })}</p>
+                {/if}
+                <p class="mt-1.5 break-words text-text-2">{listing.summary}</p>
+              </div>
+              {#if downloadsAdvertised}
+                <div class="flex shrink-0 items-center gap-2">
+                  {#if hasUpdate && latest}
+                    <Button size="sm" disabled={!!installingId || app.busy || app.regularBlocked} onclick={() => installFromCard(listing)}>
+                      <Download aria-hidden="true" />{installingId === listing.id ? tr('marketplace.installing') : tr('common.update')}
+                    </Button>
+                  {:else if installed}
+                    <Button size="sm" variant="outline" onclick={() => app.go({ name: 'installed', id: listing.id })}>
+                      {tr('marketplace.openInstalled')}
+                    </Button>
+                  {:else}
+                    <Button size="sm" disabled={!!installingId || app.busy || app.regularBlocked} onclick={() => installFromCard(listing)}>
+                      <Download aria-hidden="true" />{installingId === listing.id ? tr('marketplace.installing') : tr('common.install')}
+                    </Button>
+                  {/if}
+                </div>
+              {/if}
             </div>
-            {#if listing.authors.length > 0}
-              <p class="mt-1 break-words text-[12px] text-text-2">{tr('marketplace.authors', { names: listing.authors.map(a => a.name).join(', ') })}</p>
-            {/if}
-            <p class="mt-2 break-words text-text-2">{listing.summary}</p>
           </li>
         {/each}
       </ul>

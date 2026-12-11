@@ -17,6 +17,8 @@ param(
     [switch]$NoBuild,
     # Explicit, isolated synthetic-profile development package.
     [switch]$SdkNativePreview,
+    # Public Beta build of the BraveModworks desktop app.
+    [switch]$Beta,
     # Trusted build inputs, reviewed independently before packaging.
     [string]$RuntimeAssets,
     [string]$RuntimeManifestSha256,
@@ -76,13 +78,21 @@ function Confirm-RuntimeAssets([string]$Root, [string]$ManifestPin) {
 }
 
 $nativeConfig = Join-Path $app 'src-tauri/tauri.sdk-native-preview.json'
+$betaConfig = Join-Path $app 'src-tauri/tauri.beta.json'
+if ($SdkNativePreview -and $Beta) { throw 'Choose either -SdkNativePreview or -Beta, not both.' }
+$withRuntime = [bool]($SdkNativePreview -or $Beta)
 if ($SdkNativePreview) {
     if ($Config -or $NoBuild) { throw 'SDK native preview requires its dedicated configuration and a fresh build.' }
     if (!$RuntimeAssets -or !$RuntimeManifestSha256) { throw 'SDK native preview requires reviewed runtime assets and the manifest SHA-256.' }
     $RuntimeAssets = Confirm-RuntimeAssets $RuntimeAssets $RuntimeManifestSha256
     $Config = $nativeConfig
+} elseif ($Beta) {
+    if ($Config -or $NoBuild) { throw 'Beta packaging requires its dedicated configuration and a fresh build.' }
+    if (!$RuntimeAssets -or !$RuntimeManifestSha256) { throw 'Beta packaging requires reviewed runtime assets and the manifest SHA-256.' }
+    $RuntimeAssets = Confirm-RuntimeAssets $RuntimeAssets $RuntimeManifestSha256
+    $Config = $betaConfig
 } elseif ($RuntimeAssets -or $RuntimeManifestSha256) {
-    throw 'Runtime assets require explicit SDK native preview opt-in.'
+    throw 'Runtime assets require explicit SDK native preview or Beta opt-in.'
 }
 $base = Read-Json (Join-Path $app 'src-tauri/tauri.conf.json')
 $overlay = if ($Config) { Read-Json (Resolve-Path -LiteralPath $Config).Path } else { [pscustomobject]@{} }
@@ -99,6 +109,7 @@ if (!$binary) { $binary = 'bms-manager-app' }
 if (!$product -or !$version) { throw 'The Tauri configuration needs productName and version.' }
 
 $nativeIdentity = Read-Json $nativeConfig
+$betaIdentity = Read-Json $betaConfig
 $ordinaryPreview = Read-Json (Join-Path $app 'src-tauri/tauri.preview-bundle.json')
 foreach ($key in @('productName', 'identifier', 'mainBinaryName')) {
     $value = Get-Setting $key
@@ -108,14 +119,23 @@ foreach ($key in @('productName', 'identifier', 'mainBinaryName')) {
         if (!$value -or $value -eq $standard -or $value -eq $ordinaryPreview.$key) {
             throw "SDK native preview needs a distinct $key."
         }
-    } elseif ($value -eq $nativeIdentity.$key) {
-        throw 'SDK native preview identity requires explicit opt-in.'
+    } elseif ($Beta) {
+        if ($value -ne $betaIdentity.$key) {
+            throw "Beta packaging needs $key from tauri.beta.json."
+        }
+    } else {
+        if ($value -eq $nativeIdentity.$key) {
+            throw 'SDK native preview identity requires explicit opt-in.'
+        }
+        if ($key -ne 'identifier' -and $value -eq $betaIdentity.$key) {
+            throw 'Beta identity requires explicit -Beta opt-in.'
+        }
     }
 }
 
 $arguments = @('run', 'tauri', '--', 'build', '--ci', '--no-bundle', '--target', $triple)
 if ($Config) { $arguments += @('--config', (Resolve-Path -LiteralPath $Config).Path) }
-if ($SdkNativePreview) { $arguments += @('--features', 'regular-profile-dev') }
+if ($withRuntime) { $arguments += @('--features', 'regular-profile-dev') }
 $arguments += @('--', '--locked')
 
 if ($ValidateOnly) {
@@ -134,20 +154,20 @@ if (!$NoBuild) {
     $previousAssets = [Environment]::GetEnvironmentVariable('BMS_REGULAR_RUNTIME_ASSETS', 'Process')
     Push-Location $app
     try {
-        if ($SdkNativePreview) {
+        if ($withRuntime) {
             [Environment]::SetEnvironmentVariable('BMS_REGULAR_RUNTIME_ASSETS', $RuntimeAssets, 'Process')
         }
         & npm @arguments
         if ($LASTEXITCODE -ne 0) { throw "Tauri build failed (exit $LASTEXITCODE)." }
     } finally {
-        if ($SdkNativePreview) {
+        if ($withRuntime) {
             [Environment]::SetEnvironmentVariable('BMS_REGULAR_RUNTIME_ASSETS', $previousAssets, 'Process')
         }
         Pop-Location
     }
 }
 
-if ($SdkNativePreview) {
+if ($withRuntime) {
     # Recheck the reviewed inputs before making the setup available.
     $null = Confirm-RuntimeAssets $RuntimeAssets $RuntimeManifestSha256
 }

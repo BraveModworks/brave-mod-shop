@@ -14,7 +14,7 @@
   const groups = $derived(snapshot?.kind === 'grouped' ?
     fromGrouped(snapshot.schema, getLocale(), snapshot.fonts ?? []) : [{ label: '', fields: bundle.settings.map(fromSdk) }]);
   const values = $derived(snapshot?.kind === 'grouped' ? snapshot.overrides : snapshot?.values ?? {});
-  const blocked = $derived(app.busy || !snapshot || snapshot.revision !== app.store?.revision);
+  const blocked = $derived(app.busy || app.regularBlocked || !snapshot || snapshot.revision !== app.store?.revision);
   const anyChanged = $derived(groups.some((group) => group.fields.some((f) => f.key in values && !same(values[f.key], f.default))));
   const resourceFields = $derived(groups.flatMap((group) => group.fields).filter((f) => f.source === 'fonts' || f.code === 'css'));
   const missingFont = $derived.by(() => {
@@ -88,6 +88,9 @@
 {:else}
   {#if error}<p role="alert" class="mb-2 text-err">{error}</p>{/if}
   {#if snapshot}
+    {#if app.regularBlocked}
+      <p role="status" class="mb-3 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-text-2">{tr(app.regular.phase === 'recovery' ? 'native.recovery' : 'native.busy')}</p>
+    {/if}
     <p class="mb-3 text-[12.5px] text-text-2">{tr('mod.form.saved')}</p>
     {#if resourceFields.length}<p class="mb-3 text-[12.5px] text-text-2">{tr('modSettings.resourcePreviewOnly')}</p>{/if}
     {#if missingFont}<p role="status" class="mb-3 text-[12.5px] text-text-2">{tr('modSettings.fontMissing')}</p>{/if}

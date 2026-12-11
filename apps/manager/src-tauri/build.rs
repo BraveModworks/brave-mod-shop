@@ -4,6 +4,8 @@ const COMMANDS: &[&str] = &[
     "marketplace_page",
     "marketplace_listing",
     "marketplace_status",
+    "marketplace_icon",
+    "marketplace_install",
     "store_status",
     "migrate_preview_store",
     "export_diagnostics",
@@ -16,6 +18,7 @@ const COMMANDS: &[&str] = &[
     "check_manager_update",
     "install_manager_update",
     "regular_status",
+    "check_runtime_update",
     "set_crash_logging",
     "enable_regular_preview",
     "disable_regular_preview",
@@ -66,19 +69,24 @@ fn main() {
 fn regular_assets() {
     use std::{env, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=BMS_REGULAR_RUNTIME_ASSETS");
+    println!("cargo:rerun-if-env-changed=BMS_REGULAR_RUNTIME_REVISION");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("regular_assets.rs");
     let source = if env::var_os("CARGO_FEATURE_REGULAR_PROFILE_DEV").is_some()
         && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
     {
         env::var_os("BMS_REGULAR_RUNTIME_ASSETS").map(|root| {
             let root = PathBuf::from(root).canonicalize().expect("runtime asset directory");
+            let revision = env::var("BMS_REGULAR_RUNTIME_REVISION")
+                .ok()
+                .map(|raw| raw.trim().parse::<u32>().expect("invalid BMS_REGULAR_RUNTIME_REVISION"))
+                .unwrap_or(0);
             let paths = ["runtime.json", "bms-regular-host.exe", "Brave Stack Tabs Preview.exe", "native-module.dll"]
                 .map(|name| root.join(name));
             for path in &paths {
                 assert!(path.is_file(), "missing first-party runtime asset");
                 println!("cargo:rerun-if-changed={}", path.display());
             }
-            format!("static EMBEDDED: Option<Embedded> = Some(Embedded {{ manifest: include_bytes!({:?}), controller: include_bytes!({:?}), launcher: include_bytes!({:?}), adapter: include_bytes!({:?}) }});",
+            format!("static EMBEDDED: Option<Embedded> = Some(Embedded {{ revision: {revision}, manifest: include_bytes!({:?}), controller: include_bytes!({:?}), launcher: include_bytes!({:?}), adapter: include_bytes!({:?}) }});",
                 paths[0], paths[1], paths[2], paths[3])
         })
     } else {

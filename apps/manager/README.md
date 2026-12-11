@@ -99,7 +99,7 @@ webview. Do not package or distribute this feature in production.
 |---|---|
 | Desktop Discover | The native client reads public listings from the fixed HTTPS marketplace origin. Discover reports empty and unavailable results separately. [Desktop marketplace discovery](../../docs/desktop-marketplace-discovery.md) |
 | Installed › developer previews | `PreviewManager`: import (native dialog in Rust, 512 KiB bound), remove, digest-bound preview consent, one exclusive preview, safe-mode blocking |
-| A mod's settings page (from Installed) | Real bundles carry SDK scalar v1 or grouped v2 settings. Values are validated and saved for the exact bundle while previews are off or active. An edit stops the active preview. Sample mods use the same grouped form renderer. |
+| A mod's settings page (from Installed) | Real bundles carry SDK scalar v1 or grouped v2 settings. Values are validated and saved for the exact bundle; editing stops an active synthetic preview, while active native previews require disabling the mod first. Supported `tabGroupPolicy.maxMembersSetting` values (`2–512`) are applied on the next consented native activation. Sample mods use the same grouped form renderer. |
 | Developer Studio › Settings schema | `form_settings::validate_form_schema`, the same validator as `bms settings-lint` |
 | Developer Studio › Check a bundle | `bms_sdk::inspect_file`: the SDK's own validation and digest, without importing |
 | Settings › Diagnostics › Preview store and safe mode | `PreviewManager` reports store availability and revision, and persists safe mode. A native save dialog exports a local JSON report of app version, preview ID/version inventory and preview-store status. |

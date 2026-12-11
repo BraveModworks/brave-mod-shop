@@ -76,6 +76,7 @@ impl IsolatedPreviewLease<'_> {
             approved_package_digest,
             package_expires_at: expiry,
             scope: RuntimeTabPreview::fresh_scope()?,
+            max_stack_members: 0,
         })
     }
 }

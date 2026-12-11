@@ -55,10 +55,11 @@ An ordinary rejected guest request does not revoke an existing valid claim;
 the trusted host can revoke on fault. Authenticated transport failure revokes
 the session. These are synthetic transitions, not verified native restoration.
 
-32 items keep snapshots within the current frame bound without expanding the
-transport's attack surface. Larger native models require future bounded
-pagination or a revised protocol; the pure geometry planner can accept up
-to 128 items. JavaScript author tooling must reject revisions beyond safe
+The v1 native ABI accepts up to 32 visible items per snapshot, while the v2
+multi-window runtime ABI and pure geometry planner (`plan_rows_compressed`)
+support up to 512 items and 255 tab groups per window, compressing crowded rows
+evenly across the available width instead of clipping or rejecting. JavaScript
+author tooling must reject revisions beyond safe
 integer precision, rather than rounding a revision.
 
 ## Author verification

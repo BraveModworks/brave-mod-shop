@@ -10,10 +10,20 @@ use crate::{
     },
     Res, Store,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 mod cache;
+
+static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+struct RefreshGuard;
+impl Drop for RefreshGuard {
+    fn drop(&mut self) {
+        REFRESHING.store(false, Ordering::Release);
+    }
+}
 
 const INTERVAL: Duration = Duration::from_secs(30 * 60);
 const MANIFEST: &str = "runtime.json";
@@ -75,7 +85,14 @@ fn seen(app: &AppHandle, build: &str, revision: u32) -> Res<bool> {
     Ok(runtime.has_seen_update(build, revision))
 }
 
-async fn refresh(app: &AppHandle) -> Res<()> {
+pub(super) async fn refresh(app: &AppHandle) -> Res<()> {
+    if !assets::available() || !github::enabled(app) {
+        return Err("native.runtimeUnavailable".into());
+    }
+    if REFRESHING.swap(true, Ordering::AcqRel) {
+        return Err("native.busy".into());
+    }
+    let _guard = RefreshGuard;
     let Some(build) = detect_brave()
         .await
         .into_iter()

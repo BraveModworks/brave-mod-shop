@@ -263,7 +263,10 @@ impl RegularRuntime {
     }
 
     pub(super) fn has_seen_update(&self, build: &str, revision: u32) -> bool {
-        self.next_runtime
+        assets::embedded().ok().is_some_and(|bundled| {
+            bundled.revision > 0 && bundled.pins.version == build && bundled.revision >= revision
+        }) || self
+            .next_runtime
             .as_ref()
             .is_some_and(|runtime| runtime.pins.version == build && runtime.revision >= revision)
             || self
@@ -319,7 +322,13 @@ impl RegularRuntime {
 
     /// The exact package has been approved. Verify the supported browser
     /// before stopping an existing session or requesting normal closure.
-    pub fn start(&mut self, package: Package, digest: &str, bytes: &[u8]) -> Result<(), String> {
+    pub fn start(
+        &mut self,
+        package: Package,
+        digest: &str,
+        bytes: &[u8],
+        max_stack_members: u16,
+    ) -> Result<(), String> {
         self.preflight()?;
         if !assets::sha256(bytes).eq_ignore_ascii_case(digest) {
             return Err("native.selectionChanged".into());
@@ -333,8 +342,9 @@ impl RegularRuntime {
         // Stage immediately before launch, not while waiting for the old
         // browser to exit. If preparation fails, reopen stock only if no
         // uncertain native session exists.
-        let result = launch::Prepared::new(&self.root, bytes, &runtime)
-            .and_then(|prepared| prepared.spawn(&self.root, package.clone(), digest));
+        let result = launch::Prepared::new(&self.root, bytes, &runtime).and_then(|prepared| {
+            prepared.spawn(&self.root, package.clone(), digest, max_stack_members)
+        });
         match result {
             Ok(session) => {
                 self.session = Some(session);

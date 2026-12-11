@@ -1,0 +1,369 @@
+name: Automated Brave runtime build
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: Optional official Brave stable tag (e.g. v1.101.63); blank uses latest
+        type: string
+        default: ""
+      shop_ref:
+        description: Branch or commit of BraveModworks/brave-mod-shop with regular-profile runtime sources
+        type: string
+        default: feat/multi-window-high-tabs
+      native_ref:
+        description: Branch or commit of Beelzebub2/brave-stack-tabs-native
+        type: string
+        default: feat/multi-window-high-tabs
+      force_revision:
+        description: Build a new revision even if this Brave build already has a runtime release
+        type: boolean
+        default: false
+      dry_run:
+        description: Verify bindings, build, and test runtime without publishing a GitHub release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brave-runtime-auto-build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check latest official Brave build
+    if: >-
+      ${{ github.repository == 'BraveModworks/brave-mod-shop' &&
+          github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.plan.outputs.should_build }}
+      brave_tag: ${{ steps.plan.outputs.brave_tag }}
+      brave_build: ${{ steps.plan.outputs.brave_build }}
+      archive_name: ${{ steps.plan.outputs.archive_name }}
+      archive_url: ${{ steps.plan.outputs.archive_url }}
+      archive_sha256: ${{ steps.plan.outputs.archive_sha256 }}
+      existing_revision: ${{ steps.plan.outputs.existing_revision }}
+      next_revision: ${{ steps.plan.outputs.next_revision }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      shop_sha: ${{ steps.shop_ref.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Plan runtime build for official Brave release
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHOP_REPO: ${{ github.repository }}
+          TARGET_TAG: ${{ inputs.target_tag || '' }}
+          FORCE_REVISION: ${{ inputs.force_revision == true && '1' || '' }}
+        run: |
+          set -euo pipefail
+          args=(--shop-repo "$SHOP_REPO" --github-output "$GITHUB_OUTPUT")
+          if [[ -n "$TARGET_TAG" ]]; then
+            args+=(--target-tag "$TARGET_TAG")
+          fi
+          if [[ -n "$FORCE_REVISION" ]]; then
+            args+=(--force-revision)
+          fi
+          python3 -B tools/plan-brave-runtime-release.py "${args[@]}" | tee "$RUNNER_TEMP/runtime-plan.json"
+      - name: Resolve runtime source revision
+        id: shop_ref
+        if: ${{ steps.plan.outputs.should_build == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHOP_REPO: ${{ github.repository }}
+          SHOP_REF: ${{ inputs.shop_ref || 'feat/multi-window-high-tabs' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SHOP_REF" =~ ^[A-Za-z0-9._/-]+$ || "$SHOP_REF" == *".."* || "$SHOP_REF" == /* ]]; then
+            echo "::error::Invalid shop_ref value: ${SHOP_REF}"
+            exit 1
+          fi
+          sha="$(gh api "repos/${SHOP_REPO}/commits/${SHOP_REF}" --jq .sha)"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Failed to resolve ${SHOP_REPO}@${SHOP_REF} to a commit SHA (got: ${sha})."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Summarize check result
+        if: always()
+        shell: bash
+        run: |
+          plan="$RUNNER_TEMP/runtime-plan.json"
+          if [[ -s "$plan" ]]; then
+            {
+              echo '## Brave runtime intake'
+              echo
+              printf -- '- Brave build: `%s` (`%s`)\n' "$(jq -r .windows_x64_build "$plan")" "$(jq -r .tag "$plan")"
+              printf -- '- Existing revision: `%s`\n' "$(jq -r .existing_revision "$plan")"
+              printf -- '- Target release tag: `%s`\n' "$(jq -r .release_tag "$plan")"
+              printf -- '- Build required: `%s`\n' "$(jq -r .should_build "$plan")"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  bindings:
+    name: Verify Brave PDB and generate bindings
+    needs: check
+    if: ${{ !cancelled() && needs.check.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      native_sha: ${{ steps.native_ref.outputs.sha }}
+      brave_sha256: ${{ steps.generate.outputs.brave_sha256 }}
+      chrome_sha256: ${{ steps.generate.outputs.chrome_sha256 }}
+    steps:
+      - name: Verify native adapter deploy key is configured
+        shell: bash
+        env:
+          HAS_DEPLOY_KEY: ${{ secrets.NATIVE_ADAPTER_DEPLOY_KEY != '' && 'yes' || 'no' }}
+        run: |
+          if [[ "$HAS_DEPLOY_KEY" != "yes" ]]; then
+            echo "::error::Missing repository secret NATIVE_ADAPTER_DEPLOY_KEY (read-only SSH deploy key on Beelzebub2/brave-stack-tabs-native)."
+            exit 1
+          fi
+      - name: Check out native adapter repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Beelzebub2/brave-stack-tabs-native
+          ref: ${{ inputs.native_ref || 'feat/multi-window-high-tabs' }}
+          ssh-key: ${{ secrets.NATIVE_ADAPTER_DEPLOY_KEY }}
+          path: native-adapter
+          persist-credentials: false
+      - name: Record native adapter revision and run generator tests
+        id: native_ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git -C native-adapter rev-parse HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          node --version
+          (cd native-adapter && node --test tests/*.test.mjs)
+      - name: Download Brave archive and structurally verify PDB bindings
+        id: generate
+        shell: bash
+        env:
+          BRAVE_BUILD: ${{ needs.check.outputs.brave_build }}
+          BRAVE_TAG: ${{ needs.check.outputs.brave_tag }}
+          ARCHIVE_URL: ${{ needs.check.outputs.archive_url }}
+          ARCHIVE_SHA256: ${{ needs.check.outputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/brave-bindings"
+          out="$RUNNER_TEMP/verified-bindings"
+          mkdir -p "$work" "$out"
+
+          curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
+            "$ARCHIVE_URL" -o "$work/brave.zip"
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$work/brave.zip" | sha256sum -c -
+
+          unzip -q -j "$work/brave.zip" "brave.exe" "${BRAVE_BUILD}/chrome.dll" -d "$work"
+          rm -f "$work/brave.zip"
+
+          brave_sha="$(sha256sum "$work/brave.exe" | awk '{print $1}')"
+          chrome_sha="$(sha256sum "$work/chrome.dll" | awk '{print $1}')"
+          echo "brave_sha256=$brave_sha" >> "$GITHUB_OUTPUT"
+          echo "chrome_sha256=$chrome_sha" >> "$GITHUB_OUTPUT"
+
+          pe_json="$work/pe-identity.json"
+          if ! node native-adapter/tools/pe-symbols.mjs "$work/chrome.dll" --head > "$pe_json"; then
+            {
+              echo "## Brave ${BRAVE_BUILD} PDB unavailable"
+              echo
+              echo "Official Brave symbol server did not return HTTP 200 for \`chrome.dll.pdb\` yet. The next scheduled run will retry."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          pdb_url="$(jq -r .url "$pe_json")"
+          if [[ "$pdb_url" != https://brave-symbols.s3.brave.com/chrome.dll.pdb/*/chrome.dll.pdb ]]; then
+            echo "::error::Unexpected PDB URL: $pdb_url"
+            exit 1
+          fi
+
+          curl --fail --silent --show-error --location --compressed --retry 3 --retry-delay 5 \
+            "$pdb_url" -o "$work/chrome.dll.pdb"
+
+          if ! node native-adapter/tools/generate-native-bindings.mjs --auto-verify-abi \
+            "$work/chrome.dll.pdb" "$work/chrome.dll" \
+            "$out/native-bindings.h" "$out/native-bindings.json" 2>&1 | tee "$work/bindings.log"; then
+            {
+              echo "## Brave ${BRAVE_BUILD} ABI compatibility check failed closed"
+              echo
+              echo 'Brave changed a required tab-strip symbol, vtable slot, or struct ABI. No Windows build or runtime release was produced.'
+              echo
+              echo '```text'
+              tail -n 40 "$work/bindings.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            rm -rf "$work"
+            exit 1
+          fi
+
+          jq -n \
+            --arg version "$BRAVE_BUILD" \
+            --arg tag "$BRAVE_TAG" \
+            --arg archive_sha256 "$ARCHIVE_SHA256" \
+            --arg brave_sha256 "$brave_sha" \
+            --arg chrome_sha256 "$chrome_sha" \
+            '{version: $version, tag: $tag, archive_sha256: $archive_sha256, brave_sha256: $brave_sha256, chrome_sha256: $chrome_sha256}' \
+            > "$out/browser-pins.json"
+
+          rm -rf "$work"
+      - name: Upload verified bindings artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-bindings-${{ needs.check.outputs.brave_build }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-bindings
+          if-no-files-found: error
+          retention-days: 1
+
+  sdk-source:
+    needs: [check, bindings]
+    if: ${{ !cancelled() && needs.check.outputs.should_build == 'true' && needs.bindings.result == 'success' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sdk-source.yml
+    with:
+      revision: ${{ needs.check.outputs.shop_sha }}
+
+  build-and-publish:
+    name: Build, test, and publish Windows runtime
+    needs: [check, bindings, sdk-source]
+    if: >-
+      ${{ !cancelled() &&
+          needs.check.outputs.should_build == 'true' &&
+          needs.bindings.result == 'success' &&
+          needs.sdk-source.result == 'success' }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out shop repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.shop_sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - name: Check out verified native adapter revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Beelzebub2/brave-stack-tabs-native
+          ref: ${{ needs.bindings.outputs.native_sha }}
+          ssh-key: ${{ secrets.NATIVE_ADAPTER_DEPLOY_KEY }}
+          path: _native-adapter
+          persist-credentials: false
+      - name: Check out pinned MinHook revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: TsudaKageyu/minhook
+          ref: c3fcafdc10146beb5919319d0683e44e3c30d537
+          path: _native-adapter/build/minhook
+          persist-credentials: false
+      - name: Cache Cargo registry and release artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: runtime-build-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'sdk/Cargo.lock') }}
+          restore-keys: |
+            runtime-build-${{ runner.os }}-
+      - name: Download verified bindings artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: verified-bindings-${{ needs.check.outputs.brave_build }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-bindings
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - name: Build, test, and validate regular-profile runtime
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'runtime-output'
+          ./tools/build-regular-runtime.ps1 `
+            -NativeRepo (Join-Path $PWD '_native-adapter') `
+            -BindingsDir (Join-Path $env:RUNNER_TEMP 'verified-bindings') `
+            -MinHookDir (Join-Path $PWD '_native-adapter\build\minhook') `
+            -OutDir $out
+      - name: Upload built runtime artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.check.outputs.release_tag }}
+          path: ${{ runner.temp }}/runtime-output/release-assets
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish runtime prerelease
+        if: ${{ inputs.dry_run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRAVE_BUILD: ${{ needs.check.outputs.brave_build }}
+          BRAVE_TAG: ${{ needs.check.outputs.brave_tag }}
+          NEXT_REVISION: ${{ needs.check.outputs.next_revision }}
+          RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
+          NATIVE_SHA: ${{ needs.bindings.outputs.native_sha }}
+          SHOP_SHA: ${{ needs.check.outputs.shop_sha }}
+          CHROME_SHA256: ${{ needs.bindings.outputs.chrome_sha256 }}
+        run: |
+          $assets = Join-Path $env:RUNNER_TEMP 'runtime-output\release-assets'
+          $manifestSha = (Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'runtime-output\manifest.sha256') -Raw).Trim()
+          $notes = @(
+            "Automated Windows x64 regular-profile runtime revision $env:NEXT_REVISION for official Brave $env:BRAVE_BUILD ($env:BRAVE_TAG)."
+            ""
+            "### Verified inputs"
+            "- Brave build: ``$env:BRAVE_BUILD`` (``chrome.dll`` SHA-256: ``$env:CHROME_SHA256``)"
+            "- ``runtime.json`` SHA-256: ``$manifestSha``"
+            "- ``brave-mod-shop`` revision: ``$env:SHOP_SHA``"
+            "- ``brave-stack-tabs-native`` revision: ``$env:NATIVE_SHA``"
+            ""
+            "Bindings were structurally verified from Brave's official PE/PDB (all required symbols, vtable slots, inheritance offsets, and ABI layouts) and all C++ adapter unit tests passed before publication. BraveModworks managers on protocol v1 download and verify this runtime automatically in the background."
+          ) -join "`n"
+          $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          [IO.File]::WriteAllText($notesPath, $notes + "`n", [Text.UTF8Encoding]::new($false))
+          & gh release create $env:RELEASE_TAG `
+            (Join-Path $assets 'runtime.json') `
+            (Join-Path $assets 'runtime-controller.exe') `
+            (Join-Path $assets 'runtime-launcher.exe') `
+            (Join-Path $assets 'runtime-adapter.dll') `
+            --target $env:SHOP_SHA `
+            --prerelease `
+            --title "BraveModworks Runtime for Brave $env:BRAVE_BUILD (revision $env:NEXT_REVISION)" `
+            --notes-file $notesPath
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish GitHub release $env:RELEASE_TAG." }
+      - name: Write build summary
+        if: always()
+        env:
+          BRAVE_BUILD: ${{ needs.check.outputs.brave_build }}
+          RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
+          SHOP_SHA: ${{ needs.check.outputs.shop_sha }}
+          NATIVE_SHA: ${{ needs.bindings.outputs.native_sha }}
+          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+        run: |
+          $lines = @(
+            "## Windows x64 runtime build"
+            ""
+            "- Brave build: ``$env:BRAVE_BUILD``"
+            "- Release tag: ``$env:RELEASE_TAG``"
+            "- Shop revision: ``$env:SHOP_SHA``"
+            "- Native adapter revision: ``$env:NATIVE_SHA``"
+            "- Dry run: ``$env:DRY_RUN``"
+          )
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

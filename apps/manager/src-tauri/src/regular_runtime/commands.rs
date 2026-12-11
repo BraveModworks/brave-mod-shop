@@ -17,12 +17,23 @@ use crate::{
 use bms_manager::PreviewManager;
 use tauri::{Manager, State};
 
-/// The capabilities the regular-profile runtime applies.
-const CAPABILITIES: [&str; 3] = ["ui.layout.tabs", "ui.layout.rows", "ui.tab-groups"];
-
 #[tauri::command]
 pub(crate) async fn regular_status(s: State<'_, Store>) -> Res<RegularStatus> {
     Ok(snapshot(&s)?.0)
+}
+
+#[tauri::command]
+pub(crate) async fn check_runtime_update(app: tauri::AppHandle, s: State<'_, Store>) -> Res<RegularStatus> {
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    {
+        super::update::refresh(&app).await?;
+        Ok(snapshot(&s)?.0)
+    }
+    #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+    {
+        let _ = (app, s);
+        Err("native.runtimeUnavailable".into())
+    }
 }
 
 #[tauri::command]
@@ -47,17 +58,28 @@ fn snapshot(s: &State<'_, Store>) -> Res<(RegularStatus, u64)> {
     Ok((runtime.status(), runtime.generation()))
 }
 
-fn selection(s: &State<'_, Store>, id: &str, digest: &str, revision: u64) -> Res<(String, u64)> {
+fn selection(
+    s: &State<'_, Store>,
+    id: &str,
+    digest: &str,
+    revision: u64,
+) -> Res<(String, Vec<String>, u64)> {
     let guard = lock_regular_owner(s)?;
     let manager = guard.as_ref().map_err(|_| "native.selectionChanged")?;
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
     runtime.preflight()?;
     manager
-        .read_exact_tab_preview(id, digest, revision)
+        .read_exact_tab_preview_with_options(id, digest, revision)
         .map_err(|_| "native.selectionChanged")?;
     manager
         .inspect_preview(id)
-        .map(|p| (p.version().to_string(), runtime.generation()))
+        .map(|p| {
+            (
+                p.version().to_string(),
+                p.capabilities().to_vec(),
+                runtime.generation(),
+            )
+        })
         .map_err(|_| "native.selectionChanged".into())
 }
 
@@ -106,7 +128,7 @@ async fn apply(
 }
 
 /// Asks before applying the exact SDK package to the regular Brave profile.
-fn consent(id: &str, version: &str, sha256: &str) -> Prompt {
+fn consent(id: &str, version: &str, sha256: &str, capabilities: Vec<String>) -> Prompt {
     Prompt {
         tone: Tone::Warning,
         title: "native.consentTitle",
@@ -128,7 +150,7 @@ fn consent(id: &str, version: &str, sha256: &str) -> Prompt {
         ],
         tags: Some(Tags {
             label: "preview.capabilities",
-            items: CAPABILITIES.map(str::to_owned).to_vec(),
+            items: capabilities,
         }),
     }
 }
@@ -167,8 +189,8 @@ pub(crate) async fn enable_regular_preview(
     sha256: String,
     revision: u64,
 ) -> Res<RegularStatus> {
-    let (version, generation) = selection(&s, &id, &sha256, revision)?;
-    let approved = prompt::confirm(&app, &consent(&id, &version, &sha256))
+    let (version, capabilities, generation) = selection(&s, &id, &sha256, revision)?;
+    let approved = prompt::confirm(&app, &consent(&id, &version, &sha256, capabilities))
         .await
         .map_err(|_| "native.startFailed")?;
     if !approved {
@@ -180,10 +202,15 @@ pub(crate) async fn enable_regular_preview(
         Operation::Enable,
         Some(id.clone()),
         move |manager, runtime| {
-            let bytes = manager
-                .read_exact_tab_preview(&id, &sha256, revision)
+            let preview = manager
+                .read_exact_tab_preview_with_options(&id, &sha256, revision)
                 .map_err(|_| "native.selectionChanged")?;
-            runtime.start(Package { id, version }, &sha256, &bytes)
+            runtime.start(
+                Package { id, version },
+                &sha256,
+                &preview.bytes,
+                preview.max_stack_members,
+            )
         },
     )
     .await
@@ -247,9 +274,16 @@ pub(crate) async fn recover_regular_preview(
 mod tests {
     use super::*;
 
+    const CAPABILITIES: [&str; 3] = ["ui.layout.tabs", "ui.layout.rows", "ui.tab-groups"];
+
     #[test]
     fn consent_names_the_exact_package_digest_and_capabilities() {
-        let prompt = consent("org.example.tabs", "1.2.3", "ab12");
+        let caps: Vec<String> = CAPABILITIES
+            .into_iter()
+            .chain(["settings.local"])
+            .map(str::to_owned)
+            .collect();
+        let prompt = consent("org.example.tabs", "1.2.3", "ab12", caps.clone());
         assert_eq!(prompt.tone, Tone::Warning);
         let facts: Vec<_> = prompt
             .facts
@@ -264,12 +298,17 @@ mod tests {
                 ("prompt.sha256", "ab12"),
             ]
         );
-        assert_eq!(prompt.tags.unwrap().items, CAPABILITIES);
+        assert_eq!(prompt.tags.unwrap().items, caps);
     }
 
     #[test]
     fn regular_prompt_keys_are_in_every_catalog() {
-        for prompt in [consent("id", "1.0.0", "00"), disable("id"), recovery()] {
+        let caps = CAPABILITIES.map(str::to_owned).to_vec();
+        for prompt in [
+            consent("id", "1.0.0", "00", caps),
+            disable("id"),
+            recovery(),
+        ] {
             prompt::assert_keys_in_catalogs(&prompt);
         }
     }
