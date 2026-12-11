@@ -967,5 +967,14 @@
   "marketplace.runtimeNotActive": "No native runtime session is active right now. Updates download automatically when needed.",
   "marketplace.runtimeChecked": "Runtime check completed.",
   "marketplace.betaChannel": "BraveModworks Beta",
-  "settings.betaAbout": "BraveModworks {version}"
+  "settings.betaAbout": "BraveModworks {version}",
+  "setup.betaNotice": "Beta release: install reviewed mods from Discover and apply supported tab mods to Brave Release after confirming restart.",
+  "setup.versionPlatform": "{version} · Windows x64",
+  "setup.betaUpdatesHint": "Check for mod, desktop app, and Brave runtime updates any time from the Updates tab.",
+  "installed.betaHint": "Manage installed mods. Turn a mod on to apply it to Brave, or import a local developer bundle.",
+  "installed.emptyBetaHint": "Install a mod from Discover, or import a local bundle from Developer Studio.",
+  "nav.runtimeReady": "Brave runtime ready",
+  "nav.noActiveMod": "No active mod",
+  "settings.betaCatalogStatus": "Verified via SHA-256",
+  "settings.betaCatalogSyncHint": "Discover and Updates fetch listings, icons, and verified packages from bravemodworks.rrmtools.uk, and check GitHub Releases for app and runtime updates."
 }

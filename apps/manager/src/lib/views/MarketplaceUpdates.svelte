@@ -23,7 +23,7 @@
     iconAlt: string | null;
   };
 
-  const DEFAULT_VERSION = '0.3.0-beta.1';
+  const DEFAULT_VERSION = '0.3.0-beta.2';
   const formatBrave = (build: string) => `Brave ${build}`;
   let checkingMods = $state(false);
   let checkedOnce = $state(false);

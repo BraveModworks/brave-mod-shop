@@ -967,5 +967,14 @@
   "marketplace.runtimeNotActive": "Derzeit ist keine native Laufzeitsitzung aktiv. Updates werden bei Bedarf automatisch heruntergeladen.",
   "marketplace.runtimeChecked": "Laufzeitprüfung abgeschlossen.",
   "marketplace.betaChannel": "BraveModworks Beta",
-  "settings.betaAbout": "BraveModworks {version}"
+  "settings.betaAbout": "BraveModworks {version}",
+  "setup.betaNotice": "Beta-Version: Installiere geprüfte Mods aus Entdecken und wende unterstützte Tab-Mods nach bestätigtem Neustart auf Brave Release an.",
+  "setup.versionPlatform": "{version} · Windows x64",
+  "setup.betaUpdatesHint": "Suche jederzeit unter Updates nach Aktualisierungen für Mods, Desktop-App und Brave-Laufzeit.",
+  "installed.betaHint": "Verwalte installierte Mods. Aktiviere eine Mod für Brave oder importiere ein lokales Entwicklerpaket.",
+  "installed.emptyBetaHint": "Installiere eine Mod aus Entdecken oder importiere ein lokales Paket im Developer Studio.",
+  "nav.runtimeReady": "Brave-Laufzeit bereit",
+  "nav.noActiveMod": "Keine aktive Mod",
+  "settings.betaCatalogStatus": "Per SHA-256 verifiziert",
+  "settings.betaCatalogSyncHint": "Entdecken und Updates laden Einträge, Symbole und verifizierte Pakete von bravemodworks.rrmtools.uk und prüfen GitHub Releases auf App- und Laufzeit-Updates."
 }

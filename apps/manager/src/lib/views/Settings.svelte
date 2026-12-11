@@ -20,7 +20,7 @@
   import wordLight from '../../assets/wordmark-on-light.png';
 
   const SOURCE_REPOSITORY = 'BraveModworks/brave-mod-shop';
-  const DEFAULT_VERSION = '0.3.0-beta.1';
+  const DEFAULT_VERSION = '0.3.0-beta.2';
 
   const page = $derived(app.route.name === 'settings' && app.route.page && PAGES[app.route.page] ? app.route.page : 'appearance');
   let q = $state('');
@@ -227,8 +227,8 @@
         {:else if page === 'updates'}
           {#snippet updBody()}
             {#if inTauri()}
-              <Row id="marketplace-updates" label={tr('nav.updates')} hint={tr('marketplace.signedUpdatesRequired')} flash={flash === 'marketplace-updates'}>
-                <Button size="sm" variant="outline" onclick={() => app.go({ name: 'updates' })}>{tr('marketplace.serviceStatus')}</Button>
+              <Row id="marketplace-updates" label={tr('nav.updates')} hint={tr('setup.betaUpdatesHint')} flash={flash === 'marketplace-updates'}>
+                <Button size="sm" variant="outline" onclick={() => app.go({ name: 'updates' })}>{tr('marketplace.checkMods')}</Button>
               </Row>
             {:else}
             <PrefSelect k="updMode" id="updmode" label={tr('settings.updateMode')} hint={tr('settings.updateModeHint')} options={{ installCompatible: tr('settings.installCompatible'), downloadThenAsk: tr('settings.downloadAsk'), notifyOnly: tr('settings.notifyOnly'), disabled: tr('settings.noCheck') }} pending="updates" flash={flash === 'updmode'} />
@@ -301,7 +301,11 @@
 
         {:else if page === 'security'}
           {#snippet pkgBody()}
-            <Row id="catalog" label={tr('settings.catalogIndex')} hint={tr('settings.catalogIndexHint')} pending="catalog" flash={flash === 'catalog'}><span class="text-[12.5px] text-text-3">{tr('settings.notAvailable')}</span></Row>
+            {#if inTauri()}
+              <Row id="catalog" label={tr('settings.catalogIndex')} hint={tr('marketplace.installHelp')} flash={flash === 'catalog'}><span class="flex items-center gap-1 text-[12.5px] text-ok"><CircleCheck class="size-3.5" aria-hidden="true" />{tr('settings.betaCatalogStatus')}</span></Row>
+            {:else}
+              <Row id="catalog" label={tr('settings.catalogIndex')} hint={tr('settings.catalogIndexHint')} pending="catalog" flash={flash === 'catalog'}><span class="text-[12.5px] text-text-3">{tr('settings.notAvailable')}</span></Row>
+            {/if}
             <Row id="previews" label={tr('settings.devPreviews')} hint={tr('settings.devPreviewsHint')}><span class="flex items-center gap-1 text-[12.5px] text-ok"><CircleCheck class="size-3.5" aria-hidden="true" />{tr('settings.enforced')}</span></Row>
           {/snippet}
           {@render card(tr('settings.packages'), pkgBody)}
@@ -309,7 +313,11 @@
           {#snippet netBody()}
             <div id="row-network" class="flex flex-col gap-3 p-4 text-[12.5px] {flash === 'network' ? 'bg-accent-soft' : ''}">
               <p class="flex gap-2"><CircleCheck class="mt-0.5 size-4 shrink-0 text-ok" aria-hidden="true" /><span>{tr('settings.webviewPrivacy')}</span></p>
-              <div><p class="font-medium">{tr('settings.catalogSync')} <Pending issue="catalog" kind="off" /></p><p class="text-text-3">{tr('settings.catalogSyncHint')}</p></div>
+              {#if inTauri()}
+                <div><p class="font-medium">{tr('settings.catalogSync')}</p><p class="text-text-3">{tr('settings.betaCatalogSyncHint')}</p></div>
+              {:else}
+                <div><p class="font-medium">{tr('settings.catalogSync')} <Pending issue="catalog" kind="off" /></p><p class="text-text-3">{tr('settings.catalogSyncHint')}</p></div>
+              {/if}
               <div><p class="font-medium">{tr('settings.usageData')}</p><p class="text-text-3">{tr('settings.noTelemetry')}</p></div>
               <div><p class="font-medium">{tr('settings.installedMods')}</p><p class="text-text-3">{tr('settings.noModNetwork')}</p></div>
             </div>

@@ -967,5 +967,14 @@
   "marketplace.runtimeNotActive": "Não existe nenhuma sessão nativa ativa neste momento. As atualizações são transferidas automaticamente quando necessário.",
   "marketplace.runtimeChecked": "Verificação do runtime concluída.",
   "marketplace.betaChannel": "BraveModworks Beta",
-  "settings.betaAbout": "BraveModworks {version}"
+  "settings.betaAbout": "BraveModworks {version}",
+  "setup.betaNotice": "Versão Beta: instale mods revistos em Descobrir e aplique os mods suportados ao Brave Release após confirmar o reinício.",
+  "setup.versionPlatform": "{version} · Windows x64",
+  "setup.betaUpdatesHint": "Procure atualizações de mods, da aplicação e do runtime do Brave em qualquer momento no separador Atualizações.",
+  "installed.betaHint": "Gira os mods instalados. Ative um mod para o aplicar no Brave ou importe um pacote de programador local.",
+  "installed.emptyBetaHint": "Instale um mod a partir de Descobrir ou importe um pacote local no Estúdio.",
+  "nav.runtimeReady": "Runtime do Brave pronto",
+  "nav.noActiveMod": "Nenhum mod ativo",
+  "settings.betaCatalogStatus": "Verificado por SHA-256",
+  "settings.betaCatalogSyncHint": "Descobrir e Atualizações obtêm listagens, ícones e pacotes verificados de bravemodworks.rrmtools.uk e verificam o GitHub Releases para atualizações da aplicação e do runtime."
 }

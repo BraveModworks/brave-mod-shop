@@ -69,7 +69,7 @@
     <div class="min-w-0 flex-1">
       <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em]">{tr('nav.installed')}</h1>
       <p class="flex flex-wrap items-center gap-1.5 text-text-2">
-        {#if inTauri()}{tr('settings.devPreviewsHint')}
+        {#if inTauri()}{tr(app.regular.available ? 'installed.betaHint' : 'settings.devPreviewsHint')}
         {:else}{tr('installed.description')} <Pending issue="service" kind="off" />{/if}
       </p>
     </div>
@@ -113,7 +113,7 @@
           <p role="alert" class="m-1 mb-3 rounded-md border border-err/40 bg-err-soft p-3 text-[12.5px] text-text-2">{app.storeError}</p>
         {/if}
         {#if shownPreviews.length}
-          <p class="px-2 pt-1 pb-1 text-[11.5px] font-medium text-text-3">{tr('settings.devPreviews')}</p>
+          <p class="px-2 pt-1 pb-1 text-[11.5px] font-medium text-text-3">{tr(inTauri() && app.regular.available ? 'installed.mods' : 'settings.devPreviews')}</p>
           <ul class="mb-2 flex flex-col gap-0.5">
             {#each shownPreviews as b (b.id)}
               {@const on = app.activePreviewId === b.id}
@@ -153,7 +153,7 @@
           <div class="m-1 flex flex-col items-start gap-2 rounded-lg border border-dashed border-line-2 p-4 text-text-2">
             {#if counts.all === 0}
               <p class="font-medium">{tr('installed.empty')}</p>
-              <p class="text-[12.5px] text-text-3">{tr(inTauri() ? 'installed.emptyNativeHint' : 'installed.emptyHint')}</p>
+              <p class="text-[12.5px] text-text-3">{tr(inTauri() ? (app.regular.available ? 'installed.emptyBetaHint' : 'installed.emptyNativeHint') : 'installed.emptyHint')}</p>
               <Button size="sm" onclick={() => app.go({ name: 'discover' })}>{tr('installed.browse')}</Button>
             {:else}
               <p class="font-medium">{tr('installed.noMatch')}</p>
