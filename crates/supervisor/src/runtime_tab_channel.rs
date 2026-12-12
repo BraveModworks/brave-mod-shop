@@ -110,6 +110,17 @@ impl<T: Read + Write> RuntimeTabChannel<T> {
     }
 }
 
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+impl RuntimeTabChannel<crate::activation_pipe::ActivationPipe<'_>> {
+    /// Share a single deadline across the Stop frame and its authenticated
+    /// restoration acknowledgment; transport errors retire the endpoint.
+    pub(crate) fn stop_by(&mut self, deadline: std::time::Instant) -> io::Result<()> {
+        self.stream.shorten_deadline(deadline);
+        self.send(Control::Stop)?;
+        self.expect(Control::Stopped)
+    }
+}
+
 fn invalid(_: crate::ProtocolError) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,

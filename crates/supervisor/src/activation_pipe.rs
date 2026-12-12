@@ -142,6 +142,12 @@ impl<'g> ActivationPipe<'g> {
         Ok(self)
     }
 
+    /// Limit subsequent operations without replacing the lease clock or guard.
+    /// A later phase must never extend the original transport deadline.
+    pub(crate) fn shorten_deadline(&mut self, deadline: Instant) {
+        self.deadline = self.deadline.min(deadline);
+    }
+
     fn wait_budget(&self) -> io::Result<u32> {
         let budget = remaining(self.deadline)?;
         if let Some(clock) = &self.clock {
