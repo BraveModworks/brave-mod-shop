@@ -9,9 +9,10 @@ pub use preview::RuntimeTabFixture;
 pub use preview::{IsolatedPreviewLease, PreviewLeaseRequest};
 pub use review::{InstallReview, PackageReview, RemovalReview};
 
+use crate::release_profile::Profile;
 use crate::{
-    manager_error, metadata, refuse, CatalogUpdate, InstalledCatalogMod, InstalledFloor,
-    MarketplacePackages, OfflineCatalogView, OfflineVerifier, PackageRequest, Result,
+    manager_error, refuse, CatalogUpdate, InstalledCatalogMod, InstalledFloor, MarketplacePackages,
+    OfflineCatalogView, OfflineVerifier, PackageRequest, Result,
 };
 use bms_manager::{ManagerError, PreviewManager};
 use serde::{Deserialize, Serialize};
@@ -72,14 +73,19 @@ pub struct OfflineInstallStore {
 
 impl OfflineInstallStore {
     pub fn initialize(root: &Path, pin: Vec<u8>) -> Result<Self> {
-        metadata::root(&pin)?;
+        Self::initialize_profile(root, pin, Profile::Test)
+    }
+
+    pub(crate) fn initialize_profile(root: &Path, pin: Vec<u8>, profile: Profile) -> Result<Self> {
+        profile.check_root(&pin)?;
         paths::prepare(root)?;
-        let verifier = OfflineVerifier::initialize(&root.join(paths::TRUST), pin.clone())?;
+        let verifier =
+            OfflineVerifier::initialize_profile(&root.join(paths::TRUST), pin.clone(), profile)?;
         let packages =
             PreviewManager::initialize(&root.join(paths::PACKAGES)).map_err(package_error)?;
         // A crash before this marker leaves an incomplete store, not a new
         // installation. Opening it must fail rather than discard any floors.
-        paths::seal(root, &pin)?;
+        paths::seal(root, &pin, profile)?;
         Ok(Self {
             verifier,
             packages,
@@ -88,7 +94,17 @@ impl OfflineInstallStore {
     }
 
     pub fn open(root: &Path, pin: Vec<u8>) -> Result<Self> {
-        Self::open_with(root, pin, OfflineVerifier::open, PreviewManager::open)
+        Self::open_profile(root, pin, Profile::Test)
+    }
+
+    pub(crate) fn open_profile(root: &Path, pin: Vec<u8>, profile: Profile) -> Result<Self> {
+        Self::open_with(
+            root,
+            pin,
+            profile,
+            OfflineVerifier::open_profile,
+            PreviewManager::open,
+        )
     }
 
     /// Explicitly upgrade a schema-2 package index, preserving all installed
@@ -97,7 +113,8 @@ impl OfflineInstallStore {
         Self::open_with(
             root,
             pin,
-            OfflineVerifier::open,
+            Profile::Test,
+            OfflineVerifier::open_profile,
             PreviewManager::migrate_legacy_with_history,
         )
     }
@@ -105,10 +122,15 @@ impl OfflineInstallStore {
     /// Recover an interrupted trust refresh only when the pinned cache is
     /// unchanged. Opening still validates the separate package store.
     pub fn recover_unchanged(root: &Path, pin: Vec<u8>) -> Result<Self> {
+        Self::recover_profile(root, pin, Profile::Test)
+    }
+
+    pub(crate) fn recover_profile(root: &Path, pin: Vec<u8>, profile: Profile) -> Result<Self> {
         Self::open_with(
             root,
             pin,
-            OfflineVerifier::recover_unchanged,
+            profile,
+            OfflineVerifier::recover_profile,
             PreviewManager::open,
         )
     }
@@ -116,12 +138,13 @@ impl OfflineInstallStore {
     fn open_with(
         root: &Path,
         pin: Vec<u8>,
-        open_verifier: fn(&Path, Vec<u8>) -> Result<OfflineVerifier>,
+        profile: Profile,
+        open_verifier: fn(&Path, Vec<u8>, Profile) -> Result<OfflineVerifier>,
         open_packages: fn(&Path) -> std::result::Result<PreviewManager, ManagerError>,
     ) -> Result<Self> {
-        metadata::root(&pin)?;
-        paths::validate(root, &pin)?;
-        let verifier = open_verifier(&root.join(paths::TRUST), pin)?;
+        profile.check_root(&pin)?;
+        paths::validate(root, &pin, profile)?;
+        let verifier = open_verifier(&root.join(paths::TRUST), pin, profile)?;
         let packages = open_packages(&root.join(paths::PACKAGES)).map_err(package_error)?;
         Ok(Self {
             verifier,
