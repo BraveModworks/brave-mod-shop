@@ -10,14 +10,23 @@ from test_quality_evidence import load
 planner = load("plan-brave-runtime-release")
 
 
+def runtime_release(build, revision, **changes):
+    return {
+        "tag_name": f"runtime-v1-brave-{build}-r{revision}",
+        "draft": False,
+        "prerelease": True,
+        "assets": [{"name": name, "state": "uploaded"} for name in sorted(planner.REQUIRED_ASSETS)],
+        **changes,
+    }
+
+
 class RuntimeReleasePlanTests(unittest.TestCase):
     def test_plans_revision_1_when_no_runtime_exists_for_build(self):
         existing = [
-            {"tag_name": "runtime-v1-brave-158.1.100.59-r2", "draft": False, "prerelease": True},
-            {"tag_name": f"runtime-v1-brave-{BUILD}-r1", "draft": True, "prerelease": True},
-            {"tag_name": f"runtime-v1-brave-{BUILD}-r0", "draft": False, "prerelease": True},
-            {"tag_name": f"runtime-v1-brave-{BUILD}-r01", "draft": False, "prerelease": True},
-            {"tag_name": f"runtime-v1-brave-{BUILD}-r3", "draft": False, "prerelease": False},
+            runtime_release("158.1.100.59", 2),
+            runtime_release("159.1.101.63", 1),
+            runtime_release(BUILD, "0"),
+            runtime_release(BUILD, "01"),
         ]
         plan = planner.plan_release(
             get_brave=responses().__getitem__,
@@ -29,11 +38,28 @@ class RuntimeReleasePlanTests(unittest.TestCase):
         self.assertEqual(plan["next_revision"], 1)
         self.assertEqual(plan["release_tag"], f"runtime-v1-brave-{BUILD}-r1")
         self.assertEqual(plan["windows_x64_archive"]["sha256"], ARCHIVE_SHA)
+        self.assertEqual(plan["base_release_tag"], "runtime-v1-brave-158.1.100.59-r2")
+
+    def test_incomplete_releases_and_tags_reserve_a_revision_without_blocking_a_retry(self):
+        existing = [
+            runtime_release(BUILD, 1, draft=True),
+            runtime_release(BUILD, 2, assets=[]),
+            runtime_release(BUILD, 3, prerelease=False),
+        ]
+        plan = planner.plan_release(
+            get_brave=responses().__getitem__,
+            get_shop_releases=lambda _: existing,
+            get_shop_refs=lambda *_: [{"ref": f"refs/tags/runtime-v1-brave-{BUILD}-r4"}],
+        )
+        self.assertTrue(plan["should_build"])
+        self.assertEqual(plan["existing_revision"], 0)
+        self.assertEqual(plan["next_revision"], 5)
+        self.assertEqual(plan["base_release_tag"], "")
 
     def test_skips_when_runtime_already_published_unless_forced(self):
         existing = [
-            {"tag_name": f"runtime-v1-brave-{BUILD}-r1", "draft": False, "prerelease": True},
-            {"tag_name": f"runtime-v1-brave-{BUILD}-r2", "draft": False, "prerelease": True},
+            runtime_release(BUILD, 1),
+            runtime_release(BUILD, 2),
         ]
         skipped = planner.plan_release(
             get_brave=responses().__getitem__,
@@ -51,6 +77,7 @@ class RuntimeReleasePlanTests(unittest.TestCase):
         )
         self.assertTrue(forced["should_build"])
         self.assertEqual(forced["next_revision"], 3)
+        self.assertEqual(forced["base_release_tag"], f"runtime-v1-brave-{BUILD}-r2")
 
     def test_supports_explicit_target_tag_and_rejects_invalid_tags(self):
         mock = responses()
@@ -69,6 +96,20 @@ class RuntimeReleasePlanTests(unittest.TestCase):
                 get_brave=mock.__getitem__,
                 get_shop_releases=lambda _: [],
             )
+
+    def test_refuses_beta_and_nightly_tags_marked_as_stable(self):
+        for channel in ("Beta", "Nightly"):
+            with self.subTest(channel=channel):
+                mock = responses()
+                explicit = mock.pop("releases/latest")
+                explicit["name"] = f"{channel} {TAG} (Chromium 158.0.8127.108)"
+                mock[f"releases/tags/{TAG}"] = explicit
+                with self.assertRaisesRegex(ValueError, "official stable release title"):
+                    planner.plan_release(
+                        target_tag=TAG,
+                        get_brave=mock.__getitem__,
+                        get_shop_releases=lambda _: [],
+                    )
 
     def test_writes_github_outputs(self):
         plan = planner.plan_release(
