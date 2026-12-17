@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { CircleCheck, Download, RefreshCw } from '@lucide/svelte';
   import { app } from '$lib/app.svelte';
-  import { api, bytes, type Bundle } from '$lib/api';
+  import { bytes, type Bundle } from '$lib/api';
   import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import ModIcon from '$lib/components/ModIcon.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -24,15 +24,12 @@
   };
 
   const DEFAULT_VERSION = '0.3.0-beta.2';
-  const formatBrave = (build: string) => `Brave ${build}`;
+  const checkingRuntime = $derived(app.runtimeChecking || app.regular.runtimeLookup === 'checking');
   let checkingMods = $state(false);
   let checkedOnce = $state(false);
   let modError = $state<Message | null>(null);
   let modUpdates = $state<ModUpdateItem[]>([]);
   let updatingId = $state<string | null>(null);
-
-  let checkingRuntime = $state(false);
-  let runtimeNote = $state<string | null>(null);
 
   async function checkModUpdates() {
     const installed = app.store?.previews ?? [];
@@ -78,29 +75,6 @@
       app.notify(tr(marketplaceError(reason)), true);
     } finally {
       updatingId = null;
-    }
-  }
-
-  async function checkRuntime() {
-    if (checkingRuntime) return;
-    checkingRuntime = true;
-    runtimeNote = null;
-    try {
-      app.regular = await api.checkRuntimeUpdate();
-      runtimeNote = tr('marketplace.runtimeChecked');
-    } catch (reason) {
-      const msg = String(reason);
-      runtimeNote = msg.startsWith('native.') ? tr(msg as Message) : tr('marketplace.unavailable');
-    } finally {
-      checkingRuntime = false;
-    }
-  }
-
-  function restartRuntime() {
-    const store = app.store;
-    const current = store?.previews.find(({ id }) => id === app.regular.id);
-    if (store && current) {
-      void app.runRegular(() => api.enableRegular(current.id, current.sha256, store.revision));
     }
   }
 
@@ -196,26 +170,40 @@
     <section class="rounded-lg border border-line bg-raised p-4" aria-labelledby="runtime-update-heading">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 id="runtime-update-heading" class="font-semibold">{tr('marketplace.runtimeSection')}</h2>
-        <Button size="sm" variant="outline" disabled={checkingRuntime || app.busy} onclick={checkRuntime}>
-          <RefreshCw class="size-3.5" aria-hidden="true" />{tr('marketplace.runtimeCheck')}
+        <Button size="sm" variant="outline" disabled={checkingRuntime || app.busy || app.regular.runtimeLookup === 'disabled' || !['compatible', 'unsupported'].includes(app.regular.compatibility)} onclick={() => app.checkRuntime()}>
+          <RefreshCw class="size-3.5" aria-hidden="true" />{tr(checkingRuntime ? 'settings.checking' : 'marketplace.runtimeCheck')}
         </Button>
       </div>
       <p class="mt-1.5 text-[13px] text-text-2">
+        {#if app.regular.sessionBuild}
+          {tr('native.activeBuild', { build: app.regular.sessionBuild })}
+        {/if}
         {#if app.regular.runtimeRevision}
           {tr('marketplace.runtimeCurrent', { revision: app.regular.runtimeRevision })}
-        {:else}
+        {:else if !app.regular.id}
           {tr('marketplace.runtimeNotActive')}
         {/if}
       </p>
-      {#if app.releaseBrave}
-        <p class="mono mt-1 text-[12px] text-text-3">{formatBrave(app.releaseBrave.build)}</p>
+      <p role="status" class="mt-1.5 text-[12.5px] text-text-2">{app.runtimeCompatibilityText}</p>
+      {#if app.regular.runtimeTrust}
+        <p class="mt-1 text-[12px] text-text-3">{tr(`native.runtimeTrust.${app.regular.runtimeTrust}`)}</p>
       {/if}
-      {#if runtimeNote}
-        <p role="status" class="mt-1.5 text-[12.5px] text-text-2">{runtimeNote}</p>
+      {#if app.regular.groupBorder === false && app.regular.capabilities?.includes('ui.tab-groups')}
+        <p class="mt-1 text-[12px] text-text-3">{tr('native.groupBorderUnavailable')}</p>
       {/if}
-      {#if app.regular.phase === 'running' && app.regular.runtimeUpdateReady}
+      {#if app.regular.compatibility === 'compatible' && app.regular.runtimeLookup === 'failed'}
+        <p role="status" class="mt-1.5 text-[12.5px] text-text-2">{tr('native.runtimeCheckFailed')}</p>
+      {:else if app.runtimeChecked}
+        <p role="status" class="mt-1.5 text-[12.5px] text-text-2">{tr('marketplace.runtimeChecked')}</p>
+      {/if}
+      {#if app.runtimeStaged}
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <p class="text-[13px]">{tr('native.runtimeStaged', { build: app.regular.installedBuild ?? '' })}</p>
+          <Button size="sm" disabled={app.busy} onclick={() => app.chooseRuntimeMod()}>{tr('nav.installed')}</Button>
+        </div>
+      {:else if app.canRestartRuntime}
         <div class="mt-3">
-          <Button size="sm" disabled={app.busy || !app.store} onclick={restartRuntime}>{tr('native.restartConfirm')}</Button>
+          <Button size="sm" disabled={app.busy} onclick={() => app.restartRuntime()}>{tr('native.restartConfirm')}</Button>
         </div>
       {/if}
     </section>

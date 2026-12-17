@@ -53,9 +53,10 @@ impl MarketplaceError {
             Self::Busy => "marketplace.busy",
             Self::Unsupported => "marketplace.unsupported",
             Self::NotFound => "marketplace.listingMissing",
-            Self::Unavailable | Self::InvalidResponse | Self::InvalidPage | Self::InvalidListing => {
-                "marketplace.unavailable"
-            }
+            Self::Unavailable
+            | Self::InvalidResponse
+            | Self::InvalidPage
+            | Self::InvalidListing => "marketplace.unavailable",
         }
     }
 }
@@ -240,13 +241,10 @@ fn valid_hex64(value: &str) -> bool {
 fn valid_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| match i {
-                8 | 13 | 18 | 23 => *b == b'-',
-                _ => b.is_ascii_digit() || (b'a'..=b'f').contains(b) || (b'A'..=b'F').contains(b),
-            })
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(b) || (b'A'..=b'F').contains(b),
+        })
 }
 
 fn parse_icon_path(path: &str) -> Option<(&str, &str)> {
@@ -335,10 +333,7 @@ fn append_bounded(body: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
 }
 
 async fn read_body_limit(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
-    if response
-        .content_length()
-        .is_some_and(|n| n > limit as u64)
-    {
+    if response.content_length().is_some_and(|n| n > limit as u64) {
         return Err(MarketplaceError::InvalidResponse);
     }
     let mut body = Vec::new();
@@ -457,26 +452,19 @@ fn project_releases(releases: Vec<ReleaseNote>) -> Result<Vec<ReleaseNote>> {
     if releases.len() > 100
         || !releases.iter().all(|release| {
             plain_text(&release.version, 1, 128, false)
-                && release
-                    .id
-                    .as_deref()
-                    .is_none_or(valid_uuid)
+                && release.id.as_deref().is_none_or(valid_uuid)
                 && release
                     .channel
                     .as_deref()
                     .is_none_or(|c| matches!(c, "stable" | "beta" | "alpha"))
-                && release
-                    .sha256
-                    .as_deref()
-                    .is_none_or(valid_hex64)
+                && release.sha256.as_deref().is_none_or(valid_hex64)
                 && release
                     .capabilities
                     .iter()
                     .all(|cap| plain_text(cap, 1, 64, false))
-                && release
-                    .verified_builds
-                    .iter()
-                    .all(|b| plain_text(&b.brave, 1, 40, false) && plain_text(&b.platform, 1, 32, false))
+                && release.verified_builds.iter().all(|b| {
+                    plain_text(&b.brave, 1, 40, false) && plain_text(&b.platform, 1, 32, false)
+                })
                 && release
                     .changelog
                     .as_deref()
@@ -505,7 +493,14 @@ fn project_page(offset: u32, listings: Vec<Listing>) -> Result<MarketplacePage> 
     })
 }
 
-fn install_prompt(name: &str, id: &str, version: &str, sha256: &str, capabilities: &[String], update: bool) -> Prompt {
+fn install_prompt(
+    name: &str,
+    id: &str,
+    version: &str,
+    sha256: &str,
+    capabilities: &[String],
+    update: bool,
+) -> Prompt {
     Prompt {
         tone: Tone::Warning,
         title: if update {
@@ -639,20 +634,21 @@ pub(crate) async fn marketplace_install(
     if !status_flags.downloads_advertised {
         return Err("marketplace.unavailable".into());
     }
-    let listing = project_listing(
-        &id,
-        read_json(&client, url).await.map_err(|e| e.as_key())?,
-    )
-    .map_err(|e| e.as_key())?;
-    let releases = read_json::<Vec<ReleaseNote>>(&client, endpoint(&format!("/v1/mods/{id}/versions")))
-        .await
-        .and_then(project_releases)
+    let listing = project_listing(&id, read_json(&client, url).await.map_err(|e| e.as_key())?)
         .map_err(|e| e.as_key())?;
+    let releases =
+        read_json::<Vec<ReleaseNote>>(&client, endpoint(&format!("/v1/mods/{id}/versions")))
+            .await
+            .and_then(project_releases)
+            .map_err(|e| e.as_key())?;
     let target = releases
         .into_iter()
         .find(|r| r.id.as_deref() == Some(version_id.as_str()))
         .ok_or("marketplace.listingMissing")?;
-    let expected_sha = target.sha256.filter(|s| valid_hex64(s)).ok_or("marketplace.unavailable")?;
+    let expected_sha = target
+        .sha256
+        .filter(|s| valid_hex64(s))
+        .ok_or("marketplace.unavailable")?;
     let expected_size = target
         .byte_length
         .filter(|n| *n > 0 && *n <= MAX_BUNDLE as u64)

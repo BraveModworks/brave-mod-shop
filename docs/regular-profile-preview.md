@@ -28,8 +28,8 @@ active native session with authenticated restoration, requests normal
 closure of the verified Brave executable's windows, waits for browser and
 runtime processes to exit, stages the reviewed runtime, and launches the
 approved policy. Switching between compatible imported native policies uses
-the same restart flow. Turning the switch off requests authenticated Stop,
-then restarts stock Brave if it was open. The manager reports active status
+the same restart flow. Turning the switch off requests authenticated Stop. If an exact runtime
+is available and restart is approved, stock Brave reopens if it was open. The manager reports active status
 only after observing the authenticated native session. Save work before
 confirming; browser session settings determine whether tabs reopen. The
 manager brings verified Brave windows forward before requesting closure.
@@ -81,29 +81,69 @@ development build contract, not production signing or publication.
 
 ## First-party runtime updates
 
-Starting with the 0.2.4 SDK preview, BraveModworks checks its official GitHub
-releases on launch and every 30 minutes while open. A runtime prerelease uses
-the tag `runtime-v1-brave-<full-version>-r<revision>` and contains `runtime.json`,
-`runtime-controller.exe`, `runtime-launcher.exe`, and `runtime-adapter.dll`.
-Publish all four assets together. Use a new revision for each change to the
-runtime files or manifest. The `v1` tag prefix identifies the manager's runtime
-protocol, while the full version identifies the exact Brave build.
+The SDK native preview and Beta update channels watch the supported Brave
+Release installation while the manager is open. The manager reads the version
+of `brave.exe` and checks for its matching `chrome.dll`. Leftover version
+directories cannot select a runtime. File metadata triggers revalidation.
+Only an exact match of both browser image digests allows activation.
 
-The manager checks HTTPS release metadata for the exact asset URLs, lengths,
-and SHA-256 digests from GitHub. It also checks the component digests against
-`runtime.json` and verifies the installed Brave executable and image. This
-first-party preview feed relies on the official GitHub repository and HTTPS as
-its publisher trust boundary. The checksums protect asset integrity. A party
-with release publishing access can publish new assets and matching checksums.
+After two stable observations, the manager checks its official GitHub releases.
+It checks again after a build change, every 30 minutes while open, and after
+two minutes on a failed lookup. Automatic checks are at least 15 seconds
+apart. **Updates** also offers a manual check and distinguishes a pending
+lookup, a failed lookup and a completed check with no verified match.
 
-The manager downloads and caches compatible runtime files in the background.
-It rechecks cached bytes against fresh release metadata before using them in a
-new manager session. An offline manager launch can use its embedded runtime
-when the installed Brave build matches. The runtime starts with the selected
-mod on the next consented restart through BraveModworks. If a mod is active,
-the ready banner offers **Restart Brave**. The update uses the existing Stop,
-restart and recovery checks. A failed runtime startup still requires normal
-recovery to stock Brave.
+An update never replaces the runtime of a live session. With a matching
+runtime ready, use **Restart Brave** to review and confirm the current mod,
+or choose a mod in **Installed** if no session is active. When the new build
+has no compatible runtime, **Stop mod** requests authenticated restoration
+and leaves Brave open. Restart stock Brave normally when ready. An unconfirmed
+restoration still requires recovery. A changed installation, newly staged
+runtime or ended session invalidates pending consent.
+
+### Release and compatibility metadata
+
+A runtime prerelease uses `runtime-v1-brave-<full-version>-r<revision>`.
+Publish `runtime.json`, `runtime-controller.exe`, `runtime-launcher.exe`
+and `runtime-adapter.dll` together, with a new revision for each change.
+The manager checks the official asset URLs, length and SHA-256 from GitHub,
+then compares the binary digests with the exact manifest.
+
+A release may also include `runtime-compat.json` (up to 16 KiB) and
+`runtime-compat.sig`. Schema 1 binds `version`, `revision`, the SHA-256
+of the raw manifest (`manifest_sha256`), a unique list of `capabilities`
+and the optional visual feature flag `group_border`. The current capability
+vocabulary is `ui.layout.tabs`, `ui.layout.rows`, `ui.tab-groups` and
+`settings.local`. A missing required capability blocks activation before
+any restart. A missing group outline only changes the warning and visuals.
+The host still enforces the SDK policy and settings contract independently.
+
+Set `BMS_RUNTIME_COMPAT_PUBLIC_KEY` at manager compile time to a separately
+reviewed Ed25519 public key (64 lowercase hexadecimal characters) to require
+signed metadata on every downloaded runtime. The detached 64-byte signature
+covers ASCII `BMW-RUNTIME-COMPAT-V1`, a zero byte and the exact sidecar
+bytes. A malformed pin or a missing or invalid signature fails verification.
+Without a pin, the official repository and HTTPS remain the publisher trust
+boundary. The UI labels that source as GitHub even if a signature is present.
+A legacy v1 release without a sidecar uses the existing host capabilities and
+reports outline support as unknown. Embedded assets retain their build-time
+trust and do not require a network connection.
+
+### Reuse and fallback
+
+The local cache shares binaries across builds by SHA-256. A per-build
+receipt rejects earlier revisions and replacement of recorded manifest or
+compatibility digests at the same revision. The cache cannot authorize a
+launch. Downloaded runtimes require current release metadata after the
+manager restarts. Every reused file must satisfy its expected size and digest.
+
+An optional `runtime-delta.bin` (up to 4 MiB) can reduce transfer size when
+it is smaller than the missing files. The manager reconstructs complete
+outputs in memory from matching embedded or cached bases. It bounds each
+output to 32 MiB and accepts at most 65,536 ordered, non-overlapping ranges
+per output. Missing bases, failed downloads, malformed ranges and mismatched
+outputs fall back to the missing full files. No installed file or running
+session is patched in place.
 
 ### Automated Brave runtime CI pipeline
 

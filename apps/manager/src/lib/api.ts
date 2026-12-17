@@ -30,6 +30,14 @@ export type PreviewSettingEdit =
 export type Status = { previews: Bundle[]; active: string | null; safeMode: boolean; revision: number };
 export type RegularStatus = {
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
+  compatibility: 'unavailable' | 'checking' | 'missing' | 'updating' | 'unsupported' | 'compatible';
+  runtimeLookup?: 'disabled' | 'waiting' | 'checking' | 'complete' | 'failed';
+  installedBuild?: string | null;
+  sessionBuild?: string | null;
+  capabilities?: string[];
+  groupBorder?: boolean | null;
+  sessionGroupBorder?: boolean | null;
+  runtimeTrust?: 'embedded' | 'github' | 'signed' | null;
   runtimeRevision?: number | null;
   runtimeUpdateReady?: boolean;
   crashLogging?: boolean;
