@@ -95,12 +95,13 @@ fn max_count_and_width_arithmetic_are_bounded() {
     let mut f = fixture();
     f.row_count = 1;
     f.width_px = 16384;
-    f.items = (1..=128).map(|id| item(id, 0, 1024, 64)).collect();
+    let max = bms_sdk::row_layout::MAX_ITEMS as u32;
+    f.items = (1..=max).map(|id| item(id, 0, 1024, 16)).collect();
     let p = plan_rows(&f).unwrap();
-    assert_eq!(p.placements.len(), 128);
+    assert_eq!(p.placements.len(), max as usize);
     let last = p.placements.last().unwrap();
     assert_eq!(last.x + last.width, 16384);
-    f.items.push(item(129, 0, 100, 64));
+    f.items.push(item(max + 1, 0, 100, 16));
     assert_eq!(plan_rows(&f), Err(RowPlanError::InvalidGeometry));
 }
 #[test]

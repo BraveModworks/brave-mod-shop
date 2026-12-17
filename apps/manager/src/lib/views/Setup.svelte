@@ -4,6 +4,7 @@
   // First-run setup wizard, shown once before the main window. Each task calls the manager.
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { app } from '$lib/app.svelte';
+  import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import { setup, SETUP_STEPS } from '$lib/setup.svelte';
   import { braveShort, inTauri } from '$lib/api';
   import Pending from '$lib/components/Pending.svelte';
@@ -14,6 +15,7 @@
   import symbol from '../../assets/symbol-256.png';
 
   const desktop = inTauri();
+  const DEFAULT_VERSION = '0.3.0-beta.2';
   const win = () => (desktop ? getCurrentWindow() : null);
   const MODES = $derived([
     ['installCompatible', tr('settings.installCompatible'), tr('settings.updateModeHint')],
@@ -86,7 +88,7 @@
           <Select.Trigger aria-labelledby="setup-lang-label" class="h-auto min-h-8 whitespace-normal text-left">{LANGUAGE_NAMES[app.prefs.lang as keyof typeof LANGUAGE_NAMES] ?? LANGUAGE_NAMES['en-US']}</Select.Trigger>
           <Select.Content>{#each Object.entries(LANGUAGE_NAMES) as [v, name] (v)}<Select.Item value={v} label={name} />{/each}</Select.Content>
         </Select.Root>
-        <p class="mono px-2.5 text-[11.5px] text-text-3">Manager 0.1.0 · Windows x64</p>
+        <p class="mono px-2.5 text-[11.5px] text-text-3">{tr('setup.versionPlatform', { version: desktopUpdate.status?.current ?? DEFAULT_VERSION })}</p>
       </div>
     </nav>
 
@@ -112,7 +114,11 @@
                 </li>
               {/each}
             </ul>
-            <p class="flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2.5 text-[12.5px] text-text-2">{tr('setup.previewNotice')} <Pending issue="service" kind="off" /></p>
+            {#if desktop && app.regular.available}
+              <p class="flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2.5 text-[12.5px] text-text-2">{tr('setup.betaNotice')}</p>
+            {:else}
+              <p class="flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2.5 text-[12.5px] text-text-2">{tr('setup.previewNotice')} <Pending issue="service" kind="off" /></p>
+            {/if}
 
           {:else if s === 1}
             <div class="flex flex-col gap-1.5">
@@ -164,7 +170,7 @@
               </div>
             </fieldset>
             {#if desktop}
-              <p class="text-text-2">{tr('marketplace.signedUpdatesRequired')}</p>
+              <p class="text-text-2">{tr('setup.betaUpdatesHint')}</p>
             {:else}
             <fieldset class="flex flex-col gap-1">
               <legend class="mb-2 flex items-center gap-2 font-medium">{tr('settings.updateMode')} <Pending issue="updates" kind="off" /></legend>

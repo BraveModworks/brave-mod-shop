@@ -4,7 +4,7 @@
 use super::{Broker, BrokerResult, ErrorCode, WindowKey};
 use bms_sdk::{
     row_layout::Placement,
-    rows::{RowModel, MAX_ROW_ITEMS},
+    rows::{RowModel, MAX_ROW_GROUPS},
 };
 use std::collections::BTreeSet;
 
@@ -28,7 +28,7 @@ impl NativeRowModel {
         }
         // An actual visible native group has a leading header followed by
         // its contiguous visible members; collapsed groups are header-only.
-        let mut seen = [false; MAX_ROW_ITEMS + 1];
+        let mut seen = [false; MAX_ROW_GROUPS + 1];
         let mut group = 0;
         for item in &self.model.items {
             if item.3 != group {
@@ -127,7 +127,7 @@ impl Broker {
         {
             return Err(ErrorCode::Internal);
         }
-        let mut by_position = [None; MAX_ROW_ITEMS];
+        let mut by_position = vec![None; observed.item_keys.len()];
         for &placement in &plan.placements {
             let index = placement.id.checked_sub(1).ok_or(ErrorCode::Internal)? as usize;
             if index >= observed.item_keys.len() || by_position[index].replace(placement).is_some()

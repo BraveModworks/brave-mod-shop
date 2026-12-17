@@ -70,20 +70,40 @@ mod qualification {
         interactive: bool,
         regular_profile: bool,
         managed: bool,
+        max_stack_members: u16,
     }
 
     impl Inputs {
         fn read() -> io::Result<Self> {
             let args: Vec<_> = std::env::args_os().skip(1).collect();
+            let mut max_stack_members = 0u16;
+            let base_len = if args.len() == 12 {
+                let raw = args[11]
+                    .to_str()
+                    .and_then(|value| value.strip_prefix("--max-stack-members="))
+                    .ok_or_else(|| io::Error::other("unexpected extra argument"))?;
+                let parsed = raw
+                    .parse::<u16>()
+                    .map_err(|_| io::Error::other("invalid --max-stack-members value"))?;
+                if parsed != 0
+                    && !(2..=bms_sdk::tab_groups::MAX_TABS).contains(&usize::from(parsed))
+                {
+                    return Err(io::Error::other("out-of-range --max-stack-members value"));
+                }
+                max_stack_members = parsed;
+                11
+            } else {
+                args.len()
+            };
             let managed = cfg!(feature = "regular-profile-preview")
-                && args.len() == 11
+                && base_len == 11
                 && args[10] == "--managed-session";
             let regular_profile = managed
                 || (cfg!(feature = "regular-profile-preview")
-                    && args.len() == 11
+                    && base_len == 11
                     && args[10] == "--regular-profile");
-            let interactive = regular_profile || (args.len() == 11 && args[10] == "--interactive");
-            if args.len() != 10 && !interactive {
+            let interactive = regular_profile || (base_len == 11 && args[10] == "--interactive");
+            if base_len != 10 && !interactive {
                 return Err(io::Error::other("usage: runtime_tab_qualification <fixture-dir> <Brave-version> <package> <package-sha256> <launcher-sha256> <adapter-sha256> <brave-sha256> <chrome-sha256> <supervisor-sha256> <new-state-dir> [--interactive]"));
             }
             let text = |index: usize| {
@@ -120,6 +140,7 @@ mod qualification {
                 interactive,
                 regular_profile,
                 managed,
+                max_stack_members,
             })
         }
 
@@ -254,6 +275,7 @@ mod qualification {
                 target_generation: lifetime,
                 private: false,
             },
+            max_stack_members: input.max_stack_members,
         };
         if input.interactive {
             let control = Arc::new(InteractivePreviewControl::new());

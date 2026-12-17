@@ -99,7 +99,7 @@ webview. Do not package or distribute this feature in production.
 |---|---|
 | Desktop Discover | The native client reads public listings from the fixed HTTPS marketplace origin. Discover reports empty and unavailable results separately. [Desktop marketplace discovery](../../docs/desktop-marketplace-discovery.md) |
 | Installed › developer previews | `PreviewManager`: import (native dialog in Rust, 512 KiB bound), remove, digest-bound preview consent, one exclusive preview, safe-mode blocking |
-| A mod's settings page (from Installed) | Real bundles carry SDK scalar v1 or grouped v2 settings. Values are validated and saved for the exact bundle while previews are off or active. An edit stops the active preview. Sample mods use the same grouped form renderer. |
+| A mod's settings page (from Installed) | Real bundles carry SDK scalar v1 or grouped v2 settings. Values are validated and saved for the exact bundle; editing stops an active synthetic preview, while active native previews require disabling the mod first. Supported `tabGroupPolicy.maxMembersSetting` values (`2–512`) are applied on the next consented native activation. Sample mods use the same grouped form renderer. |
 | Developer Studio › Settings schema | `form_settings::validate_form_schema`, the same validator as `bms settings-lint` |
 | Developer Studio › Check a bundle | `bms_sdk::inspect_file`: the SDK's own validation and digest, without importing |
 | Settings › Diagnostics › Preview store and safe mode | `PreviewManager` reports store availability and revision, and persists safe mode. A native save dialog exports a local JSON report of app version, preview ID/version inventory and preview-store status. |
@@ -181,6 +181,8 @@ Add or edit the corresponding key in all four files under src/lib/locales. Run n
 ## Manager release versioning and updates
 
 Manager releases use Semantic Versioning (`MAJOR.MINOR.PATCH`): breaking changes increment major, compatible features increment minor, and compatible fixes increment patch. While the manager is pre-1.0, minor releases may also introduce explicitly documented breaking changes. Previews add a channel suffix and sequence, for example `0.2.0-sdk-preview.1`; tags use the `v` prefix. The Cargo and npm base version and base Tauri configuration must agree. The SDK native preview overlay must use that base plus the preview suffix. Release tags use the full preview version.
+
+The native preview and Beta channels check for an exact runtime when Brave Release changes. **Updates** shows compatibility, verification source and any missing group outlines. A staged update can be applied with a confirmed restart or selected on the next activation in **Installed**. If the installed build has no verified runtime, **Stop mod** restores stock behavior without requesting browser closure.
 
 The opt-in SDK native development preview asks before restarting Brave to enable, disable, or switch compatible imported policies. It requests normal window closure and waits for browser/runtime processes, without forcing a shutdown or changing profile files. Save work before confirming. The recovery banner offers the same bounded restart flow; real restoration failures stay fail-closed. See [Regular-profile SDK development candidate](../../docs/regular-profile-preview.md) for limitations and the manual fallback.
 

@@ -26,6 +26,7 @@ pub(super) struct Prepared {
     package: PathBuf,
     pins: assets::Pins,
     revision: u32,
+    group_border: Option<bool>,
 }
 
 impl Prepared {
@@ -49,10 +50,17 @@ impl Prepared {
             package,
             pins: runtime.pins.clone(),
             revision: runtime.revision,
+            group_border: runtime.features.group_border,
         })
     }
 
-    pub(super) fn spawn(self, root: &Path, package: Package, digest: &str) -> io::Result<Session> {
+    pub(super) fn spawn(
+        self,
+        root: &Path,
+        package: Package,
+        digest: &str,
+        max_stack_members: u16,
+    ) -> io::Result<Session> {
         let name = self
             .directory
             .file_name()
@@ -61,7 +69,8 @@ impl Prepared {
         let pending = root.join("pending");
         // Never overwrite an earlier fault, even if another instance starts.
         assets::write_new(&pending, name.as_bytes())?;
-        let child = Command::new(self.directory.join("bms-regular-host.exe"))
+        let mut command = Command::new(self.directory.join("bms-regular-host.exe"));
+        command
             .arg(&self.host)
             .arg(&self.pins.version)
             .arg(&self.package)
@@ -72,7 +81,11 @@ impl Prepared {
             .arg(&self.pins.chrome_sha256)
             .arg(&self.pins.controller_sha256)
             .arg(self.host.join("runtime-state"))
-            .arg("--managed-session")
+            .arg("--managed-session");
+        if max_stack_members != 0 {
+            command.arg(format!("--max-stack-members={max_stack_members}"));
+        }
+        let child = command
             .current_dir(&self.directory)
             .creation_flags(NO_WINDOW)
             .stdin(Stdio::piped())
@@ -88,7 +101,7 @@ impl Prepared {
                 return Err(error);
             }
         };
-        approve(child, package, self.pins, self.revision)
+        approve(child, package, self.pins, self.revision, self.group_border)
     }
 }
 
@@ -97,6 +110,7 @@ fn approve(
     package: Package,
     pins: assets::Pins,
     revision: u32,
+    group_border: Option<bool>,
 ) -> io::Result<Session> {
     let running = Arc::new(AtomicBool::new(false));
     let stdout = child
@@ -139,6 +153,7 @@ fn approve(
         scope_reported: false,
         pins,
         revision,
+        group_border,
     })
 }
 
@@ -156,6 +171,7 @@ mod tests {
             package: host.join("tab-policy.bmsdev"),
             host,
             revision: 0,
+            group_border: None,
             pins: assets::Pins {
                 version: "158.1.100.62".into(),
                 brave_sha256: "00".repeat(32),
@@ -178,7 +194,8 @@ mod tests {
                     id: "github.repository.r123".into(),
                     version: "1.0.0".into()
                 },
-                "00"
+                "00",
+                0
             )
             .is_err());
         assert!(!root.path().join("pending").exists());
@@ -197,7 +214,8 @@ mod tests {
                     id: "github.repository.r123".into(),
                     version: "1.0.0".into()
                 },
-                "00"
+                "00",
+                0
             )
             .is_err());
         assert_eq!(fs::read_to_string(marker).unwrap(), "session-3-4");

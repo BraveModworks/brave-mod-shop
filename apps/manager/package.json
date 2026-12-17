@@ -1,7 +1,7 @@
 {
   "name": "bms-manager-ui",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.2.7",
   "type": "module",
   "scripts": {
     "dev": "vite",

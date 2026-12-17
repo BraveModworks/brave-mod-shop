@@ -268,13 +268,14 @@ dependencies = [
 
 [[package]]
 name = "bms-manager-app"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "bms-catalog-trust",
  "bms-manager",
  "bms-sdk",
  "bms-supervisor",
  "reqwest",
+ "ring",
  "semver",
  "serde",
  "serde_json",

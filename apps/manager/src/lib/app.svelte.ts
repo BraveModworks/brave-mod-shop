@@ -1,4 +1,4 @@
-import { api, bundleSettingCount, errText, braveShort, inTauri, isStoreProblem, type BraveInstall, type PreferenceSnapshot, type Status, type RegularStatus } from './api';
+import { api, bundleSettingCount, errText, braveShort, inTauri, isStoreProblem, type BraveInstall, type Bundle, type PreferenceSnapshot, type Status, type RegularStatus } from './api';
 import { SAMPLE_MODS, SAMPLE_INSTALLED, SAMPLE_BRAVE, type CatalogMod, type Status as ModStatus } from './sample';
 import { countFields } from './fields';
 import { getLocale, tr, type Message } from './i18n.svelte';
@@ -34,10 +34,12 @@ const initialSample = (): Record<string, SampleMod> =>
 class App {
   route = $state<Route>({ name: 'discover' });
   store = $state<Status | null>(null);
-  regular = $state<RegularStatus>({ available: false, phase: 'off', id: null });
+  regular = $state<RegularStatus>({ available: false, phase: 'off', compatibility: 'unavailable', id: null });
   #regularPolling = false;
   #regularEpoch = 0;
   regularChanging = $state(false);
+  runtimeChecking = $state(false);
+  #runtimeCheckedBuild = $state<string | null>(null);
   storeError = $state<string | null>(null);
   storeNeedsMigration = $state(false);
   brave = $state<BraveInstall[] | null>(null);
@@ -100,6 +102,78 @@ class App {
   get regularBusy() { return this.regular.id !== null; }
   get regularBlocked() { return this.regularBusy || this.regular.phase === 'recovery'; }
   get activePreviewId() { return this.regular.id ?? this.store?.active ?? null; }
+  get runtimeChecked() {
+    return this.regular.runtimeLookup === 'complete' && this.regular.compatibility === 'compatible'
+      && this.#runtimeCheckedBuild !== null && this.#runtimeCheckedBuild === this.regular.installedBuild;
+  }
+
+  get runtimeCompatibilityText() {
+    const status = this.regular;
+    switch (status.compatibility) {
+      case 'checking': return tr('native.buildChecking');
+      case 'missing': return tr('native.buildMissing');
+      case 'updating': return tr('native.buildUpdating');
+      case 'unsupported': {
+        const key = status.runtimeLookup === 'failed' ? 'native.buildLookupFailed'
+          : status.runtimeLookup === 'checking' ? 'native.buildLookingForRuntime'
+          : status.runtimeLookup === 'complete' || status.runtimeLookup === 'disabled' ? 'native.buildUnsupported' : 'native.buildWaiting';
+        return tr(key, { build: status.installedBuild ?? '' });
+      }
+      case 'compatible': return tr('native.buildCompatible', { build: status.installedBuild ?? '' });
+      default: return tr('native.runtimeUnavailable');
+    }
+  }
+
+  missingRuntimeCapabilities(bundle: Bundle) {
+    return this.regular.compatibility === 'compatible'
+      ? bundle.capabilities.filter((capability) => !this.regular.capabilities?.includes(capability))
+      : [];
+  }
+
+  get runtimeStaged() {
+    return this.regular.phase === 'off' && this.regular.compatibility === 'compatible'
+      && !!this.regular.runtimeUpdateReady;
+  }
+
+  chooseRuntimeMod() {
+    const mod = this.store?.previews.find((bundle) =>
+      bundle.nativeTabPolicy && this.missingRuntimeCapabilities(bundle).length === 0);
+    this.go({ name: 'installed', id: mod?.id });
+  }
+
+  get canRestartRuntime() {
+    const current = this.store?.previews.find(({ id }) => id === this.regular.id);
+    return this.regular.phase === 'running' && this.regular.compatibility === 'compatible' && !!this.regular.runtimeUpdateReady
+      && !!current && this.missingRuntimeCapabilities(current).length === 0;
+  }
+
+  restartRuntime() {
+    if (!this.canRestartRuntime) return;
+    const store = this.store;
+    const current = store?.previews.find(({ id }) => id === this.regular.id);
+    if (store && current) {
+      void this.runRegular(() => api.enableRegular(current.id, current.sha256, store.revision));
+    }
+  }
+
+  async checkRuntime() {
+    if (this.runtimeChecking || this.busy) return;
+    this.runtimeChecking = true;
+    this.#runtimeCheckedBuild = null;
+    const epoch = this.#regularEpoch;
+    try {
+      const status = await api.checkRuntimeUpdate();
+      if (epoch === this.#regularEpoch) {
+        this.#regularEpoch++;
+        this.regular = status;
+        if (status.compatibility === 'compatible') this.#runtimeCheckedBuild = status.installedBuild ?? null;
+      }
+    } catch (error) {
+      this.notify(errText(error), true);
+    } finally {
+      this.runtimeChecking = false;
+    }
+  }
 
   async refreshRegular() {
     if (this.#regularPolling) return;
@@ -107,7 +181,12 @@ class App {
     const epoch = this.#regularEpoch;
     try {
       const status = await api.regularStatus();
-      if (epoch === this.#regularEpoch) this.regular = status;
+      if (epoch === this.#regularEpoch) {
+        this.regular = status;
+        if (status.runtimeLookup !== 'complete' || status.installedBuild !== this.#runtimeCheckedBuild) {
+          this.#runtimeCheckedBuild = null;
+        }
+      }
     }
     catch { /* Older managers do not expose this command. */ }
     finally { this.#regularPolling = false; }
@@ -141,7 +220,12 @@ class App {
   go(r: Route) { this.route = r; this.paletteOpen = false; }
   mod(id: string) { return SAMPLE_MODS.find((m) => m.id === id); }
   preview(id: string) { return this.store?.previews.find((p) => p.id === id); }
-  get releaseBrave() { const b = this.brave?.find((x) => x.channel === 'Release')?.build; return b ? { build: b, short: braveShort(b) } : null; }
+  get releaseBrave() {
+    const b = this.regular.available
+      ? this.regular.installedBuild
+      : this.brave?.find((x) => x.channel === 'Release')?.build;
+    return b ? { build: b, short: braveShort(b) } : null;
+  }
 
   notify(text: string, err = false) {
     this.toast = { text, err };

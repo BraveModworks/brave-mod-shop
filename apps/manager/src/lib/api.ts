@@ -30,6 +30,14 @@ export type PreviewSettingEdit =
 export type Status = { previews: Bundle[]; active: string | null; safeMode: boolean; revision: number };
 export type RegularStatus = {
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
+  compatibility: 'unavailable' | 'checking' | 'missing' | 'updating' | 'unsupported' | 'compatible';
+  runtimeLookup?: 'disabled' | 'waiting' | 'checking' | 'complete' | 'failed';
+  installedBuild?: string | null;
+  sessionBuild?: string | null;
+  capabilities?: string[];
+  groupBorder?: boolean | null;
+  sessionGroupBorder?: boolean | null;
+  runtimeTrust?: 'embedded' | 'github' | 'signed' | null;
   runtimeRevision?: number | null;
   runtimeUpdateReady?: boolean;
   crashLogging?: boolean;
@@ -66,6 +74,7 @@ export const api = {
   enable: (id: string, sha256: string) => invoke<Status>('enable_preview', { id, sha256 }),
   disable: () => invoke<Status>('disable_preview'),
   regularStatus: () => invoke<RegularStatus>('regular_status'),
+  checkRuntimeUpdate: () => invoke<RegularStatus>('check_runtime_update'),
   enableRegular: (id: string, sha256: string, revision: number) =>
     invoke<RegularStatus>('enable_regular_preview', { id, sha256, revision }),
   disableRegular: () => invoke<RegularStatus>('disable_regular_preview'),

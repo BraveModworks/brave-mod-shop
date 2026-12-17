@@ -50,6 +50,17 @@ try {
     Assert-True (($validated.Arguments -join ' ') -like '*--features regular-profile-dev -- --locked') 'Native feature missing.'
     Assert-True ($validated.RuntimeManifestSha256 -eq $pin) 'Manifest pin not retained.'
 
+    $beta = @{ Beta = $true; RuntimeAssets = $root; RuntimeManifestSha256 = $pin; ValidateOnly = $true }
+    $validatedBeta = & $package @beta
+    Assert-True ($validatedBeta.ProductName -eq 'BraveModworks') 'Beta product name incorrect.'
+    Assert-True ($validatedBeta.Identifier -eq 'community.bravemodworks.manager') 'Beta identifier incorrect.'
+    Assert-True ($validatedBeta.MainBinaryName -eq 'BraveModworks') 'Beta binary name incorrect.'
+    Assert-True ($validatedBeta.Version -like '*-beta.*') 'Beta version incorrect.'
+    Assert-True (($validatedBeta.Arguments -join ' ') -like '*--features regular-profile-dev -- --locked') 'Beta feature missing.'
+    Assert-Refused { & $package -Beta -ValidateOnly } 'requires reviewed runtime assets'
+    Assert-Refused { & $package -SdkNativePreview -Beta -RuntimeAssets $root -RuntimeManifestSha256 $pin -ValidateOnly } 'not both'
+    Assert-Refused { & $package -Config (Join-Path $app 'src-tauri/tauri.beta.json') -ValidateOnly } 'explicit -Beta opt-in'
+
     Assert-Refused { & $package -SdkNativePreview -ValidateOnly } 'requires reviewed runtime assets'
     Assert-Refused { & $package -RuntimeAssets $root -ValidateOnly } 'require explicit'
     Assert-Refused { & $package -Config (Join-Path $app 'src-tauri/tauri.sdk-native-preview.json') -ValidateOnly } 'requires explicit opt-in'

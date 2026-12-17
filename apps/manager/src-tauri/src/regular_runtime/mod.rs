@@ -17,6 +17,14 @@ pub(super) struct RegularStatus {
     pub available: bool,
     pub phase: &'static str,
     pub id: Option<String>,
+    pub compatibility: &'static str,
+    pub runtime_lookup: &'static str,
+    pub installed_build: Option<String>,
+    pub session_build: Option<String>,
+    pub capabilities: Vec<String>,
+    pub group_border: Option<bool>,
+    pub session_group_border: Option<bool>,
+    pub runtime_trust: Option<&'static str>,
     pub runtime_revision: Option<u32>,
     pub runtime_update_ready: bool,
     pub crash_logging: bool,
@@ -27,7 +35,11 @@ pub(super) struct RegularStatus {
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod assets;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
+mod compatibility;
+#[cfg(all(windows, feature = "regular-profile-dev"))]
 pub(crate) mod diagnostic;
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+mod install;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod restart;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
@@ -51,6 +63,14 @@ impl RegularRuntime {
             available: false,
             phase: "off",
             id: None,
+            compatibility: "unavailable",
+            runtime_lookup: "waiting",
+            installed_build: None,
+            session_build: None,
+            capabilities: Vec::new(),
+            group_border: None,
+            session_group_border: None,
+            runtime_trust: None,
             runtime_revision: None,
             runtime_update_ready: false,
             crash_logging: false,
@@ -66,7 +86,22 @@ impl RegularRuntime {
         Err("native.runtimeUnavailable".into())
     }
 
-    pub fn start(&mut self, _package: Package, _digest: &str, _bytes: &[u8]) -> Result<(), String> {
+    pub fn observe_installation(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn check_capabilities(&self, _required: &[String]) -> Result<(), String> {
+        Err("native.runtimeUnavailable".into())
+    }
+
+    pub fn start(
+        &mut self,
+        _package: Package,
+        _digest: &str,
+        _bytes: &[u8],
+        _required: &[String],
+        _max_stack_members: u16,
+    ) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 
@@ -76,7 +111,7 @@ impl RegularRuntime {
 
     pub fn stop(&mut self) {}
 
-    pub fn stop_and_restart(&mut self) -> Result<(), String> {
+    pub fn stop_and_restart(&mut self, _restart: bool) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 

@@ -3,15 +3,21 @@
   import { tr } from '$lib/i18n.svelte';
   import { app } from '$lib/app.svelte';
   import { api, bundleSettingCount, bytes, describeCapability, errText, type Bundle } from '$lib/api';
+  import { knownIconFor } from '$lib/marketplace';
+  import ModIcon from './ModIcon.svelte';
   import SettingsCard from './SettingsCard.svelte';
   import { Switch } from '$lib/components/ui/switch';
   import { Button } from '$lib/components/ui/button';
   import * as Dialog from '$lib/components/ui/dialog';
 
   let { bundle: b }: { bundle: Bundle } = $props();
+  const icon = $derived(knownIconFor(b.id));
   const nativeMode = $derived(app.regular.available && b.nativeTabPolicy === true);
   const nativeSelected = $derived(app.regular.id === b.id);
   const active = $derived(app.activePreviewId === b.id);
+  const missingCapabilities = $derived(app.missingRuntimeCapabilities(b));
+  const canEnableNative = $derived(app.regular.compatibility === 'compatible' && missingCapabilities.length === 0);
+  const groupBorder = $derived(nativeSelected ? app.regular.sessionGroupBorder : app.regular.groupBorder);
   const nativeStatus = $derived(nativeSelected && app.regular.phase === 'running' ? tr('native.running')
     : nativeSelected && app.regular.phase === 'starting' ? tr('native.starting')
     : nativeSelected && app.regular.phase === 'stopping' ? tr('native.stopping') : tr('common.off'));
@@ -32,8 +38,9 @@
 
   function toggle(on: boolean) {
     if (app.busy || on === active) return;
-    if (on && nativeMode && app.store) {
-      void app.runRegular(() => api.enableRegular(b.id, b.sha256, app.store!.revision));
+    if (on && nativeMode) {
+      const store = app.store;
+      if (canEnableNative && store) void app.runRegular(() => api.enableRegular(b.id, b.sha256, store.revision));
     }
     else if (on) consent = true;
     else if (nativeSelected) void app.runRegular(api.disableRegular);
@@ -51,6 +58,9 @@
 
 <div class="mx-auto flex max-w-[820px] flex-col gap-5 p-6">
   <header class="flex flex-wrap items-start gap-4">
+    {#if icon}
+      <ModIcon name={b.name} iconPath={icon.path} iconAlt={icon.alt} size={44} />
+    {/if}
     <div class="min-w-0 flex-1">
       <div class="flex items-center gap-2"><h2 class="text-[20px] leading-7 font-semibold">{b.name}</h2><span class="rounded-xs bg-sunken px-1.5 text-[11px] text-text-2">{tr('common.local')}</span></div>
       <p class="mono text-[12px] text-text-3">{b.id} · {b.version} · {bytes(b.size)}</p>
@@ -60,7 +70,7 @@
       {/if}
     </div>
     <label class="flex items-center gap-2 text-[13px]">
-      <Switch bind:checked={() => active, toggle} disabled={app.busy || (!!app.store?.safeMode && !active) || (app.regularBusy && !nativeSelected && !(nativeMode && app.regular.phase === 'running')) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />
+      <Switch bind:checked={() => active, toggle} disabled={app.busy || (!active && (!!app.store?.safeMode || (nativeMode && !canEnableNative))) || (app.regularBusy && !nativeSelected && !(nativeMode && app.regular.phase === 'running')) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />
       {tr(nativeMode ? 'native.action' : 'preview.action')}
     </label>
     <Button variant="ghost" size="sm" disabled={app.busy || app.regularBlocked} onclick={() => (confirmRemove = true)}>{tr('mod.form.remove')}</Button>
@@ -71,7 +81,19 @@
     <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr(nativeMode && app.regular.phase === 'running' ? 'native.switchHint' : 'preview.exclusive')}</p>
   {/if}
   {#if nativeMode}
-    <p class="text-[12.5px] text-text-2" role="status">{tr('native.hint')}</p>
+    {#if app.regular.compatibility !== 'compatible'}
+      <p class="text-[12.5px] text-text-2" role="status">{app.runtimeCompatibilityText}</p>
+    {:else if missingCapabilities.length > 0}
+      <div class="text-[12.5px] text-text-2" role="status">
+        <p>{tr('native.missingCapabilities')}</p>
+        <ul class="list-disc pl-5">{#each missingCapabilities as capability (capability)}<li>{describeCapability(capability)}</li>{/each}</ul>
+      </div>
+    {:else}
+      <p class="text-[12.5px] text-text-2" role="status">{tr('native.hint')}</p>
+    {/if}
+    {#if groupBorder === false && (nativeSelected || !missingCapabilities.length) && b.capabilities.includes('ui.tab-groups')}
+      <p class="text-[12.5px] text-text-2">{tr('native.groupBorderUnavailable')}</p>
+    {/if}
   {:else if b.nativeTabPolicy}
     <p class="text-[12.5px] text-text-2">{tr('native.runtimeUnavailable')}</p>
   {/if}

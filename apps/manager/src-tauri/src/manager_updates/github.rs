@@ -1,4 +1,4 @@
-use super::release::{self, Release, Update, VerifiedAsset, MAX_INSTALLER, RELEASES};
+use super::release::{self, Channel, Release, Update, VerifiedAsset, MAX_INSTALLER, RELEASES};
 use crate::{
     lock_regular_owner,
     prompt::{self, Fact, Prompt, Tone},
@@ -13,6 +13,8 @@ use tauri::{AppHandle, State};
 mod setup;
 
 const IDENTIFIER: &str = "community.bravemodworks.sdk-native-preview";
+const BETA_IDENTIFIER: &str = "community.bravemodworks.manager";
+const BETA_PRODUCT_NAME: &str = "BraveModworks";
 const MAX_METADATA: usize = 4 * 1024 * 1024;
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
@@ -23,8 +25,23 @@ impl Drop for InstallGuard {
     }
 }
 
+pub(super) fn channel(app: &AppHandle) -> Option<Channel> {
+    let config = app.config();
+    let version = &app.package_info().version;
+    if config.identifier == IDENTIFIER && Channel::SdkPreview.allows_version(version) {
+        Some(Channel::SdkPreview)
+    } else if config.identifier == BETA_IDENTIFIER
+        && config.product_name.as_deref() == Some(BETA_PRODUCT_NAME)
+        && Channel::BetaOrStable.allows_version(version)
+    {
+        Some(Channel::BetaOrStable)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn enabled(app: &AppHandle) -> bool {
-    app.config().identifier == IDENTIFIER && release::preview_version(&app.package_info().version)
+    channel(app).is_some()
 }
 
 fn client(download: bool) -> Res<reqwest::Client> {
@@ -80,10 +97,10 @@ async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Res<Vec<
 }
 
 pub(super) async fn check(app: &AppHandle) -> Res<Option<Update>> {
-    if !enabled(app) {
+    let Some(channel) = channel(app) else {
         return Err("appUpdate.desktopUnavailable".into());
-    }
-    release::select(&app.package_info().version, &releases().await?)
+    };
+    release::select_for(channel, &app.package_info().version, &releases().await?)
 }
 
 pub(crate) async fn releases() -> Res<Vec<Release>> {

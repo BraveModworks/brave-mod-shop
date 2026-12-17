@@ -1,15 +1,21 @@
 <script lang="ts">
   import { inTauri } from '$lib/api';
   import { app, type Route } from '$lib/app.svelte';
+  import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import { tr } from '$lib/i18n.svelte';
   import { Compass, Package, RefreshCw, Code, Settings, PanelLeftClose, PanelLeftOpen, ShieldAlert } from '@lucide/svelte';
 
   let { collapsed }: { collapsed: boolean } = $props();
   const desktop = inTauri();
+  const updateCount = $derived(
+    desktop
+      ? (desktopUpdate.status?.version ? 1 : 0) + (app.regular.runtimeUpdateReady ? 1 : 0)
+      : app.updatesCount
+  );
   const items = $derived([
     { name: 'discover', label: tr('nav.discover'), icon: Compass, count: 0 },
     { name: 'installed', label: tr('nav.installed'), icon: Package, count: app.installedCount },
-    { name: 'updates', label: tr('nav.updates'), icon: RefreshCw, count: app.updatesCount }
+    { name: 'updates', label: tr('nav.updates'), icon: RefreshCw, count: updateCount }
   ] as const);
   const current = (n: string) => app.route.name === n || (n === 'discover' && app.route.name === 'mod') || (n === 'installed' && app.route.name === 'modSettings');
   const preview = $derived(app.activePreviewId ? app.preview(app.activePreviewId)?.name : null);
@@ -17,11 +23,11 @@
     app.storeError || !desktop
       ? tr('nav.previewUnavailable')
       : app.store
-        ? tr('nav.previewReady')
+        ? tr(app.regular.available ? 'nav.runtimeReady' : 'nav.previewReady')
         : tr('nav.previewChecking')
   );
   const hostMeta = $derived(
-    `${app.regularBusy ? tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting') : preview ? tr('nav.previewing', { name: preview }) : tr('nav.noPreview')} · ${app.releaseBrave?.build ? 'Brave ' + app.releaseBrave.build : tr('nav.braveMissing')}`
+    `${app.regularBusy ? tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting') : preview ? tr('nav.previewing', { name: preview }) : tr(app.regular.available ? 'nav.noActiveMod' : 'nav.noPreview')} · ${app.releaseBrave?.build ? 'Brave ' + app.releaseBrave.build : tr('nav.braveMissing')}`
   );
   const hostDot = $derived(app.storeError ? 'bg-err' : !desktop ? 'bg-text-3' : app.store ? 'bg-ok' : 'bg-warn');
 </script>
