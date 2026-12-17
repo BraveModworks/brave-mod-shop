@@ -26,6 +26,7 @@ pub(super) struct Prepared {
     package: PathBuf,
     pins: assets::Pins,
     revision: u32,
+    group_border: Option<bool>,
 }
 
 impl Prepared {
@@ -49,6 +50,7 @@ impl Prepared {
             package,
             pins: runtime.pins.clone(),
             revision: runtime.revision,
+            group_border: runtime.features.group_border,
         })
     }
 
@@ -99,7 +101,7 @@ impl Prepared {
                 return Err(error);
             }
         };
-        approve(child, package, self.pins, self.revision)
+        approve(child, package, self.pins, self.revision, self.group_border)
     }
 }
 
@@ -108,6 +110,7 @@ fn approve(
     package: Package,
     pins: assets::Pins,
     revision: u32,
+    group_border: Option<bool>,
 ) -> io::Result<Session> {
     let running = Arc::new(AtomicBool::new(false));
     let stdout = child
@@ -150,6 +153,7 @@ fn approve(
         scope_reported: false,
         pins,
         revision,
+        group_border,
     })
 }
 
@@ -167,6 +171,7 @@ mod tests {
             package: host.join("tab-policy.bmsdev"),
             host,
             revision: 0,
+            group_border: None,
             pins: assets::Pins {
                 version: "158.1.100.62".into(),
                 brave_sha256: "00".repeat(32),

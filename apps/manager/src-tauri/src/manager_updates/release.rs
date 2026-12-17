@@ -37,7 +37,9 @@ impl Channel {
         }
         match self {
             Self::SdkPreview => release.prerelease && preview_version(v),
-            Self::BetaOrStable => beta_or_stable_version(v) && release.prerelease == !v.pre.is_empty(),
+            Self::BetaOrStable => {
+                beta_or_stable_version(v) && release.prerelease == !v.pre.is_empty()
+            }
         }
     }
 }
@@ -66,6 +68,14 @@ pub(crate) struct VerifiedAsset {
 }
 
 impl Release {
+    pub(crate) fn optional_asset(&self, name: &str, limit: usize) -> Res<Option<VerifiedAsset>> {
+        self.assets
+            .iter()
+            .any(|asset| asset.name == name)
+            .then(|| self.asset(name, limit))
+            .transpose()
+    }
+
     // Both channels match a fixed asset name against the official release.
     // Metadata alone never supplies a free-form download URL.
     pub(crate) fn asset(&self, name: &str, limit: usize) -> Res<VerifiedAsset> {
@@ -165,7 +175,9 @@ pub(super) fn select_for(
     }
     let newest = releases
         .iter()
-        .filter_map(|release| candidate(channel, release, current).map(|version| (version, release)))
+        .filter_map(|release| {
+            candidate(channel, release, current).map(|version| (version, release))
+        })
         .max_by(|a, b| a.0.cmp(&b.0));
     newest
         .map(|(version, release)| parse_asset(channel, release, version))

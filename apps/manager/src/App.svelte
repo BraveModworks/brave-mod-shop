@@ -26,8 +26,8 @@
   const desktop = inTauri();
   $effect(() => { if (desktop && !setup.open) untrack(() => void desktopUpdate.check()); });
   $effect(() => {
-    if (!desktop || (!app.regularBusy && app.regular.phase !== 'recovery')) return;
-    const timer = setInterval(() => { if (!app.busy) void app.refreshRegular(); }, 750);
+    if (!desktop || (!app.regular.available && !app.regularBlocked)) return;
+    const timer = setInterval(() => { if (!app.busy) void app.refreshRegular(); }, app.regularBlocked ? 750 : 2000);
     return () => clearInterval(timer);
   });
 
@@ -63,16 +63,9 @@
     if (k === ',') { e.preventDefault(); app.go({ name: 'settings' }); }
   }
 
-  function restartForRuntime() {
-    const store = app.store;
-    const current = store?.previews.find(({ id }) => id === app.regular.id);
-    if (store && current) {
-      void app.runRegular(() => api.enableRegular(current.id, current.sha256, store.revision));
-    }
-  }
 </script>
 
-<svelte:window onkeydown={onKey} onresize={() => app.setNarrow(window.innerWidth < 960)} />
+<svelte:window onkeydown={onKey} onresize={() => app.setNarrow(window.innerWidth < 960)} onfocus={() => { if (desktop && !app.busy) void app.refreshRegular(); }} />
 
 {#if setup.open}<Setup />{:else}
 <div class="flex h-full flex-col">
@@ -94,10 +87,30 @@
       <p class="flex-1">{tr(app.regular.failure ?? 'native.recovery')}</p>
       <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.runRegular(api.recoverRegular)}>{tr('native.recover')}</Button>
     </div>
+  {:else if desktop && app.regular.available && app.regular.compatibility !== 'compatible'}
+    <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
+      <p class="flex-1">{app.runtimeCompatibilityText}</p>
+      {#if app.regular.compatibility === 'unsupported' && app.regular.runtimeLookup !== 'disabled'}
+        {@const checkingRuntime = app.runtimeChecking || app.regular.runtimeLookup === 'checking'}
+        <Button variant="outline" size="sm" disabled={app.busy || checkingRuntime} onclick={() => app.checkRuntime()}>{tr(checkingRuntime ? 'settings.checking' : 'marketplace.runtimeCheck')}</Button>
+      {/if}
+      {#if app.regular.id && app.regular.phase !== 'stopping'}
+        <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.runRegular(api.disableRegular)}>{tr('native.stopForStock')}</Button>
+      {/if}
+    </div>
+  {:else if desktop && app.runtimeStaged && app.route.name !== 'installed' && app.route.name !== 'updates'}
+    <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
+      <p class="flex-1">{tr('native.runtimeStaged', { build: app.regular.installedBuild ?? '' })}</p>
+      <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.chooseRuntimeMod()}>{tr('nav.installed')}</Button>
+    </div>
   {:else if desktop && app.regular.phase === 'running' && app.regular.runtimeUpdateReady}
     <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
-      <p class="flex-1">{tr('native.runtimeUpdateReady')}</p>
-      <Button variant="outline" size="sm" disabled={app.busy || !app.store} onclick={restartForRuntime}>{tr('native.restartConfirm')}</Button>
+      <p class="flex-1">{tr(app.canRestartRuntime ? 'native.runtimeUpdateReady' : 'native.missingCapabilities')}</p>
+      {#if app.canRestartRuntime}
+        <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.restartRuntime()}>{tr('native.restartConfirm')}</Button>
+      {:else}
+        <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.runRegular(api.disableRegular)}>{tr('installed.stopPreview')}</Button>
+      {/if}
     </div>
   {/if}
   <div class="flex min-h-0 flex-1">

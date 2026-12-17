@@ -3,6 +3,7 @@
 use super::{
     assets,
     diagnostic::{self, Event, Operation},
+    install::{self, Installation, InstalledBuild},
     restart, Package, RegularStatus,
 };
 mod launch;
@@ -26,6 +27,7 @@ struct Session {
     scope_reported: bool,
     pins: assets::Pins,
     revision: u32,
+    group_border: Option<bool>,
 }
 
 pub(crate) struct RegularRuntime {
@@ -34,7 +36,12 @@ pub(crate) struct RegularRuntime {
     fault: bool,
     failure: Option<&'static str>,
     generation: u64,
+    installation: Installation,
+    runtime_lookup: &'static str,
+    embedded_runtime: Option<Arc<assets::Runtime>>,
+    compatible: Option<Arc<assets::Runtime>>,
     next_runtime: Option<Arc<assets::Runtime>>,
+    last_active: Option<(String, u32)>,
     rejected_update: Option<(String, u32)>,
     recovery_pins: Option<assets::Pins>,
 }
@@ -47,7 +54,12 @@ impl RegularRuntime {
             fault: false,
             failure: None,
             generation: 0,
+            installation: Installation::Checking,
+            runtime_lookup: "waiting",
+            embedded_runtime: assets::embedded().ok().map(Arc::new),
+            compatible: None,
             next_runtime: None,
+            last_active: None,
             rejected_update: None,
             recovery_pins: None,
         }
@@ -80,6 +92,7 @@ impl RegularRuntime {
         let had_scope = session.running.load(Ordering::Acquire);
         if had_scope && !session.scope_reported {
             session.scope_reported = true;
+            self.last_active = Some((session.pins.version.clone(), session.revision));
             let _ = diagnostic::record(&self.root, Some(&session.package), Event::ScopeReady);
         }
         match session.child.try_wait() {
@@ -90,6 +103,9 @@ impl RegularRuntime {
                 let stop_requested = session.control.is_none();
                 let package = session.package.clone();
                 self.session = None;
+                if self.advance_generation().is_err() {
+                    self.fault = true;
+                }
                 let restoration_confirmed = completed_previous(&self.root);
                 // Do not discard a previously observed fault even if a
                 // subsequent process observation succeeds.
@@ -147,18 +163,54 @@ impl RegularRuntime {
             None => ("off", None),
         };
         RegularStatus {
-            available: assets::available(),
+            available: self.embedded_runtime.is_some(),
             phase,
             id,
+            compatibility: self.compatibility(),
+            runtime_lookup: self.runtime_lookup,
+            installed_build: self.installation.build().map(str::to_owned),
+            session_build: self
+                .session
+                .as_ref()
+                .map(|session| session.pins.version.clone()),
+            capabilities: self
+                .compatible
+                .as_ref()
+                .map_or_else(Vec::new, |runtime| runtime.features.capabilities.clone()),
+            group_border: self
+                .compatible
+                .as_ref()
+                .and_then(|runtime| runtime.features.group_border),
+            session_group_border: self
+                .session
+                .as_ref()
+                .and_then(|session| session.group_border),
+            runtime_trust: self
+                .compatible
+                .as_ref()
+                .map(|runtime| runtime.features.trust.label()),
             runtime_revision: self
                 .session
                 .as_ref()
                 .map(|session| session.revision)
                 .filter(|revision| *revision > 0),
-            runtime_update_ready: self.next_runtime.as_ref().is_some_and(|next| {
-                self.session.as_ref().is_none_or(|active| {
-                    next.pins.version != active.pins.version || next.revision > active.revision
-                })
+            runtime_update_ready: self.compatible.as_ref().is_some_and(|selected| {
+                match &self.session {
+                    Some(active) => {
+                        selected.pins.version != active.pins.version
+                            || selected.revision > active.revision
+                    }
+                    None => {
+                        phase == "off"
+                            && self
+                                .next_runtime
+                                .as_ref()
+                                .is_some_and(|staged| Arc::ptr_eq(selected, staged))
+                            && self.last_active.as_ref().is_none_or(|(version, revision)| {
+                                version != &selected.pins.version || *revision != selected.revision
+                            })
+                    }
+                }
             }),
             crash_logging: diagnostic::enabled(&self.root),
             failure: self.failure,
@@ -248,7 +300,7 @@ impl RegularRuntime {
     }
 
     pub fn preflight(&mut self) -> Result<(), String> {
-        if !assets::available() {
+        if self.embedded_runtime.is_none() {
             return Err("native.runtimeUnavailable".into());
         }
         match self.status().phase {
@@ -262,8 +314,77 @@ impl RegularRuntime {
         self.generation
     }
 
+    fn compatibility(&self) -> &'static str {
+        if self.embedded_runtime.is_none() {
+            return "unavailable";
+        }
+        match &self.installation {
+            Installation::Checking => "checking",
+            Installation::Missing => "missing",
+            Installation::Updating(_) => "updating",
+            Installation::Present(_) if self.compatible.is_some() => "compatible",
+            Installation::Present(_) => "unsupported",
+        }
+    }
+
+    pub fn observe_installation(&mut self) -> Result<(), String> {
+        if self.embedded_runtime.is_none() {
+            return Ok(());
+        }
+        self.update_installation(install::observe(&self.installation))
+    }
+
+    fn update_installation(&mut self, next: Installation) -> Result<(), String> {
+        if next != self.installation {
+            self.advance_generation()?;
+            self.installation = next;
+            if self.runtime_lookup != "disabled" {
+                self.runtime_lookup = "waiting";
+            }
+            self.select_compatible_runtime();
+        }
+        Ok(())
+    }
+
+    pub(super) fn installed_build(&self) -> Option<&InstalledBuild> {
+        match &self.installation {
+            Installation::Present(installed) => Some(installed),
+            _ => None,
+        }
+    }
+
+    pub(super) fn disable_runtime_lookup(&mut self) {
+        self.runtime_lookup = "disabled";
+    }
+
+    pub(super) fn set_runtime_lookup(&mut self, installed: &InstalledBuild, status: &'static str) {
+        if self.installed_build() == Some(installed) {
+            self.runtime_lookup = status;
+        }
+    }
+
+    fn select_compatible_runtime(&mut self) {
+        self.compatible = self.match_runtime(|pins| restart::validate_build(pins).is_ok());
+    }
+
+    fn match_runtime(
+        &self,
+        verify: impl Fn(&assets::Pins) -> bool,
+    ) -> Option<Arc<assets::Runtime>> {
+        let installed = self.installed_build()?;
+        self.next_runtime
+            .iter()
+            .chain(self.embedded_runtime.iter())
+            .find(|runtime| installed.version == runtime.pins.version && verify(&runtime.pins))
+            .cloned()
+    }
+
+    pub fn check_capabilities(&self, required: &[String]) -> Result<(), String> {
+        self.compatible_runtime()?.features.require(required)
+    }
+
     pub(super) fn has_seen_update(&self, build: &str, revision: u32) -> bool {
-        assets::embedded().ok().is_some_and(|bundled| {
+        self.embedded_runtime.as_ref().is_some_and(|bundled| {
             bundled.revision > 0 && bundled.pins.version == build && bundled.revision >= revision
         }) || self
             .next_runtime
@@ -286,6 +407,7 @@ impl RegularRuntime {
                 },
             );
             self.next_runtime = Some(Arc::new(runtime));
+            self.select_compatible_runtime();
         }
         Ok(())
     }
@@ -300,19 +422,15 @@ impl RegularRuntime {
             .is_some_and(|next| next.pins.version == attempted.0 && next.revision == attempted.1)
         {
             self.next_runtime = None;
+            self.select_compatible_runtime();
         }
         self.rejected_update = Some(attempted);
     }
 
     fn compatible_runtime(&self) -> Result<Arc<assets::Runtime>, String> {
-        if let Some(next) = &self.next_runtime {
-            if restart::validate_build(&next.pins).is_ok() {
-                return Ok(Arc::clone(next));
-            }
-        }
-        let bundled = assets::embedded().map_err(|_| "native.runtimeUnavailable")?;
-        restart::validate_build(&bundled.pins)?;
-        Ok(Arc::new(bundled))
+        let candidate = self.compatible.as_ref().ok_or("native.unsupportedBuild")?;
+        restart::validate_build(&candidate.pins)?;
+        Ok(Arc::clone(candidate))
     }
 
     fn advance_generation(&mut self) -> Result<(), String> {
@@ -327,6 +445,7 @@ impl RegularRuntime {
         package: Package,
         digest: &str,
         bytes: &[u8],
+        required: &[String],
         max_stack_members: u16,
     ) -> Result<(), String> {
         self.preflight()?;
@@ -334,6 +453,7 @@ impl RegularRuntime {
             return Err("native.selectionChanged".into());
         }
         let runtime = self.compatible_runtime()?;
+        runtime.features.require(required)?;
         let pins = &runtime.pins;
         self.record_runtime(Some(&package), pins, runtime.revision);
         self.advance_generation()?;
@@ -392,21 +512,18 @@ impl RegularRuntime {
         self.allow_mutation()
     }
 
-    pub fn stop_and_restart(&mut self) -> Result<(), String> {
+    pub fn stop_and_restart(&mut self, restart_allowed: bool) -> Result<(), String> {
         self.advance_generation()?;
-        let pins = self
-            .session
-            .as_ref()
-            .map(|session| session.pins.clone())
-            .or_else(|| {
-                self.compatible_runtime()
-                    .ok()
-                    .map(|runtime| runtime.pins.clone())
-            })
-            .ok_or("native.runtimeUnavailable")?;
         self.stop_cleanly()?;
-        let was_running = restart::close(Some(&pins)).map_err(|_| "native.restartIncomplete")?;
-        restart::reopen(was_running, Some(&pins))
+        if !restart_allowed {
+            return Ok(());
+        }
+        let pins = self
+            .compatible_runtime()
+            .map_err(|_| "native.restartIncomplete")?;
+        let was_running =
+            restart::close(Some(&pins.pins)).map_err(|_| "native.restartIncomplete")?;
+        restart::reopen(was_running, Some(&pins.pins))
     }
 
     pub fn recover_and_restart(&mut self) -> Result<(), String> {

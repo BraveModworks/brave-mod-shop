@@ -275,6 +275,7 @@ dependencies = [
  "bms-sdk",
  "bms-supervisor",
  "reqwest",
+ "ring",
  "semver",
  "serde",
  "serde_json",

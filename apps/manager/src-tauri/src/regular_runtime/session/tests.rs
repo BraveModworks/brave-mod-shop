@@ -1,4 +1,6 @@
+use super::super::compatibility::{Features, Trust};
 use super::*;
+use std::borrow::Cow;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct TestRoot(PathBuf);
@@ -124,7 +126,8 @@ fn a_staged_runtime_supersedes_stale_consent_without_starting_brave() {
                 adapter_sha256: digest.clone(),
             },
             revision,
-            [bytes.clone(), bytes.clone(), bytes.clone()],
+            Features::legacy(Trust::Github),
+            [bytes.clone(), bytes.clone(), bytes.clone()].map(Cow::Owned),
         )
         .unwrap()
     };
@@ -132,7 +135,8 @@ fn a_staged_runtime_supersedes_stale_consent_without_starting_brave() {
     runtime.offer_update(make(2)).unwrap();
     assert_ne!(runtime.generation(), approved_generation);
     assert_eq!(runtime.status().phase, "off");
-    assert!(runtime.status().runtime_update_ready);
+    assert!(!runtime.status().runtime_update_ready);
+    assert!(runtime.next_runtime.is_some());
     assert!(!runtime.pending().exists());
     let staged_generation = runtime.generation();
     runtime.offer_update(make(1)).unwrap();
@@ -142,7 +146,80 @@ fn a_staged_runtime_supersedes_stale_consent_without_starting_brave() {
     runtime.offer_update(make(2)).unwrap();
     assert!(!runtime.status().runtime_update_ready);
     runtime.offer_update(make(3)).unwrap();
+    assert!(!runtime.status().runtime_update_ready);
+    assert_eq!(runtime.next_runtime.as_ref().unwrap().revision, 3);
+}
+
+#[test]
+fn changed_install_invalidates_consent_and_no_stale_result_can_mark_it_ready() {
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = RegularRuntime::new(root.path().join("store"));
+    let build = "159.1.101.63";
+    let digest = assets::sha256(b"MZ test");
+    let fixture = |version: &str| {
+        Arc::new(
+            assets::Runtime::downloaded(
+                assets::Pins {
+                    version: version.into(),
+                    brave_sha256: digest.clone(),
+                    chrome_sha256: digest.clone(),
+                    controller_sha256: digest.clone(),
+                    launcher_sha256: digest.clone(),
+                    adapter_sha256: digest.clone(),
+                },
+                1,
+                Features::legacy(Trust::Github),
+                [(); 3].map(|()| Cow::Owned(b"MZ test".to_vec())),
+            )
+            .unwrap(),
+        )
+    };
+    // An unrelated embedded build enables the feature without touching a real installation.
+    runtime.embedded_runtime = Some(fixture("158.1.100.62"));
+    let exe = root.path().join("brave.exe");
+    fs::write(&exe, b"MZ test").unwrap();
+    fs::create_dir(root.path().join(build)).unwrap();
+    fs::write(root.path().join(build).join("chrome.dll"), b"MZ test").unwrap();
+    let observed =
+        install::observe_in(root.path(), &Installation::Checking, |_| Some(build.into()));
+    runtime.update_installation(observed.clone()).unwrap();
+    let installed = runtime.installed_build().unwrap().clone();
+    assert_eq!(runtime.status().compatibility, "unsupported");
+    assert_eq!(runtime.status().runtime_lookup, "waiting");
+    let generation = runtime.generation();
+    runtime.update_installation(observed).unwrap();
+    for state in ["checking", "failed", "checking", "complete"] {
+        runtime.set_runtime_lookup(&installed, state);
+        assert_eq!(runtime.status().runtime_lookup, state);
+        assert!(!runtime.status().runtime_update_ready);
+    }
+    assert_eq!(runtime.generation(), generation);
+    runtime.next_runtime = Some(fixture(build));
+    assert!(runtime.match_runtime(|_| false).is_none());
+    runtime.compatible = runtime.match_runtime(|_| true);
+    assert_eq!(runtime.status().compatibility, "compatible");
     assert!(runtime.status().runtime_update_ready);
+    runtime.last_active = Some((build.into(), 1));
+    assert!(!runtime.status().runtime_update_ready);
+    fs::write(exe, b"MZ changed").unwrap();
+    let updating = install::observe_in(root.path(), &runtime.installation, |_| {
+        Some("160.1.102.1".into())
+    });
+    runtime.update_installation(updating).unwrap();
+    runtime.set_runtime_lookup(&installed, "complete");
+    assert_ne!(runtime.generation(), generation);
+    let status = runtime.status();
+    assert_eq!(status.compatibility, "updating");
+    assert_eq!(status.runtime_lookup, "waiting");
+    assert!(!status.runtime_update_ready);
+    assert!(status.capabilities.is_empty());
+    assert_eq!(
+        runtime.check_capabilities(&[]),
+        Err("native.unsupportedBuild".into())
+    );
+    runtime.update_installation(Installation::Missing).unwrap();
+    assert_eq!(runtime.status().compatibility, "missing");
+    assert_eq!(runtime.stop_and_restart(false), Ok(()));
 }
 
 #[test]
@@ -182,9 +259,16 @@ fn failed_controller_exit_is_attributed_to_the_mod_after_reopening_the_manager()
             adapter_sha256: String::new(),
         },
         revision: 1,
+        group_border: None,
     });
     fs::write(runtime.pending(), "session-1-2").unwrap();
+    let consent = runtime.generation();
     assert_eq!(runtime.status().phase, "recovery");
+    assert_ne!(runtime.generation(), consent);
+    assert_eq!(
+        runtime.stop_and_restart(false),
+        Err("native.recovery".into())
+    );
     drop(runtime);
 
     let reopened = RegularRuntime::new(root.0.clone());
