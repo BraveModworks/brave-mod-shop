@@ -230,7 +230,7 @@
             </Row>
             <Row id="space" label={`${tr('settings.spaceUsed')} ${usage ? bytes(usage.bytes) : ''}`} hint={usage ? tr('settings.storeFiles', { count: usage.files }) : ''} flash={flash === 'space'} />
             <Row id="cleanup" label={tr('settings.cleanup')} hint={tr('settings.cleanupHint')} flash={flash === 'cleanup'}>
-              <Button size="sm" variant="outline" onclick={reviewCleanup} disabled={!!app.store?.active}>{tr('settings.review')}</Button>
+              <Button size="sm" variant="outline" onclick={reviewCleanup} disabled={!!app.activePreviewId}>{tr('settings.review')}</Button>
             </Row>
             {#if plan}
               <div class="border-b border-line bg-sunken px-4 py-3 text-[12.5px]">

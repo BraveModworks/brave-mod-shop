@@ -11,6 +11,7 @@ mod marketplace;
 mod preview_settings;
 mod projects;
 mod prompt;
+mod regular_runtime;
 #[cfg(feature = "signed-test-qualification")]
 mod signed_qualification;
 
@@ -36,6 +37,7 @@ const MAX_BUNDLE: u64 = 512 * 1024;
 
 struct Store {
     manager: Mutex<Result<PreviewManager, StoreProblem>>,
+    regular: Mutex<regular_runtime::RegularRuntime>,
     dir: PathBuf,
     /// The cleanup plan the user is reviewing; only this exact plan can be run.
     plan: Mutex<Option<CleanupPlan>>,
@@ -63,8 +65,32 @@ fn lock<'a>(s: &'a State<'_, Store>) -> MutexGuard<'a, Result<PreviewManager, St
     s.manager.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// Runtime polling and recovery can write durable state. Only the instance
+// holding the preview store's writer lock may perform those operations.
+fn lock_regular_owner<'a>(
+    s: &'a State<'_, Store>,
+) -> Res<MutexGuard<'a, Result<PreviewManager, StoreProblem>>> {
+    let guard = lock(s);
+    guard.as_ref().map_err(|_| "native.selectionChanged")?;
+    Ok(guard)
+}
+
 fn with<T>(s: &State<'_, Store>, f: impl FnOnce(&mut PreviewManager) -> Res<T>) -> Res<T> {
-    match &mut *lock(s) {
+    let mut guard = lock(s);
+    with_open(&mut guard, |manager| {
+        s.regular
+            .lock()
+            .map_err(|_| "native.recovery")?
+            .allow_mutation()?;
+        f(manager)
+    })
+}
+
+fn with_open<T>(
+    store: &mut Result<PreviewManager, StoreProblem>,
+    f: impl FnOnce(&mut PreviewManager) -> Res<T>,
+) -> Res<T> {
+    match store {
         Ok(manager) => f(manager),
         Err(e) => Err(format!(
             "The preview store couldn’t be opened: {}",
@@ -102,6 +128,7 @@ struct Bundle {
     capabilities: Vec<String>,
     settings: Vec<Setting>,
     grouped_setting_count: usize,
+    native_tab_policy: bool,
 }
 
 fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
@@ -116,6 +143,7 @@ fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
         grouped_setting_count: package
             .form_settings()
             .map_or(0, |schema| schema.field_count()),
+        native_tab_policy: bms_manager::supports_native_tab_policy(package),
     }
 }
 
@@ -238,7 +266,9 @@ async fn enable_preview(s: State<'_, Store>, id: String, sha256: String) -> Res<
 
 #[tauri::command]
 async fn disable_preview(s: State<'_, Store>) -> Res<Status> {
-    with(&s, |m| {
+    let mut guard = lock_regular_owner(&s)?;
+    s.regular.lock().map_err(|_| "native.recovery")?.stop();
+    with_open(&mut guard, |m| {
         m.disable_preview();
         status(m)
     })
@@ -246,7 +276,14 @@ async fn disable_preview(s: State<'_, Store>) -> Res<Status> {
 
 #[tauri::command]
 async fn set_safe_mode(s: State<'_, Store>, on: bool) -> Res<Status> {
-    with(&s, |m| {
+    let mut guard = lock_regular_owner(&s)?;
+    let mut regular = s.regular.lock().map_err(|_| "native.recovery")?;
+    if on {
+        regular.stop();
+    } else {
+        regular.allow_mutation()?;
+    }
+    with_open(&mut guard, |m| {
         m.set_safe_mode(on).map_err(|e| e.to_string())?;
         status(m)
     })
@@ -561,6 +598,13 @@ pub fn run() {
             app.manage(Projects::new(data));
             app.manage(Store {
                 manager: Mutex::new(manager),
+                regular: Mutex::new(regular_runtime::RegularRuntime::new(
+                    dir.as_ref()
+                        .ok()
+                        .and_then(|d| d.parent())
+                        .map(|d| d.join("regular-tab-runtime"))
+                        .unwrap_or_default(),
+                )),
                 dir: dir.unwrap_or_default(),
                 plan: Mutex::new(None),
             });
@@ -590,6 +634,10 @@ pub fn run() {
             enable_preview,
             disable_preview,
             set_safe_mode,
+            regular_runtime::commands::regular_status,
+            regular_runtime::commands::enable_regular_preview,
+            regular_runtime::commands::disable_regular_preview,
+            regular_runtime::commands::recover_regular_preview,
             preview_settings::preview_settings,
             preview_settings::set_preview_setting,
             image_picker::select_preview_image,

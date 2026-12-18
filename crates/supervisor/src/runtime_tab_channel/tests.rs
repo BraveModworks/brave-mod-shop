@@ -230,6 +230,43 @@ fn failed_restore_never_acknowledges_stop() {
     assert_replies(&mut host, &[Control::Ready, Control::Pong, Control::Ready]);
 }
 
+#[cfg(all(windows, feature = "isolated-tab-preview"))]
+#[test]
+fn stalled_authenticated_stop_expires_before_session_lease() -> io::Result<()> {
+    use crate::activation_pipe::{ActivationPipe, LeaseClock};
+    use std::{
+        rc::Rc,
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    let (random, mut unused) = crate::generate_material().unwrap();
+    unused.fill(0);
+    let token: [u8; 32] = format!("{:032x}", u128::from_be_bytes(random))
+        .into_bytes()
+        .try_into()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let server = ActivationPipe::create(&token, deadline)?
+        .with_lease_clock(Rc::new(LeaseClock::new(now, now + 30)?))?;
+    let peer = ActivationPipe::connect(&token, deadline)?;
+    server.accept()?;
+    let mut host = RuntimeTabChannel::host(server)?;
+    let mut peer = RuntimeTabChannel::adapter(peer)?;
+
+    // The peer remains connected but does not send its restoration acknowledgment.
+    let stop_deadline = Instant::now() + Duration::from_millis(250);
+    let error = host.stop_by(stop_deadline).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(Instant::now() < deadline);
+    assert!(host.endpoint.is_closed());
+    peer.expect(Control::Stop)?;
+    Ok(())
+}
+
 #[test]
 fn invalid_grant_or_activation_never_invokes_native_callbacks() {
     let (bytes, offer) = fixture();

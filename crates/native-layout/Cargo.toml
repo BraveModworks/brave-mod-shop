@@ -21,3 +21,4 @@ ring = "=0.17.14"
 [features]
 synthetic-row-preview = []
 runtime-tab-preview = ["dep:bms-supervisor"]
+regular-profile-preview = ["runtime-tab-preview", "bms-supervisor/regular-profile-preview"]

@@ -68,12 +68,21 @@ mod qualification {
         supervisor_pin: [u8; 32],
         state: PathBuf,
         interactive: bool,
+        regular_profile: bool,
+        managed: bool,
     }
 
     impl Inputs {
         fn read() -> io::Result<Self> {
             let args: Vec<_> = std::env::args_os().skip(1).collect();
-            let interactive = args.len() == 11 && args[10] == "--interactive";
+            let managed = cfg!(feature = "regular-profile-preview")
+                && args.len() == 11
+                && args[10] == "--managed-session";
+            let regular_profile = managed
+                || (cfg!(feature = "regular-profile-preview")
+                    && args.len() == 11
+                    && args[10] == "--regular-profile");
+            let interactive = regular_profile || (args.len() == 11 && args[10] == "--interactive");
             if args.len() != 10 && !interactive {
                 return Err(io::Error::other("usage: runtime_tab_qualification <fixture-dir> <Brave-version> <package> <package-sha256> <launcher-sha256> <adapter-sha256> <brave-sha256> <chrome-sha256> <supervisor-sha256> <new-state-dir> [--interactive]"));
             }
@@ -109,16 +118,30 @@ mod qualification {
                 supervisor_pin: hash(text(8)?)?,
                 state: PathBuf::from(&args[9]),
                 interactive,
+                regular_profile,
+                managed,
             })
+        }
+
+        fn application(&self) -> io::Result<PathBuf> {
+            #[cfg(feature = "regular-profile-preview")]
+            if self.regular_profile {
+                return RuntimeTabPreview::installed_regular_application();
+            }
+            Ok(self.root.join("application"))
+        }
+
+        fn lifetime(&self) -> Duration {
+            #[cfg(feature = "regular-profile-preview")]
+            if self.regular_profile {
+                return bms_supervisor::REGULAR_PROFILE_LIMIT;
+            }
+            Duration::from_secs(300)
         }
 
         fn registry(&self, now: u64) -> io::Result<Vec<u8>> {
             let image = bms_compatibility::inspect_file(
-                &self
-                    .root
-                    .join("application")
-                    .join(&self.version)
-                    .join("chrome.dll"),
+                &self.application()?.join(&self.version).join("chrome.dll"),
             )
             .map_err(io::Error::other)?;
             if image.sha256 != hex(&self.chrome_pin) {
@@ -136,7 +159,7 @@ mod qualification {
             )?;
             serde_json::to_vec(&json!({
                 "schema_version": 1, "sequence": 1,
-                "issued_at_unix": now, "expires_at_unix": now + 300,
+                "issued_at_unix": now, "expires_at_unix": now + self.lifetime().as_secs(),
                 "adapters": [{
                     "id": "runtime-tab-qualification", "abi": 1,
                     "browser": { "machine": image.codeview.machine, "pdb": image.codeview.pdb,
@@ -146,7 +169,8 @@ mod qualification {
                     "supervised_preview": {
                         "launcher_sha256": hex(&self.launcher_pin),
                         "supervisor_sha256": hex(&self.supervisor_pin),
-                        "interactive": self.interactive
+                        "interactive": self.interactive,
+                        "regular_profile": self.regular_profile
                     }
                 }]
             }))
@@ -156,10 +180,41 @@ mod qualification {
 
     pub fn run() -> io::Result<()> {
         let input = Inputs::read()?;
-        if input.interactive && !io::stdin().is_terminal() {
+        if input.interactive && !input.managed && !io::stdin().is_terminal() {
             return Err(io::Error::other(
                 "interactive qualification requires an operator console",
             ));
+        }
+        if input.managed {
+            // The first-party manager obtains exact native consent and retains
+            // this private stdin pipe. EOF is also a stop request.
+            if io::stdin().is_terminal() {
+                return Err(io::Error::other("managed session requires a host pipe"));
+            }
+            let mut approval = [0; 7];
+            io::stdin().read_exact(&mut approval)?;
+            if &approval != b"ENABLE\n" {
+                return Err(io::Error::other("managed consent refused"));
+            }
+            #[cfg(feature = "regular-profile-preview")]
+            RuntimeTabPreview::validate_regular_host(&input.root, &input.version, &input.state)?;
+        } else if input.regular_profile {
+            println!(
+                "Experimental first-party SDK preview for the installed Brave {}.",
+                input.version
+            );
+            println!("This uses your normal browsing profile, not a disposable test.");
+            println!("Only the newly launched regular window can receive the package.");
+            println!("The package may change native tab layout and grouping; crashes or incomplete restoration are possible.");
+            println!("Approved package SHA-256: {}", hex(&input.package_pin));
+            println!("Type ENABLE to grant this exact local session:");
+            let mut answer = String::new();
+            io::stdin().read_line(&mut answer)?;
+            if answer.trim() != "ENABLE" {
+                return Err(io::Error::other("regular-profile consent not granted"));
+            }
+            #[cfg(feature = "regular-profile-preview")]
+            RuntimeTabPreview::validate_regular_host(&input.root, &input.version, &input.state)?;
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -192,7 +247,7 @@ mod qualification {
             state_directory: &input.state,
             package: &input.package,
             approved_package_digest: input.package_pin,
-            package_expires_at: now + 300,
+            package_expires_at: now + input.lifetime().as_secs(),
             scope: Scope {
                 profile: 1,
                 window: 1,
@@ -202,7 +257,11 @@ mod qualification {
         };
         if input.interactive {
             let control = Arc::new(InteractivePreviewControl::new());
-            println!("Disposable browser fixture only. Press Enter to request authenticated Stop. The session stops before its 180-second deadline.");
+            if input.regular_profile {
+                println!("Press Enter to disable the mod without terminating Brave. The local session has an eight-hour upper limit.");
+            } else {
+                println!("Disposable browser fixture only. Press Enter to request authenticated Stop. The session stops before its 180-second deadline.");
+            }
             let input_control = Arc::clone(&control);
             std::thread::Builder::new()
                 .name("operator-stop".into())
@@ -210,6 +269,53 @@ mod qualification {
                     let _ = io::stdin().read(&mut [0u8; 1]);
                     input_control.request_stop();
                 })?;
+            if input.managed {
+                let observed = Arc::clone(&control);
+                std::thread::Builder::new()
+                    .name("manager-state".into())
+                    .spawn(move || {
+                        use bms_supervisor::InteractivePreviewState as State;
+                        use std::io::Write;
+                        let mut running = false;
+                        loop {
+                            match observed.state() {
+                                State::Running if !running => {
+                                    let mut output = io::stdout().lock();
+                                    if writeln!(output, "BMS_REGULAR_RUNNING_V1")
+                                        .and_then(|_| output.flush())
+                                        .is_err()
+                                    {
+                                        observed.request_stop();
+                                        return;
+                                    }
+                                    running = true;
+                                }
+                                State::Stopped | State::Faulted => return,
+                                _ => {}
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    })?;
+            }
+            #[cfg(feature = "regular-profile-preview")]
+            if input.regular_profile {
+                preview.run_regular_profile_with_guard(input.lifetime(), &|| Ok(()), &control)?;
+                if input.managed {
+                    use std::io::Write;
+                    let parent = input
+                        .root
+                        .parent()
+                        .ok_or_else(|| io::Error::other("missing managed session directory"))?;
+                    let mut done = fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(parent.join("runtime-complete"))?;
+                    done.write_all(b"authenticated-stock-restoration-v1")?;
+                    done.sync_all()?;
+                }
+                println!("Authenticated regular-profile stock restoration; Brave remains running.");
+                return Ok(());
+            }
             preview.run_interactive_with_guard(Duration::from_secs(180), &|| Ok(()), &control)?;
         } else {
             preview.verify(Duration::from_secs(180))?;

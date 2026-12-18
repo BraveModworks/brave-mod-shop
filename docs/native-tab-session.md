@@ -5,6 +5,9 @@ decisions. A first-party adapter translates native observations into the SDK
 model and applies the returned intents. A mod does not need its own browser
 hooks, native renderer or executable module.
 
+The separate [regular-profile development candidate](regular-profile-preview.md)
+reuses this package and SDK runtime without claiming ordinary-profile acceptance.
+
 ## Package and browser compatibility
 
 An author supplies a normal SDK package with the declared `ui.layout.tabs`,

@@ -15,6 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 signed-test-qualification = ["dep:bms-catalog-trust"]
+regular-profile-dev = ["dep:bms-supervisor"]
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
@@ -31,6 +32,7 @@ tauri = { version = "=2.12.7", features = [] }
 tauri-plugin-dialog = "=2.8.4"
 
 [target.'cfg(windows)'.dependencies]
+bms-supervisor = { path = "../../../crates/supervisor", features = ["regular-profile-preview"], optional = true }
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 # Setup: Start menu and desktop shortcuts (COM) and the per-user Apps entry.
 windows = { version = "=0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell"] }
