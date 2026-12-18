@@ -1,5 +1,5 @@
 //! Memory-only transport. The .invalid origin is an identifier, never resolved.
-use crate::{metadata, refuse, valid_digest, Result};
+use crate::{metadata, refuse, release_profile::Profile, valid_digest, Result};
 use futures_util::stream;
 use std::{
     collections::BTreeMap,
@@ -23,6 +23,7 @@ pub(crate) struct Mirror {
     requests: Arc<AtomicUsize>,
     refused: Arc<AtomicBool>,
     packages: Arc<OnceLock<BTreeMap<String, String>>>,
+    profile: Profile,
 }
 
 impl fmt::Debug for Mirror {
@@ -62,7 +63,7 @@ pub(crate) fn fixture_target_path(path: &str) -> Option<String> {
 }
 
 impl Mirror {
-    pub(crate) fn new(files: BTreeMap<String, Vec<u8>>) -> Result<Self> {
+    pub(crate) fn new(files: BTreeMap<String, Vec<u8>>, profile: Profile) -> Result<Self> {
         if files.len() > MAX_FILES {
             return Err(refuse("offline mirror has too many files"));
         }
@@ -83,6 +84,7 @@ impl Mirror {
             requests: Arc::new(AtomicUsize::new(0)),
             refused: Arc::new(AtomicBool::new(false)),
             packages: Arc::new(OnceLock::new()),
+            profile,
         })
     }
 
@@ -149,6 +151,9 @@ impl Mirror {
                 };
             };
             metadata::check_fetch(name, bytes, &self.files)?;
+            if metadata::is_root_request(name) {
+                self.profile.check_root(bytes)?;
+            }
             return Ok(Some(bytes.clone()));
         }
         let path = fixture_target_path(path)
@@ -192,7 +197,7 @@ mod tests {
 
     #[test]
     fn transport_refuses_unrelated_origins_and_noncanonical_names() {
-        let mirror = Mirror::new(BTreeMap::new()).unwrap();
+        let mirror = Mirror::new(BTreeMap::new(), Profile::Test).unwrap();
         for address in [
             "https://example.invalid/metadata/2.root.json",
             "https://packages.invalid/metadata/2.root.json?x=1",

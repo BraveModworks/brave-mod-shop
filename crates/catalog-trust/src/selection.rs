@@ -1,6 +1,8 @@
 //! Exact selected package identity and review binding. Never renders listing
 //! content or supplies permission/activation authority.
-use crate::{digest, refuse, strict_json, targets::Index, valid_digest, Result};
+use crate::{
+    digest, refuse, release_profile::Profile, strict_json, targets::Index, valid_digest, Result,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -102,7 +104,12 @@ impl PackageRequest {
         Ok(())
     }
 
-    pub(crate) fn select(&self, index: &Index, revoked: &[String]) -> Result<Selected> {
+    pub(crate) fn select(
+        &self,
+        index: &Index,
+        revoked: &[String],
+        profile: Profile,
+    ) -> Result<Selected> {
         if index.sha256 != self.index_sha256 || revoked.contains(&self.package_sha256) {
             return Err(refuse("stale or revoked exact package selection"));
         }
@@ -121,8 +128,10 @@ impl PackageRequest {
                 found = Some(raw.clone());
             }
         }
-        let entry =
-            review::parse(found.ok_or_else(|| refuse("selected package absent from catalog"))?)?;
+        let entry = review::parse(
+            found.ok_or_else(|| refuse("selected package absent from catalog"))?,
+            profile,
+        )?;
         let selected = Selected::from_preview(entry.package_target, entry.preview)?;
         if selected.sha256 != self.package_sha256 {
             return Err(refuse("selected package digest mismatch"));

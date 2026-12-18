@@ -1,4 +1,4 @@
-//! Verify signed test catalogs and install exact packages in a disabled state.
+//! Verify pinned test and release catalogs and install exact packages in a disabled state.
 //! Catalog metadata comes from an offline fixture or the fixed marketplace origin.
 #![forbid(unsafe_code)]
 
@@ -9,6 +9,8 @@ mod install;
 mod marketplace;
 mod metadata;
 mod mirror;
+mod release;
+mod release_profile;
 mod selected_target;
 mod selection;
 mod strict_json;
@@ -29,12 +31,17 @@ pub use install::{
     PackageReview, PreviewLeaseRequest, RemovalReview, RemoveRequest, StoredTestPackage,
 };
 pub use marketplace::MarketplacePackages;
+pub use release::{
+    ReleaseCatalogRefresh, ReleaseInstallStore, ReleaseRoot, ReleaseVerifier,
+    VerifiedReleaseCatalog,
+};
 pub use selected_target::VerifiedTestPackage;
 pub use selection::{review::ReviewedProvenance, InstalledFloor, PackageRequest};
 
 pub use bms_manager::trust_cache::CacheBinding;
 use bms_manager::trust_cache::TrustCache;
 use jiff::Timestamp;
+use release_profile::Profile;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, path::Path};
 
@@ -127,33 +134,45 @@ struct Refresh {
 pub struct OfflineVerifier {
     cache: TrustCache,
     pin: Vec<u8>,
+    profile: Profile,
     last_catalog: Option<CatalogSnapshot>,
     catalog_problem: Option<VerifyError>,
 }
 
 impl OfflineVerifier {
     pub fn initialize(directory: &Path, pin: Vec<u8>) -> Result<Self> {
-        metadata::root(&pin)?;
-        let cache = TrustCache::initialize(directory, &pin).map_err(manager_error)?;
-        Ok(Self::from_cache(cache, pin))
+        Self::initialize_profile(directory, pin, Profile::Test)
+    }
+
+    fn initialize_profile(directory: &Path, pin: Vec<u8>, profile: Profile) -> Result<Self> {
+        profile.check_root(&pin)?;
+        let cache =
+            TrustCache::initialize(directory, &profile.cache_pin(&pin)).map_err(manager_error)?;
+        Ok(Self::from_cache(cache, pin, profile))
     }
 
     pub fn open(directory: &Path, pin: Vec<u8>) -> Result<Self> {
-        metadata::root(&pin)?;
-        let cache = TrustCache::open(directory, &pin).map_err(manager_error)?;
-        Ok(Self::from_cache(cache, pin))
+        Self::open_profile(directory, pin, Profile::Test)
     }
 
-    fn recover_unchanged(directory: &Path, pin: Vec<u8>) -> Result<Self> {
-        metadata::root(&pin)?;
-        let cache = TrustCache::recover_unchanged(directory, &pin).map_err(manager_error)?;
-        Ok(Self::from_cache(cache, pin))
+    fn open_profile(directory: &Path, pin: Vec<u8>, profile: Profile) -> Result<Self> {
+        profile.check_root(&pin)?;
+        let cache = TrustCache::open(directory, &profile.cache_pin(&pin)).map_err(manager_error)?;
+        Ok(Self::from_cache(cache, pin, profile))
     }
 
-    fn from_cache(cache: TrustCache, pin: Vec<u8>) -> Self {
+    fn recover_profile(directory: &Path, pin: Vec<u8>, profile: Profile) -> Result<Self> {
+        profile.check_root(&pin)?;
+        let cache = TrustCache::recover_unchanged(directory, &profile.cache_pin(&pin))
+            .map_err(manager_error)?;
+        Ok(Self::from_cache(cache, pin, profile))
+    }
+
+    fn from_cache(cache: TrustCache, pin: Vec<u8>, profile: Profile) -> Self {
         Self {
             cache,
             pin,
+            profile,
             last_catalog: None,
             catalog_problem: None,
         }
@@ -222,15 +241,17 @@ impl OfflineVerifier {
         persist_catalog: bool,
         marketplace: Option<&marketplace::MarketplacePackages>,
     ) -> Result<Refresh> {
-        let mirror = mirror::Mirror::new(files)?;
+        let mirror = mirror::Mirror::new(files, self.profile)?;
         let previous = self.cache.summary().map_err(manager_error)?;
         let initialized = previous.revision > 1;
         let refresh = self.cache.begin_refresh().map_err(manager_error)?;
         let directory = refresh.metadata_dir();
         let prior = cache::Prior::load(&directory, &self.pin, initialized)?;
+        self.profile.check_root(&prior.root)?;
         let repo = metadata::load(&prior.root, &directory, mirror.clone()).await?;
         mirror.ensure_healthy()?;
         metadata::check_repository(&repo)?;
+        self.profile.check_repository(&repo)?;
         prior.check_after(&directory)?;
         let root_version = repo.root().signed.version.get();
         let revision = repo.targets().signed.version.get();
@@ -241,23 +262,24 @@ impl OfflineVerifier {
         all_revoked.sort_unstable();
         all_revoked.dedup();
         let checked: Result<_> = async {
-            let index = targets::index(&repo).await?;
+            let index = targets::index(&repo, self.profile).await?;
             mirror.ensure_healthy()?;
             let contents = match package_check {
                 PackageCheck::None => VerifiedContents::IndexOnly,
                 PackageCheck::Selected(request) => {
-                    let selected = request.select(&index, &all_revoked)?;
+                    let selected = request.select(&index, &all_revoked, self.profile)?;
                     let package =
                         selected_target::read(&repo, &mirror, selected, marketplace).await?;
                     VerifiedContents::Selected(package)
                 }
                 PackageCheck::Complete => VerifiedContents::Complete(
-                    complete_catalog::verify(&repo, &mirror, &index, &all_revoked).await?,
+                    complete_catalog::verify(&repo, &mirror, &index, &all_revoked, self.profile)
+                        .await?,
                 ),
             };
             mirror.ensure_healthy()?;
             let record = if persist_catalog {
-                catalog::parse_index(&index.bytes, Some(&repo), &all_revoked)?;
+                catalog::parse_index(&index.bytes, Some(&repo), &all_revoked, self.profile)?;
                 let expiry = metadata::check_repository(&repo)?;
                 let verified_at = Timestamp::now();
                 if verified_at >= expiry {

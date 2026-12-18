@@ -1,10 +1,11 @@
-//! Reviewed listing data from the authenticated offline test profile.
+//! Reviewed listing data from the authenticated catalog profile.
 mod listing;
 mod updates;
 
 pub use listing::{AuthorClaim, AuthorCompatibility, AuthorListing, AuthorRole, Category};
 pub use updates::{CatalogUpdate, InstalledCatalogMod, UpdateFinding};
 
+use crate::release_profile::Profile;
 use crate::selection::{review::ReviewedProvenance, Selected};
 use crate::{
     digest, refuse, selected_target, selection, strict_json, OfflineVerifier, Result, VerifyError,
@@ -36,6 +37,8 @@ pub struct TestCatalogReview {
     pub approved_capabilities: Vec<String>,
     pub compatibility: TestCompatibility,
     pub revoked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_evidence_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,6 +61,7 @@ pub struct CatalogSnapshot {
 #[serde(rename_all = "kebab-case")]
 pub enum CatalogSignature {
     AuthenticatedTestIndex,
+    AuthenticatedReleaseIndex,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -137,8 +141,13 @@ pub(crate) struct ReviewedTarget {
     pub(crate) provenance: ReviewedProvenance,
 }
 
-fn entry(raw: Value, repo: Option<&Repository>, revoked: &[String]) -> Result<ReviewedTarget> {
-    let parsed = selection::review::parse(raw)?;
+fn entry(
+    raw: Value,
+    repo: Option<&Repository>,
+    revoked: &[String],
+    profile: Profile,
+) -> Result<ReviewedTarget> {
+    let parsed = selection::review::parse(raw, profile)?;
     let preview = parsed.preview;
     let (name, license, requested_capabilities) = manifest_display_fields(&preview.manifest)?;
     let name = name.to_owned();
@@ -167,6 +176,7 @@ fn entry(raw: Value, repo: Option<&Repository>, revoked: &[String]) -> Result<Re
                 approved_capabilities: parsed.approved_capabilities,
                 compatibility: TestCompatibility::Unverified,
                 revoked,
+                review_evidence_sha256: parsed.review_evidence_sha256,
             },
         },
         selected,
@@ -178,8 +188,9 @@ pub(super) fn parse_index(
     bytes: &[u8],
     repo: Option<&Repository>,
     revoked: &[String],
+    profile: Profile,
 ) -> Result<(u64, Vec<CatalogEntry>)> {
-    let (revision, entries) = reviewed_targets(bytes, repo, revoked)?;
+    let (revision, entries) = reviewed_targets(bytes, repo, revoked, profile)?;
     Ok((
         revision,
         entries.into_iter().map(|target| target.entry).collect(),
@@ -190,6 +201,7 @@ pub(super) fn reviewed_targets(
     bytes: &[u8],
     repo: Option<&Repository>,
     revoked: &[String],
+    profile: Profile,
 ) -> Result<(u64, Vec<ReviewedTarget>)> {
     let mut raw = strict_json::decode(bytes)?;
     raw.sort_all_objects();
@@ -199,7 +211,7 @@ pub(super) fn reviewed_targets(
     }
     if !raw.as_object().is_some_and(|object| object.len() == 4)
         || raw["schemaVersion"] != 1
-        || raw["kind"] != "offline-test-catalog"
+        || raw["kind"] != profile.index_kind()
     {
         return Err(refuse("unsupported reviewed index envelope"));
     }
@@ -213,7 +225,7 @@ pub(super) fn reviewed_targets(
         .ok_or_else(|| refuse("invalid reviewed index entries"))?;
     let mut projected: Vec<ReviewedTarget> = Vec::with_capacity(entries.len());
     for raw in std::mem::take(entries) {
-        let item = entry(raw, repo, revoked)?;
+        let item = entry(raw, repo, revoked, profile)?;
         if projected
             .last()
             .is_some_and(|prior| prior.entry.id >= item.entry.id)
@@ -227,11 +239,18 @@ pub(super) fn reviewed_targets(
     Ok((revision, projected))
 }
 
-fn project_cached(record: &CachedCatalog, summary: &TrustCacheSummary) -> Result<CatalogSnapshot> {
+fn project_cached(
+    record: &CachedCatalog,
+    summary: &TrustCacheSummary,
+    profile: Profile,
+) -> Result<CatalogSnapshot> {
     let bytes = record.index().as_bytes();
-    let (revision, entries) = parse_index(bytes, None, &summary.revoked_sha256)?;
+    let (revision, entries) = parse_index(bytes, None, &summary.revoked_sha256, profile)?;
     Ok(CatalogSnapshot {
-        signature: CatalogSignature::AuthenticatedTestIndex,
+        signature: match profile {
+            Profile::Test => CatalogSignature::AuthenticatedTestIndex,
+            Profile::Release => CatalogSignature::AuthenticatedReleaseIndex,
+        },
         revision,
         index_sha256: digest(bytes),
         last_synced_at: record.verified_at().to_owned(),
@@ -301,7 +320,7 @@ impl OfflineVerifier {
                 .and_then(|(summary, record)| {
                     let record =
                         record.ok_or_else(|| refuse("no reviewed index has been cached"))?;
-                    let snapshot = project_cached(record, &summary)?;
+                    let snapshot = project_cached(record, &summary, self.profile)?;
                     let status = freshness(record, summary.revision, Timestamp::now());
                     Ok((snapshot, status))
                 });
