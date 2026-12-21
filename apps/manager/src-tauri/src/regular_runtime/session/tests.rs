@@ -103,10 +103,42 @@ fn session_generation_is_monotonic_and_polling_is_not_a_new_session() {
     let root = TestRoot::new();
     let mut runtime = RegularRuntime::new(root.0.clone());
     let first = runtime.generation();
-    runtime.status();
+    assert_eq!(runtime.status().generation, first);
     assert_eq!(runtime.generation(), first);
     runtime.advance_generation().unwrap();
-    assert_ne!(runtime.generation(), first);
+    assert_ne!(runtime.status().generation, first);
+}
+
+#[test]
+fn progress_names_do_not_include_an_unconfirmed_running_event() {
+    let steps = [
+        Step::Checking,
+        Step::Restoring,
+        Step::Closing,
+        Step::Preparing,
+        Step::Launching,
+        Step::Confirming,
+    ];
+    assert_eq!(
+        serde_json::to_value(steps).unwrap(),
+        serde_json::json!([
+            "checking",
+            "restoring",
+            "closing",
+            "preparing",
+            "launching",
+            "confirming"
+        ])
+    );
+}
+
+#[test]
+fn an_idle_stop_does_not_invent_a_restart_or_restoration() {
+    let root = TestRoot::new();
+    let mut runtime = RegularRuntime::new(root.0.clone());
+    runtime
+        .stop_and_restart(false, &|_| panic!("unexpected step"))
+        .unwrap();
 }
 
 #[test]
@@ -219,7 +251,7 @@ fn changed_install_invalidates_consent_and_no_stale_result_can_mark_it_ready() {
     );
     runtime.update_installation(Installation::Missing).unwrap();
     assert_eq!(runtime.status().compatibility, "missing");
-    assert_eq!(runtime.stop_and_restart(false), Ok(()));
+    assert_eq!(runtime.stop_and_restart(false, &|_| {}), Ok(()));
 }
 
 #[test]
@@ -266,7 +298,7 @@ fn failed_controller_exit_is_attributed_to_the_mod_after_reopening_the_manager()
     assert_eq!(runtime.status().phase, "recovery");
     assert_ne!(runtime.generation(), consent);
     assert_eq!(
-        runtime.stop_and_restart(false),
+        runtime.stop_and_restart(false, &|_| {}),
         Err("native.recovery".into())
     );
     drop(runtime);

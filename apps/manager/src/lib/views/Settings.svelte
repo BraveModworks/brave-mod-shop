@@ -20,7 +20,7 @@
   import wordLight from '../../assets/wordmark-on-light.png';
 
   const SOURCE_REPOSITORY = 'BraveModworks/brave-mod-shop';
-  const DEFAULT_VERSION = '0.3.0-beta.2';
+  const DEFAULT_VERSION = '0.3.0-beta.3';
 
   const page = $derived(app.route.name === 'settings' && app.route.page && PAGES[app.route.page] ? app.route.page : 'appearance');
   let q = $state('');
@@ -212,6 +212,19 @@
           {@render card(tr('nav.discover'), discoverBody)}
 
         {:else if page === 'brave'}
+          {#if inTauri()}
+            {#snippet startupBody()}
+              <Row id="startup" forId="startup-switch" label={tr('startup.manager')} hint={tr(app.startup?.available ? 'startup.managerHint' : 'startup.unavailable')} flash={flash === 'startup'}>
+                <Switch id="startup-switch" bind:checked={() => !!app.startup?.enabled, enabled => void app.setStartup(enabled, false)} disabled={!app.startup?.available || app.savingStartup || app.busy} />
+              </Row>
+              {#if app.regular.available}
+                <Row id="open-brave" forId="open-brave-switch" label={tr('startup.browser')} hint={tr('startup.browserHint')} flash={flash === 'open-brave'}>
+                  <Switch id="open-brave-switch" bind:checked={() => !!app.startup?.openBrave, checked => void app.setStartup(true, checked)} disabled={!app.startup?.available || !app.startup.enabled || app.savingStartup || app.busy} />
+                </Row>
+              {/if}
+            {/snippet}
+            {@render card(tr('startup.title'), startupBody)}
+          {/if}
           {#snippet installBody()}
             <div id="row-installs" class="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 transition-colors duration-500 {flash === 'installs' ? 'bg-accent-soft' : ''}">
               <p class="flex-1 text-[12px] text-text-3">{tr('settings.braveDetect')}</p>

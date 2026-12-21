@@ -8,12 +8,35 @@ pub(super) struct Package {
     pub version: String,
 }
 pub(super) mod commands;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Step {
+    Checking,
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    Restoring,
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    Closing,
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    Preparing,
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    Launching,
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    Confirming,
+}
+
+type Progress<'a> = &'a dyn Fn(Step);
+
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RegularStatus {
+    /// Only the direct response to a declined prompt carries this marker.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
+    pub generation: u64,
     pub available: bool,
     pub phase: &'static str,
     pub id: Option<String>,
@@ -30,6 +53,13 @@ pub(super) struct RegularStatus {
     pub crash_logging: bool,
     /// Fixed local diagnostic key; never browser or arbitrary runtime text.
     pub failure: Option<&'static str>,
+}
+
+impl RegularStatus {
+    fn declined(mut self) -> Self {
+        self.cancelled = true;
+        self
+    }
 }
 
 #[cfg(all(windows, feature = "regular-profile-dev"))]
@@ -60,6 +90,8 @@ impl RegularRuntime {
 
     pub fn status(&mut self) -> RegularStatus {
         RegularStatus {
+            cancelled: false,
+            generation: 0,
             available: false,
             phase: "off",
             id: None,
@@ -98,9 +130,10 @@ impl RegularRuntime {
         &mut self,
         _package: Package,
         _digest: &str,
-        _bytes: &[u8],
+        _preview: bms_manager::ExactTabPreview,
         _required: &[String],
-        _max_stack_members: u16,
+        _at_sign_in: bool,
+        _progress: Progress<'_>,
     ) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
@@ -111,11 +144,15 @@ impl RegularRuntime {
 
     pub fn stop(&mut self) {}
 
-    pub fn stop_and_restart(&mut self, _restart: bool) -> Result<(), String> {
+    pub fn stop_and_restart(
+        &mut self,
+        _restart: bool,
+        _progress: Progress<'_>,
+    ) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 
-    pub fn recover_and_restart(&mut self) -> Result<(), String> {
+    pub fn recover_and_restart(&mut self, _progress: Progress<'_>) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 }

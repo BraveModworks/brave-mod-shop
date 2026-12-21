@@ -61,6 +61,7 @@ pub enum EntryValue {
 /// Shortcuts and the Apps entry, behind a trait so tests never touch the real ones.
 pub trait System {
     type Snapshot;
+    fn remove_startup(&self, product: &Product, target: &Path) -> io::Result<bool>;
     fn shortcut(&self, link: &Path, target: &Path, description: &str) -> io::Result<()>;
     fn entry(&self, key: &str) -> io::Result<Option<Entry>>;
     fn snapshot(&self, key: &str) -> io::Result<Self::Snapshot>;
@@ -218,8 +219,16 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-fn link_name(product: &Product) -> String {
+pub(super) fn link_name(product: &Product) -> String {
     format!("{}.lnk", product.name)
+}
+
+pub(super) fn installed_manager(dir: &Path, product: &Product) -> bool {
+    read_marker(dir).is_some_and(|marker| {
+        marker.product == product.name
+            && marker.version == product.version
+            && marker.files.contains(&product.exe)
+    })
 }
 
 fn read_marker(dir: &Path) -> Option<Marker> {
@@ -615,7 +624,10 @@ fn uninstall_steps<S: System>(sys: &S, req: &UninstallRequest, p: &mut Progress)
     p.done("check", "installer.checkDone", json!({}));
 
     p.start("shortcuts");
-    let mut removed = 0;
+    let mut removed = usize::from(
+        sys.remove_startup(product, &exe)
+            .map_err(fail("shortcuts", "installer.removeFailed"))?,
+    );
     for folder in std::iter::once(req.start_menu).chain(req.desktop) {
         let link = folder.join(link_name(product));
         if link.is_file() {
@@ -698,6 +710,10 @@ mod tests {
 
     impl System for Fake {
         type Snapshot = Option<Values>;
+        fn remove_startup(&self, product: &Product, target: &Path) -> io::Result<bool> {
+            assert_eq!(target.file_name().unwrap(), product.exe.as_str());
+            Ok(false)
+        }
         fn shortcut(&self, link: &Path, target: &Path, _: &str) -> io::Result<()> {
             fs::write(link, target.display().to_string())
         }
@@ -798,6 +814,10 @@ mod tests {
         let sys = Fake::default();
         let (result, events) = run_install(&sys, &s, true);
         let exe = result.unwrap();
+        assert!(installed_manager(&s.path("app"), &product()));
+        let mut other = product();
+        other.exe = "other.exe".into();
+        assert!(!installed_manager(&s.path("app"), &other));
         assert_eq!(fs::read(&exe).unwrap(), b"manager build 2");
         assert!(s.path("app/licenses/BraveModworks/LICENSE").is_file());
         assert!(s.path("start/BraveModworks Manager.lnk").is_file());

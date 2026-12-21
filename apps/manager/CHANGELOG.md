@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0-beta.3 - 2026-12-21
+
+### Features
+
+- Turn mods on or off in **Installed**, review the pending layout change and apply it with one confirmed Brave restart. Only one layout can own the tab strip.
+- Follow the actual restart steps, including any wait for Brave to close and confirmation that the selected mod is active. The progress display respects reduced motion.
+- Start the installed manager at Windows sign-in and optionally let it open Brave once ready. The last confirmed mod still requires approval. An existing Brave session is left alone.
+
+### Fixes
+
+- Recheck the selected package, store revision and active session before applying staged changes. Cancelling leaves the selection available for review.
+- Show runtime compatibility for the installed Brave Release build and reuse verified files during runtime updates.
+
+### Distribution
+
+- Windows x64 Beta with embedded runtime revision 1 for Brave Release 159.1.101.67. Other builds require a matching verified runtime.
+
 ## 0.2.7-sdk-preview.1 - 2026-12-09
 
 ### Features

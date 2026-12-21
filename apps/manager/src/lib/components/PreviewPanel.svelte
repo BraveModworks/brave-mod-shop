@@ -16,7 +16,7 @@
   const nativeSelected = $derived(app.regular.id === b.id);
   const active = $derived(app.activePreviewId === b.id);
   const missingCapabilities = $derived(app.missingRuntimeCapabilities(b));
-  const canEnableNative = $derived(app.regular.compatibility === 'compatible' && missingCapabilities.length === 0);
+  const wanted = $derived(nativeMode ? app.desiredMod === b.id : active);
   const groupBorder = $derived(nativeSelected ? app.regular.sessionGroupBorder : app.regular.groupBorder);
   const nativeStatus = $derived(nativeSelected && app.regular.phase === 'running' ? tr('native.running')
     : nativeSelected && app.regular.phase === 'starting' ? tr('native.starting')
@@ -37,13 +37,9 @@
   }
 
   function toggle(on: boolean) {
-    if (app.busy || on === active) return;
-    if (on && nativeMode) {
-      const store = app.store;
-      if (canEnableNative && store) void app.runRegular(() => api.enableRegular(b.id, b.sha256, store.revision));
-    }
+    if (app.busy || on === wanted) return;
+    if (nativeMode) app.stage(b, on);
     else if (on) consent = true;
-    else if (nativeSelected) void app.runRegular(api.disableRegular);
     else app.run(() => api.disable(), tr('preview.offNotice'));
   }
   async function start() {
@@ -69,15 +65,22 @@
         <p class="text-[12.5px] text-text-3">{tr('native.runtimeRevision', { revision: app.regular.runtimeRevision })}</p>
       {/if}
     </div>
-    <label class="flex items-center gap-2 text-[13px]">
-      <Switch bind:checked={() => active, toggle} disabled={app.busy || (!active && (!!app.store?.safeMode || (nativeMode && !canEnableNative))) || (app.regularBusy && !nativeSelected && !(nativeMode && app.regular.phase === 'running')) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />
-      {tr(nativeMode ? 'native.action' : 'preview.action')}
+    <label class="flex items-center gap-3 text-[13px]">
+      <Switch bind:checked={() => wanted, toggle} disabled={nativeMode ? !app.canStage(b) : app.busy || (!active && (!!app.store?.safeMode || app.regularBlocked || !!app.pending))} aria-label={tr(nativeMode ? 'batch.toggle' : 'preview.toggleLabel', { name: b.name })} />
+      {tr(nativeMode ? wanted !== active ? (wanted ? 'batch.enable' : 'batch.disable') : 'native.action' : 'preview.action')}
     </label>
     <Button variant="ghost" size="sm" disabled={app.busy || app.regularBlocked} onclick={() => (confirmRemove = true)}>{tr('mod.form.remove')}</Button>
   </header>
   {#if app.store?.safeMode}
     <p class="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-text-2">{tr('preview.safeMode')}</p>
-  {:else if app.activePreviewId && !active}
+  {:else if nativeMode && app.pending?.after && app.pending.before.id && (active || wanted)}
+    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr('batch.replacement', {
+      next: app.preview(app.pending.after.id)?.name ?? app.pending.after.id,
+      previous: app.preview(app.pending.before.id)?.name ?? app.pending.before.id
+    })}</p>
+  {:else if nativeMode && !active && app.desiredMod && app.desiredMod !== b.id}
+    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr('batch.exclusive', { name: app.preview(app.desiredMod)?.name ?? app.desiredMod })}</p>
+  {:else if app.activePreviewId && !active && !app.pending}
     <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr(nativeMode && app.regular.phase === 'running' ? 'native.switchHint' : 'preview.exclusive')}</p>
   {/if}
   {#if nativeMode}

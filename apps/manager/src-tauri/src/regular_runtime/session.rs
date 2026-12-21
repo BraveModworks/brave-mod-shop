@@ -4,7 +4,7 @@ use super::{
     assets,
     diagnostic::{self, Event, Operation},
     install::{self, Installation, InstalledBuild},
-    restart, Package, RegularStatus,
+    restart, Package, Progress, RegularStatus, Step,
 };
 mod launch;
 pub(super) mod recovery;
@@ -163,6 +163,8 @@ impl RegularRuntime {
             None => ("off", None),
         };
         RegularStatus {
+            cancelled: false,
+            generation: self.generation,
             available: self.embedded_runtime.is_some(),
             phase,
             id,
@@ -438,18 +440,28 @@ impl RegularRuntime {
         Ok(())
     }
 
+    /// The sign-in path can only start a closed, verified stock browser.
+    pub(crate) fn launch_stock_at_sign_in(&mut self) -> Result<(), String> {
+        self.allow_mutation()?;
+        self.observe_installation()?;
+        let runtime = self.compatible_runtime()?;
+        restart::require_idle(true)?;
+        restart::reopen(true, Some(&runtime.pins), &|_| {})
+    }
+
     /// The exact package has been approved. Verify the supported browser
     /// before stopping an existing session or requesting normal closure.
     pub fn start(
         &mut self,
         package: Package,
         digest: &str,
-        bytes: &[u8],
+        preview: bms_manager::ExactTabPreview,
         required: &[String],
-        max_stack_members: u16,
+        at_sign_in: bool,
+        progress: Progress<'_>,
     ) -> Result<(), String> {
         self.preflight()?;
-        if !assets::sha256(bytes).eq_ignore_ascii_case(digest) {
+        if !assets::sha256(&preview.bytes).eq_ignore_ascii_case(digest) {
             return Err("native.selectionChanged".into());
         }
         let runtime = self.compatible_runtime()?;
@@ -457,18 +469,38 @@ impl RegularRuntime {
         let pins = &runtime.pins;
         self.record_runtime(Some(&package), pins, runtime.revision);
         self.advance_generation()?;
-        self.stop_cleanly()?;
-        let was_running = restart::close(Some(pins))?;
+        let was_running = if at_sign_in {
+            // Even if Brave opened during consent, sign-in has no Stop or close authority.
+            self.allow_mutation()?;
+            restart::require_idle(true)?;
+            false
+        } else {
+            self.stop_cleanly(progress)?;
+            restart::close(Some(pins), progress)?
+        };
+        progress(Step::Preparing);
         // Stage immediately before launch, not while waiting for the old
         // browser to exit. If preparation fails, reopen stock only if no
         // uncertain native session exists.
-        let result = launch::Prepared::new(&self.root, bytes, &runtime).and_then(|prepared| {
-            prepared.spawn(&self.root, package.clone(), digest, max_stack_members)
-        });
+        let result = match launch::Prepared::new(&self.root, &preview.bytes, &runtime) {
+            Ok(prepared) => {
+                // Refuse a browser opened during staging before arming recovery.
+                restart::require_idle(at_sign_in)?;
+                progress(Step::Launching);
+                prepared.spawn(
+                    &self.root,
+                    package.clone(),
+                    digest,
+                    preview.max_stack_members,
+                )
+            }
+            Err(error) => Err(error),
+        };
         match result {
             Ok(session) => {
                 self.session = Some(session);
                 self.record(Some(&package), Event::ControllerStarted);
+                progress(Step::Confirming);
                 Ok(())
             }
             Err(error) => {
@@ -482,7 +514,7 @@ impl RegularRuntime {
                 // A failed launch before the recovery latch was armed may
                 // reopen stock. Any uncertain live session blocks this.
                 if !self.recovery_required() {
-                    restart::reopen(was_running, Some(pins))?;
+                    restart::reopen(was_running, Some(pins), &|_| {})?;
                 } else {
                     self.recovery_pins = Some(pins.clone());
                 }
@@ -502,7 +534,10 @@ impl RegularRuntime {
         }
     }
 
-    fn stop_cleanly(&mut self) -> Result<(), String> {
+    fn stop_cleanly(&mut self, progress: Progress<'_>) -> Result<(), String> {
+        if self.session.is_some() {
+            progress(Step::Restoring);
+        }
         self.stop();
         if !restart::wait_until(|| !self.busy(), 60, || std::thread::sleep(restart::POLL)) {
             return Err("native.stopTimeout".into());
@@ -512,9 +547,13 @@ impl RegularRuntime {
         self.allow_mutation()
     }
 
-    pub fn stop_and_restart(&mut self, restart_allowed: bool) -> Result<(), String> {
+    pub fn stop_and_restart(
+        &mut self,
+        restart_allowed: bool,
+        progress: Progress<'_>,
+    ) -> Result<(), String> {
         self.advance_generation()?;
-        self.stop_cleanly()?;
+        self.stop_cleanly(progress)?;
         if !restart_allowed {
             return Ok(());
         }
@@ -522,11 +561,11 @@ impl RegularRuntime {
             .compatible_runtime()
             .map_err(|_| "native.restartIncomplete")?;
         let was_running =
-            restart::close(Some(&pins.pins)).map_err(|_| "native.restartIncomplete")?;
-        restart::reopen(was_running, Some(&pins.pins))
+            restart::close(Some(&pins.pins), progress).map_err(|_| "native.restartIncomplete")?;
+        restart::reopen(was_running, Some(&pins.pins), progress)
     }
 
-    pub fn recover_and_restart(&mut self) -> Result<(), String> {
+    pub fn recover_and_restart(&mut self, progress: Progress<'_>) -> Result<(), String> {
         if self.busy() {
             return Err("native.busy".into());
         }
@@ -540,9 +579,10 @@ impl RegularRuntime {
                 .ok()
                 .map(|runtime| runtime.pins.clone())
         });
-        let was_running = restart::close(pins.as_ref())?;
+        let was_running = restart::close(pins.as_ref(), progress)?;
+        progress(Step::Restoring);
         self.recover()?;
-        restart::reopen(was_running, pins.as_ref())
+        restart::reopen(was_running, pins.as_ref(), progress)
     }
 
     fn recover(&mut self) -> Result<(), String> {

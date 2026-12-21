@@ -15,6 +15,7 @@ mod prompt;
 mod regular_runtime;
 #[cfg(feature = "signed-test-qualification")]
 mod signed_qualification;
+mod startup;
 
 use projects::Projects;
 
@@ -652,6 +653,7 @@ pub fn run() {
     }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(startup::SignIn::new(&args))
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 if let Ok(Some(monitor)) = window.current_monitor() {
@@ -729,6 +731,9 @@ pub fn run() {
             set_safe_mode,
             manager_updates::check_manager_update,
             manager_updates::install_manager_update,
+            startup::get_startup,
+            startup::set_startup,
+            startup::launch_startup_brave,
             regular_runtime::commands::regular_status,
             regular_runtime::commands::check_runtime_update,
             regular_runtime::commands::set_crash_logging,

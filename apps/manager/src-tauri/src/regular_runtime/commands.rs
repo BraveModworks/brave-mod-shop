@@ -8,18 +8,35 @@ enum Operation {
     Disable,
     Recover,
 }
-use super::{Package, RegularRuntime, RegularStatus};
+use super::{Package, Progress, RegularRuntime, RegularStatus, Step};
 use crate::{
     lock_regular_owner,
     prompt::{self, Fact, Prompt, Tags, Tone},
     Res, Store,
 };
 use bms_manager::PreviewManager;
-use tauri::{Manager, State};
+use tauri::{
+    ipc::{Channel, JavaScriptChannelId},
+    Manager, State,
+};
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExpectedSession {
+    id: Option<String>,
+    generation: u64,
+}
+
+fn check_session(expected: Option<&ExpectedSession>, status: &RegularStatus) -> Res<()> {
+    if expected.is_some_and(|s| s.id != status.id || s.generation != status.generation) {
+        return Err("native.selectionChanged".into());
+    }
+    Ok(())
+}
 
 #[tauri::command]
 pub(crate) async fn regular_status(app: tauri::AppHandle) -> Res<RegularStatus> {
-    tauri::async_runtime::spawn_blocking(move || Ok(snapshot(&app.state::<Store>())?.0))
+    tauri::async_runtime::spawn_blocking(move || snapshot(&app.state::<Store>()))
         .await
         .map_err(|_| "native.runtimeUnavailable")?
 }
@@ -32,7 +49,7 @@ pub(crate) async fn check_runtime_update(
     #[cfg(all(windows, feature = "regular-profile-dev"))]
     {
         super::update::refresh(&app).await?;
-        Ok(snapshot(&s)?.0)
+        snapshot(&s)
     }
     #[cfg(not(all(windows, feature = "regular-profile-dev")))]
     {
@@ -57,14 +74,15 @@ pub(crate) async fn set_crash_logging(s: State<'_, Store>, enabled: bool) -> Res
     }
 }
 
-fn snapshot(s: &State<'_, Store>) -> Res<(RegularStatus, u64)> {
+fn snapshot(s: &State<'_, Store>) -> Res<RegularStatus> {
     let _owner = lock_regular_owner(s)?;
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
     runtime.observe_installation()?;
-    Ok((runtime.status(), runtime.generation()))
+    Ok(runtime.status())
 }
 
 struct Selection {
+    previous: Option<String>,
     version: String,
     capabilities: Vec<String>,
     generation: u64,
@@ -72,7 +90,13 @@ struct Selection {
     degraded: bool,
 }
 
-fn selection(s: &State<'_, Store>, id: &str, digest: &str, revision: u64) -> Res<Selection> {
+fn selection(
+    s: &State<'_, Store>,
+    id: &str,
+    digest: &str,
+    revision: u64,
+    expected: Option<&ExpectedSession>,
+) -> Res<Selection> {
     let guard = lock_regular_owner(s)?;
     let manager = guard.as_ref().map_err(|_| "native.selectionChanged")?;
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
@@ -87,14 +111,16 @@ fn selection(s: &State<'_, Store>, id: &str, digest: &str, revision: u64) -> Res
     let capabilities = preview.capabilities().to_vec();
     runtime.check_capabilities(&capabilities)?;
     let status = runtime.status();
+    check_session(expected, &status)?;
     let degraded = status.group_border == Some(false)
         && capabilities
             .iter()
             .any(|capability| capability == "ui.tab-groups");
     Ok(Selection {
+        previous: status.id,
         version: preview.version().to_string(),
         capabilities,
-        generation: runtime.generation(),
+        generation: status.generation,
         brave_build: status.installed_build.ok_or("native.unsupportedBuild")?,
         degraded,
     })
@@ -107,9 +133,20 @@ async fn apply(
     generation: u64,
     kind: Operation,
     package_id: Option<String>,
-    operation: impl FnOnce(&PreviewManager, &mut RegularRuntime) -> Res<()> + Send + 'static,
+    on_progress: Option<Channel<Step>>,
+    operation: impl FnOnce(&PreviewManager, &mut RegularRuntime, Progress<'_>) -> Res<()>
+        + Send
+        + 'static,
 ) -> Res<RegularStatus> {
     tauri::async_runtime::spawn_blocking(move || {
+        // This path is entered only after consent. A closed UI channel
+        // never interrupts a recovery or grants activation.
+        let progress = |step| {
+            if let Some(channel) = &on_progress {
+                let _ = channel.send(step);
+            }
+        };
+        progress(Step::Checking);
         let store = app.state::<Store>();
         let guard = lock_regular_owner(&store)?;
         let manager = guard.as_ref().map_err(|_| "native.selectionChanged")?;
@@ -133,13 +170,13 @@ async fn apply(
                     })
             });
             runtime.log_operation(kind, package.as_ref(), |runtime| {
-                operation(manager, runtime)
+                operation(manager, runtime, &progress)
             })?;
         }
         #[cfg(not(all(windows, feature = "regular-profile-dev")))]
         {
             let _ = (kind, package_id);
-            operation(manager, &mut runtime)?;
+            operation(manager, &mut runtime, &progress)?;
         }
         Ok(runtime.status())
     })
@@ -149,7 +186,7 @@ async fn apply(
 
 /// Asks before applying the exact SDK package to the regular Brave profile.
 fn consent(id: &str, sha256: &str, selection: &Selection) -> Prompt {
-    Prompt {
+    let mut prompt = Prompt {
         tone: Tone::Warning,
         title: if selection.degraded {
             "native.degradedConsentTitle"
@@ -180,7 +217,21 @@ fn consent(id: &str, sha256: &str, selection: &Selection) -> Prompt {
             label: "preview.capabilities",
             items: selection.capabilities.clone(),
         }),
+    };
+    if let Some(previous) = selection
+        .previous
+        .as_ref()
+        .filter(|previous| *previous != id)
+    {
+        prompt.facts.insert(
+            0,
+            Fact {
+                label: "common.active",
+                value: previous.clone(),
+            },
+        );
     }
+    prompt
 }
 
 fn disable(id: &str, restart_allowed: bool) -> Prompt {
@@ -223,20 +274,29 @@ fn recovery() -> Prompt {
 
 #[tauri::command]
 pub(crate) async fn enable_regular_preview(
-    app: tauri::AppHandle,
-    s: State<'_, Store>,
+    webview: tauri::Webview,
     id: String,
     sha256: String,
     revision: u64,
+    expected: Option<ExpectedSession>,
+    on_progress: Option<JavaScriptChannelId>,
+    at_sign_in: Option<bool>,
 ) -> Res<RegularStatus> {
+    let app = webview.app_handle().clone();
+    let on_progress = on_progress.map(|id| id.channel_on(webview));
+    let at_sign_in = at_sign_in.unwrap_or(false);
     let check_app = app.clone();
     let (check_id, check_digest) = (id.clone(), sha256.clone());
     let selected = tauri::async_runtime::spawn_blocking(move || {
+        if at_sign_in {
+            crate::startup::claim(&check_app)?;
+        }
         selection(
             &check_app.state::<Store>(),
             &check_id,
             &check_digest,
             revision,
+            expected.as_ref(),
         )
     })
     .await
@@ -245,14 +305,15 @@ pub(crate) async fn enable_regular_preview(
         .await
         .map_err(|_| "native.startFailed")?;
     if !approved {
-        return Ok(snapshot(&s)?.0);
+        return snapshot(&app.state::<Store>()).map(RegularStatus::declined);
     }
     apply(
         app,
         selected.generation,
         Operation::Enable,
         Some(id.clone()),
-        move |manager, runtime| {
+        on_progress,
+        move |manager, runtime, progress| {
             let preview = manager
                 .read_exact_tab_preview_with_options(&id, &sha256, revision)
                 .map_err(|_| "native.selectionChanged")?;
@@ -262,9 +323,10 @@ pub(crate) async fn enable_regular_preview(
                     version: selected.version,
                 },
                 &sha256,
-                &preview.bytes,
+                preview,
                 &selected.capabilities,
-                preview.max_stack_members,
+                at_sign_in,
+                progress,
             )
         },
     )
@@ -273,10 +335,15 @@ pub(crate) async fn enable_regular_preview(
 
 #[tauri::command]
 pub(crate) async fn disable_regular_preview(
-    app: tauri::AppHandle,
+    webview: tauri::Webview,
     s: State<'_, Store>,
+    expected: Option<ExpectedSession>,
+    on_progress: Option<JavaScriptChannelId>,
 ) -> Res<RegularStatus> {
-    let (status, generation) = snapshot(&s)?;
+    let app = webview.app_handle().clone();
+    let on_progress = on_progress.map(|id| id.channel_on(webview));
+    let status = snapshot(&s)?;
+    check_session(expected.as_ref(), &status)?;
     let Some(id) = status.id.clone() else {
         return Ok(status);
     };
@@ -285,18 +352,19 @@ pub(crate) async fn disable_regular_preview(
         .await
         .map_err(|_| "native.startFailed")?;
     if !approved {
-        return Ok(snapshot(&s)?.0);
+        return snapshot(&s).map(RegularStatus::declined);
     }
     apply(
         app,
-        generation,
+        status.generation,
         Operation::Disable,
         Some(id.clone()),
-        move |_, runtime| {
+        on_progress,
+        move |_, runtime, progress| {
             if runtime.status().id.as_deref() != Some(id.as_str()) {
                 return Err("native.selectionChanged".into());
             }
-            runtime.stop_and_restart(restart_allowed)
+            runtime.stop_and_restart(restart_allowed, progress)
         },
     )
     .await
@@ -304,10 +372,15 @@ pub(crate) async fn disable_regular_preview(
 
 #[tauri::command]
 pub(crate) async fn recover_regular_preview(
-    app: tauri::AppHandle,
+    webview: tauri::Webview,
     s: State<'_, Store>,
+    expected: Option<ExpectedSession>,
+    on_progress: Option<JavaScriptChannelId>,
 ) -> Res<RegularStatus> {
-    let (status, generation) = snapshot(&s)?;
+    let app = webview.app_handle().clone();
+    let on_progress = on_progress.map(|id| id.channel_on(webview));
+    let status = snapshot(&s)?;
+    check_session(expected.as_ref(), &status)?;
     if status.phase != "recovery" {
         return Ok(status);
     }
@@ -315,14 +388,21 @@ pub(crate) async fn recover_regular_preview(
         .await
         .map_err(|_| "native.startFailed")?;
     if !approved {
-        return Ok(snapshot(&s)?.0);
+        return snapshot(&s).map(RegularStatus::declined);
     }
-    apply(app, generation, Operation::Recover, None, |_, runtime| {
-        if runtime.status().phase != "recovery" {
-            return Err("native.selectionChanged".into());
-        }
-        runtime.recover_and_restart()
-    })
+    apply(
+        app,
+        status.generation,
+        Operation::Recover,
+        None,
+        on_progress,
+        |_, runtime, progress| {
+            if runtime.status().phase != "recovery" {
+                return Err("native.selectionChanged".into());
+            }
+            runtime.recover_and_restart(progress)
+        },
+    )
     .await
 }
 
@@ -334,12 +414,65 @@ mod tests {
 
     fn fixture(capabilities: Vec<String>, degraded: bool) -> Selection {
         Selection {
+            previous: None,
             version: "1.2.3".into(),
             capabilities,
             generation: 1,
             brave_build: "159.1.101.63".into(),
             degraded,
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn declining_is_explicit_only_on_the_prompt_response() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = RegularRuntime::new(root.path().to_owned());
+        let ordinary = runtime.status();
+        let declined = ordinary.clone().declined();
+        assert_eq!(serde_json::to_value(declined).unwrap()["cancelled"], true);
+        assert!(serde_json::to_value(&ordinary)
+            .unwrap()
+            .get("cancelled")
+            .is_none());
+        assert_eq!(runtime.status(), ordinary);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn queued_changes_require_the_same_identity_and_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let mut status = RegularRuntime::new(root.path().to_owned()).status();
+        status.generation = 5;
+        status.id = Some("org.example.one".to_owned());
+        let mut expected = ExpectedSession {
+            id: status.id.clone(),
+            generation: 5,
+        };
+        assert_eq!(check_session(Some(&expected), &status), Ok(()));
+        expected.generation = 4;
+        assert_eq!(
+            check_session(Some(&expected), &status),
+            Err("native.selectionChanged".into())
+        );
+        expected.generation = 5;
+        expected.id = None;
+        assert!(check_session(Some(&expected), &status).is_err());
+        expected.id = Some("org.example.two".to_owned());
+        assert!(check_session(Some(&expected), &status).is_err());
+        assert_eq!(check_session(None, &status), Ok(()));
+    }
+
+    #[test]
+    fn replacement_consent_identifies_both_packages() {
+        let mut selection = fixture(Vec::new(), false);
+        selection.previous = Some("org.example.one".into());
+        let prompt = consent("org.example.two", "ab12", &selection);
+        assert_eq!(prompt.facts[0].label, "common.active");
+        assert_eq!(prompt.facts[0].value, "org.example.one");
+        assert_eq!(prompt.facts[1].label, "common.package");
+        assert_eq!(prompt.facts[1].value, "org.example.two");
+        prompt::assert_keys_in_catalogs(&prompt);
     }
 
     #[test]
