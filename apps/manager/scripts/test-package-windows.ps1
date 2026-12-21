@@ -20,6 +20,7 @@ $ordinary = & $package -Config (Join-Path $app 'src-tauri/tauri.preview-bundle.j
 Assert-True ($standard.Identifier -eq 'community.bravemodworks.manager') 'Standard identifier changed.'
 Assert-True ($ordinary.Identifier -eq 'community.bravemodworks.preview') 'Ordinary preview identifier changed.'
 Assert-True ($standard.ProductName -eq 'BraveModworks Manager' -and $standard.MainBinaryName -eq 'bms-manager-app') 'Standard installation identity changed.'
+Assert-True ($standard.SetupFileName -ceq "BraveModworks Manager_$($standard.Version)_x64-setup.exe") 'Standard setup name changed.'
 Assert-True ($ordinary.ProductName -eq 'BraveModworks Developer Preview' -and $ordinary.MainBinaryName -eq 'bms-manager-preview') 'Ordinary installation identity changed.'
 Assert-True ('--features' -notin $standard.Arguments -and '--features' -notin $ordinary.Arguments) 'Default feature flags changed.'
 
@@ -55,7 +56,10 @@ try {
     Assert-True ($validatedBeta.ProductName -eq 'BraveModworks') 'Beta product name incorrect.'
     Assert-True ($validatedBeta.Identifier -eq 'community.bravemodworks.manager') 'Beta identifier incorrect.'
     Assert-True ($validatedBeta.MainBinaryName -eq 'BraveModworks') 'Beta binary name incorrect.'
-    Assert-True ($validatedBeta.Version -like '*-beta.*') 'Beta version incorrect.'
+    Assert-True ($validatedBeta.Version -cmatch '^\d+\.\d+\.\d+-beta\.\d+$') 'Beta version incorrect.'
+    # Released managers look for this exact asset name on GitHub.
+    Assert-True ($validatedBeta.SetupFileName -ceq 'BraveModworks-setup.exe') 'Beta installer cannot be discovered by the GitHub updater.'
+    Assert-True ($validated.SetupFileName -ceq "$($validated.ProductName)_$($validated.Version)_x64-setup.exe") 'SDK preview setup name changed.'
     Assert-True (($validatedBeta.Arguments -join ' ') -like '*--features regular-profile-dev -- --locked') 'Beta feature missing.'
     Assert-Refused { & $package -Beta -ValidateOnly } 'requires reviewed runtime assets'
     Assert-Refused { & $package -SdkNativePreview -Beta -RuntimeAssets $root -RuntimeManifestSha256 $pin -ValidateOnly } 'not both'
