@@ -10,6 +10,7 @@
   import SampleModPanel from '$lib/components/SampleModPanel.svelte';
   import Pending from '$lib/components/Pending.svelte';
   import { Button } from '$lib/components/ui/button';
+  import { Switch } from '$lib/components/ui/switch';
   import { CircleCheck, CirclePause, CircleAlert, TriangleAlert, FileUp, FolderOpen, Pause, FlaskConical, X, Search } from '@lucide/svelte';
 
   type Filter = 'all' | 'active' | 'disabled' | 'attention';
@@ -53,7 +54,12 @@
     if (added) app.go({ name: 'installed', id: added.id });
   }
   async function pauseAll() {
-    if (app.regularBusy) { await app.runRegular(api.disableRegular); return; }
+    if (app.regularBusy) {
+      const current = app.preview(app.regular.id!);
+      if (current) app.stage(current, false);
+      else await app.stopRegular();
+      return;
+    }
     for (const x of samples) if (x.st.status === 'active') app.sample[x.def.id].status = 'disabled';
     const message = tr(inTauri() ? 'installed.previewStopped' : 'installed.paused');
     if (app.store?.active) await app.run(() => api.disable(), message);
@@ -76,8 +82,8 @@
     <div class="flex shrink-0 flex-wrap items-center gap-2">
       <Button variant="outline" size="sm" disabled={app.busy || app.regularBlocked || !app.store} onclick={importBundle}><FileUp aria-hidden="true" />{tr('installed.import')}</Button>
       <Button variant="outline" size="sm" onclick={openFolder}><FolderOpen aria-hidden="true" />{tr(inTauri() ? 'settings.openFolder' : 'installed.folder')}</Button>
-      <Button variant="outline" size="sm" onclick={pauseAll} disabled={inTauri() && (app.busy || !app.activePreviewId)}>
-        <Pause aria-hidden="true" />{tr(inTauri() ? 'installed.stopPreview' : 'installed.pauseAll')}
+      <Button variant="outline" size="sm" onclick={pauseAll} disabled={inTauri() && (app.busy || !app.activePreviewId || !!app.pending || (app.regularBusy && app.regular.phase !== 'running'))}>
+        <Pause aria-hidden="true" />{tr(inTauri() ? app.regularBusy ? 'batch.disableAction' : 'installed.stopPreview' : 'installed.pauseAll')}
       </Button>
     </div>
   </header>
@@ -90,8 +96,8 @@
     </div>
   {/if}
 
-  <div class="flex min-h-0 flex-1">
-    <section aria-label={tr('installed.mods')} class="flex w-[356px] shrink-0 flex-col border-r border-line">
+  <div class="flex min-h-0 flex-1 flex-col md:flex-row">
+    <section aria-label={tr('installed.mods')} class="flex max-h-[50%] w-full shrink-0 flex-col border-r border-line md:max-h-none md:w-[min(356px,42%)]">
       <div class="flex flex-col gap-2 p-3">
         <div role="group" aria-label={tr('installed.filter')} class="flex flex-wrap items-center gap-1">
           {#each FILTERS as [v, l] (v)}
@@ -118,8 +124,11 @@
             {#each shownPreviews as b (b.id)}
               {@const on = app.activePreviewId === b.id}
               {@const icon = (void iconTick, knownIconFor(b.id))}
-              <li><button onclick={() => app.go({ name: 'installed', id: b.id })} aria-current={selId === b.id ? 'true' : undefined} data-row
-                class="flex w-full items-center gap-3 rounded-md p-2 text-left {selId === b.id ? 'bg-active' : 'hover:bg-hover'}">
+              {@const native = app.regular.available && b.nativeTabPolicy}
+              {@const wanted = app.desiredMod === b.id}
+              <li class="flex items-center gap-2 rounded-md pr-3 {selId === b.id ? 'bg-active' : 'hover:bg-hover'}">
+                <button onclick={() => app.go({ name: 'installed', id: b.id })} aria-current={selId === b.id ? 'true' : undefined} data-row
+                class="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left">
                 {#if inTauri() || icon}
                   <ModIcon name={b.name} iconPath={icon?.path} iconAlt={icon?.alt} size={32} />
                 {:else}
@@ -127,7 +136,14 @@
                 {/if}
                 <span class="min-w-0 flex-1"><span class="flex items-center gap-1.5"><span class="truncate font-medium">{b.name}</span><span class="rounded-xs bg-sunken px-1 text-[10.5px] text-text-2">{tr('common.local')}</span></span>
                   <span class="flex items-center gap-1 text-[12px] {on ? 'text-ok' : 'text-text-3'}">{#if app.regular.id === b.id}<CircleCheck class="size-3" aria-hidden="true" />{tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting')}{:else if on}<CircleCheck class="size-3" aria-hidden="true" />{tr('installed.previewing')}{:else}<CirclePause class="size-3" aria-hidden="true" />{tr('common.off')}{/if}<span class="mono text-text-3">· {b.version}</span></span></span>
-              </button></li>
+              </button>
+              {#if native}
+                <div class="flex shrink-0 flex-col items-end gap-1">
+                  <Switch bind:checked={() => wanted, checked => app.stage(b, checked)} disabled={!app.canStage(b)} aria-label={tr('batch.toggle', { name: b.name })} />
+                  {#if on !== wanted}<span class="max-w-24 text-right text-[11px] text-accent-text">{tr(wanted ? 'batch.enable' : 'batch.disable')}</span>{/if}
+                </div>
+              {/if}
+              </li>
             {/each}
           </ul>
         {/if}

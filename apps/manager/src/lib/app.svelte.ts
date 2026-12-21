@@ -2,6 +2,8 @@ import { api, bundleSettingCount, errText, braveShort, inTauri, isStoreProblem, 
 import { SAMPLE_MODS, SAMPLE_INSTALLED, SAMPLE_BRAVE, type CatalogMod, type Status as ModStatus } from './sample';
 import { countFields } from './fields';
 import { getLocale, tr, type Message } from './i18n.svelte';
+import { canApply, planChange, recordStep, rememberMod, rememberedMod, type ChangeSet, type Operation, type Progress, type Step } from './braveChanges';
+import type { Startup } from './api';
 import {
   NATIVE_PREFS, PREF_DEFAULTS, changedPreference, isNativePref, loadBrowserPreferences,
   loadNativePreferences, saveBrowserPreferences, visiblePreferences, type PrefKey, type PrefValues
@@ -34,7 +36,15 @@ const initialSample = (): Record<string, SampleMod> =>
 class App {
   route = $state<Route>({ name: 'discover' });
   store = $state<Status | null>(null);
-  regular = $state<RegularStatus>({ available: false, phase: 'off', compatibility: 'unavailable', id: null });
+  regular = $state<RegularStatus>({ available: false, phase: 'off', compatibility: 'unavailable', id: null, generation: 0 });
+  pending = $state<ChangeSet | null>(null);
+  progress = $state<Progress | null>(null);
+  startup = $state<Startup | null>(null);
+  savingStartup = $state(false);
+  #signInHandled = false;
+  #confirming: Bundle | null = null;
+  #confirmationTimer?: ReturnType<typeof setTimeout>;
+  reviewingRestart = $state(false);
   #regularPolling = false;
   #regularEpoch = 0;
   regularChanging = $state(false);
@@ -75,6 +85,42 @@ class App {
     }
     try { this.brave = await api.detectBrave(); } catch { this.brave = []; }
     await this.refreshRegular();
+    try { this.startup = await api.startup(); }
+    catch { this.startup = null; }
+  }
+
+  async setStartup(enabled: boolean, openBrave: boolean) {
+    if (this.savingStartup || !this.startup?.available) return;
+    this.savingStartup = true;
+    try {
+      this.startup = await api.setStartup(enabled, enabled && openBrave);
+    } catch (error) {
+      this.notify(errText(error), true);
+    } finally { this.savingStartup = false; }
+  }
+
+  async handleSignIn() {
+    const startup = this.startup;
+    if (this.#signInHandled || !startup?.atSignIn || !startup.enabled || !startup.openBrave) return;
+    if (this.busy || this.runtimeChecking || this.regular.compatibility === 'checking' ||
+        (this.regular.compatibility === 'unsupported' && ['waiting', 'checking'].includes(this.regular.runtimeLookup ?? ''))) return;
+    this.#signInHandled = true;
+    if (startup.browserRunning || this.regularBlocked || this.pending || !this.store || this.store.active || this.store.safeMode) return;
+    const saved = rememberedMod(this.store);
+    if (saved) {
+      this.go({ name: 'installed', id: saved.id });
+      if (this.canStage(saved)) {
+        this.stage(saved, true);
+        await this.applyChanges(true);
+      }
+      return;
+    }
+    if (this.regular.compatibility === 'compatible') {
+      this.busy = true;
+      try { await api.launchStartupBrave(); }
+      catch (error) { this.notify(errText(error), true); }
+      finally { this.busy = false; }
+    } else this.go({ name: 'installed' });
   }
 
   setNarrow(isNarrow: boolean) {
@@ -102,6 +148,91 @@ class App {
   get regularBusy() { return this.regular.id !== null; }
   get regularBlocked() { return this.regularBusy || this.regular.phase === 'recovery'; }
   get activePreviewId() { return this.regular.id ?? this.store?.active ?? null; }
+  get desiredMod() { return this.pending ? this.pending.after?.id ?? null : this.regular.id; }
+  get changesValid() { return !!this.pending && canApply(this.pending, this.store, this.regular); }
+  canStage(mod: Bundle) {
+    if (!mod.nativeTabPolicy || !this.store || this.store.active || this.busy || !this.regular.available ||
+        !['running', 'off'].includes(this.regular.phase) || this.progress?.outcome === 'pending') return false;
+    return this.desiredMod === mod.id || this.regular.id === mod.id ||
+      (!this.store.safeMode && this.regular.compatibility === 'compatible' && !this.missingRuntimeCapabilities(mod).length);
+  }
+  stage(mod: Bundle, enabled: boolean) {
+    if (!this.store || !this.canStage(mod) || enabled === (this.desiredMod === mod.id)) return;
+    this.pending = planChange(this.regular, this.store.revision, enabled ? mod : null);
+  }
+  async applyChanges(atSignIn = false) {
+    const changes = this.pending;
+    if (!changes || !this.changesValid) return;
+    const target = changes.after;
+    if (!target) return this.stopRegular();
+    const mod = this.preview(target.id);
+    if (mod) await this.restart('enable', report =>
+      api.enableRegular(target.id, target.sha256, changes.revision, changes.before, report, atSignIn), mod);
+  }
+  async stopRegular() {
+    const { id, generation } = this.regular;
+    if (id) await this.restart('disable', report => api.disableRegular({ id, generation }, report));
+  }
+  async recoverRegular() {
+    const { id, generation } = this.regular;
+    await this.restart('recover', report => api.recoverRegular({ id, generation }, report));
+  }
+
+  #finishRestart(status: RegularStatus) {
+    if (this.progress?.outcome !== 'pending') return;
+    const enabling = this.progress.operation === 'enable';
+    if (enabling && status.phase === 'starting' && status.id === this.#confirming?.id) {
+      // Do not trap the user in a modal if the controller stops replying.
+      this.#confirmationTimer ??= setTimeout(() => {
+        if (this.progress?.outcome === 'pending') {
+          this.progress = { ...this.progress, outcome: 'failed', error: tr('restart.unconfirmed') };
+        }
+        this.#confirming = null;
+        this.#confirmationTimer = undefined;
+      }, 90_000);
+      return;
+    }
+    clearTimeout(this.#confirmationTimer);
+    this.#confirmationTimer = undefined;
+    const ready = enabling ? status.phase === 'running' && status.id === this.#confirming?.id : status.phase === 'off';
+    if (ready) {
+      rememberMod(this.#confirming);
+      this.pending = null;
+      this.progress = { ...this.progress, outcome: 'ready' };
+    } else {
+      this.progress = { ...this.progress, outcome: 'failed', error: tr(status.failure ?? 'native.startFailed') };
+    }
+    this.#confirming = null;
+  }
+
+  private async restart(operation: Operation, run: (report: (step: Step) => void) => Promise<RegularStatus>, mod?: Bundle) {
+    if (this.busy || this.progress?.outcome === 'pending') return;
+    let listening = true;
+    const initial: Progress = { operation, name: mod?.name, visited: [], outcome: 'pending' };
+    const report = (step: Step) => {
+      if (!listening) return;
+      this.progress = recordStep(this.progress ?? initial, step);
+    };
+    this.progress = null;
+    this.reviewingRestart = true;
+    await this.runRegular(async () => {
+      try {
+        const status = await run(report);
+        if (!status.cancelled) {
+          this.progress ??= initial;
+          this.#confirming = mod ?? null;
+          this.#finishRestart(status);
+        }
+        return status;
+      } catch (error) {
+        if (this.progress) this.progress = { ...this.progress, outcome: 'failed', error: errText(error) };
+        throw error;
+      } finally {
+        listening = false;
+        this.reviewingRestart = false;
+      }
+    });
+  }
   get runtimeChecked() {
     return this.regular.runtimeLookup === 'complete' && this.regular.compatibility === 'compatible'
       && this.#runtimeCheckedBuild !== null && this.#runtimeCheckedBuild === this.regular.installedBuild;
@@ -143,7 +274,7 @@ class App {
 
   get canRestartRuntime() {
     const current = this.store?.previews.find(({ id }) => id === this.regular.id);
-    return this.regular.phase === 'running' && this.regular.compatibility === 'compatible' && !!this.regular.runtimeUpdateReady
+    return !this.pending && this.regular.phase === 'running' && this.regular.compatibility === 'compatible' && !!this.regular.runtimeUpdateReady
       && !!current && this.missingRuntimeCapabilities(current).length === 0;
   }
 
@@ -152,7 +283,8 @@ class App {
     const store = this.store;
     const current = store?.previews.find(({ id }) => id === this.regular.id);
     if (store && current) {
-      void this.runRegular(() => api.enableRegular(current.id, current.sha256, store.revision));
+      const { id, generation } = this.regular;
+      void this.restart('enable', report => api.enableRegular(current.id, current.sha256, store.revision, { id, generation }, report), current);
     }
   }
 
@@ -183,6 +315,7 @@ class App {
       const status = await api.regularStatus();
       if (epoch === this.#regularEpoch) {
         this.regular = status;
+        if (!this.regularChanging && this.#confirming) this.#finishRestart(status);
         if (status.runtimeLookup !== 'complete' || status.installedBuild !== this.#runtimeCheckedBuild) {
           this.#runtimeCheckedBuild = null;
         }
@@ -199,7 +332,7 @@ class App {
     this.#regularEpoch++;
     try { this.regular = await f(); }
     catch (e) {
-      this.notify(errText(e), true);
+      if (this.progress?.outcome !== 'failed') this.notify(errText(e), true);
       try { this.regular = await api.regularStatus(); }
       catch { /* Preserve the error notification; do not claim a new state. */ }
     }
@@ -238,7 +371,12 @@ class App {
     this.busy = true;
     try {
       const s = await f();
-      if (s) { this.store = s; if (inTauri()) await this.refreshRegular(); if (done) this.notify(done); }
+      if (s) {
+        this.store = s;
+        if (s.safeMode) { this.pending = null; rememberMod(null); }
+        if (inTauri()) await this.refreshRegular();
+        if (done) this.notify(done);
+      }
       return s;
     } catch (e) {
       this.notify(errText(e), true);

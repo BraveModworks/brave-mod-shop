@@ -20,15 +20,19 @@ signing infrastructure is required.
 The mod remains a declarative `.bmsdev` bundle; it contains no native
 module, launcher, or browser executable. The manager owns the shared runtime.
 For a manager build with embedded first-party assets, import the bundle from
-**Installed > Import**, select it, and use **Use in Brave**. The manager
-asks for restart consent in its Rust-owned prompt, bound to the exact package
+**Installed > Import**. Use the switches in the list or detail view to stage changes.
+The SDK has one exclusive tab-strip slot. Choosing a replacement stages the
+old layout off and the new layout on. Review both in the pending bar, then
+choose **Discard** or **Restart Brave to apply**. Staging is local to the
+open manager. A changed package, store revision or session invalidates the plan.
+The manager asks for restart consent in its Rust-owned prompt, bound to the exact package
 digest, version, capabilities, and current session generation. Cancel leaves
 the browser alone. Confirm checks the supported installed build, stops any
 active native session with authenticated restoration, requests normal
 closure of the verified Brave executable's windows, waits for browser and
 runtime processes to exit, stages the reviewed runtime, and launches the
 approved policy. Switching between compatible imported native policies uses
-the same restart flow. Turning the switch off requests authenticated Stop. If an exact runtime
+the same restart flow. Applying an off-only selection requests authenticated Stop. If an exact runtime
 is available and restart is approved, stock Brave reopens if it was open. The manager reports active status
 only after observing the authenticated native session. Save work before
 confirming; browser session settings determine whether tabs reopen. The
@@ -37,6 +41,25 @@ If Brave shows its own **Close all tabs?** or unsaved-work confirmation,
 respond in Brave. The manager does not accept that confirmation for you.
 A refused or unanswered request times out without force termination.
 No separate program needs to be downloaded or started by the user.
+
+After approval, the progress dialog follows actual controller events. Only the
+steps needed for the current operation appear. Cancellation leaves changes
+pending. Activation is confirmed only when the selected session is running.
+
+### Windows sign-in
+
+In an installed copy, open **Settings > Brave installations** and enable
+**Start BraveModworks when I sign in**. To have the manager start a supported
+Brave Release after it is ready, also enable **Open Brave after the manager is ready**.
+Disable other Brave sign-in entries yourself to keep this order. The manager
+does not edit those entries or close a browser that started independently.
+
+The manager remembers the identifier and digest of the last confirmed mod
+on this device. A matching installed mod is offered for approval at sign-in.
+If there is no match, the manager can open stock Brave. Safe mode, recovery,
+or a missing compatible runtime blocks the automatic launch. Cancelling a
+prompt leaves Brave closed. Disable the first setting to remove the manager’s
+per-user Startup shortcut. Uninstalling also removes the owned shortcut.
 
 Only SDK tab policies with both row and group declarations, the three tab
 capabilities, and either no settings or `settings.local` bound solely to a
