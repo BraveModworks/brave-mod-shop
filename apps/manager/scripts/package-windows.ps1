@@ -11,7 +11,7 @@
 param(
     # Optional Tauri configuration overlay, for example the preview identity.
     [string]$Config,
-    # Where to write the setup EXE. Defaults to <target>/x86_64-pc-windows-msvc/release/setup.
+    # Defaults to <target>/x86_64-pc-windows-msvc/release/setup, with a version folder for Beta.
     [string]$OutDir,
     # Package an executable an earlier build produced instead of building again.
     [switch]$NoBuild,
@@ -138,12 +138,24 @@ if ($Config) { $arguments += @('--config', (Resolve-Path -LiteralPath $Config).P
 if ($withRuntime) { $arguments += @('--features', 'regular-profile-dev') }
 $arguments += @('--', '--locked')
 
+# The Beta updater requires a fixed GitHub asset name. Keep the version in the
+# default output directory so successive builds do not replace older releases.
+$setupName = "${product}_${version}_x64-setup.exe"
+if ($Beta) {
+    $number = '(?:0|[1-9][0-9]*)'
+    if ($version -cnotmatch "^$number\.$number\.$number-beta\.$number\z") {
+        throw 'Beta packaging requires a numbered MAJOR.MINOR.PATCH-beta.N version.'
+    }
+    $setupName = 'BraveModworks-setup.exe'
+}
+
 if ($ValidateOnly) {
     [pscustomobject]@{
         ProductName = $product
         Identifier = Get-Setting 'identifier'
         MainBinaryName = $binary
         Version = $version
+        SetupFileName = $setupName
         Arguments = $arguments
         RuntimeManifestSha256 = $RuntimeManifestSha256
     }
@@ -176,10 +188,19 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 $release = Join-Path $target "$triple/release"
 $exe = Join-Path $release "$binary.exe"
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "The built manager is missing: $exe" }
-if (!$OutDir) { $OutDir = Join-Path $release 'setup' }
+if ($Beta) {
+    $size = (Get-Item -LiteralPath $exe).Length
+    if ($size -lt 2 -or $size -gt 96MB) {
+        throw 'The Beta installer must be between 2 bytes and 96 MiB for the GitHub updater.'
+    }
+}
+if (!$OutDir) {
+    $OutDir = Join-Path $release 'setup'
+    if ($Beta) { $OutDir = Join-Path $OutDir $version }
+}
 $null = New-Item -ItemType Directory -Force -Path $OutDir
 # The "-setup" suffix is what switches the binary into setup mode.
-$setup = Join-Path $OutDir "${product}_${version}_x64-setup.exe"
+$setup = Join-Path $OutDir $setupName
 Copy-Item -LiteralPath $exe -Destination $setup -Force
 if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $setup).Hash) {
     throw 'The setup EXE does not match the built manager.'
