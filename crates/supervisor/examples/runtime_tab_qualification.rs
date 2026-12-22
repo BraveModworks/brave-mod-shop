@@ -70,12 +70,23 @@ mod qualification {
         interactive: bool,
         regular_profile: bool,
         managed: bool,
+        #[cfg(feature = "regular-profile-preview")]
+        palette_digest: Option<[u8; 32]>,
         max_stack_members: u16,
     }
 
     impl Inputs {
         fn read() -> io::Result<Self> {
-            let args: Vec<_> = std::env::args_os().skip(1).collect();
+            let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+            let palette_digest = args
+                .last()
+                .and_then(|arg| arg.to_str())
+                .and_then(|arg| arg.strip_prefix("--stack-palette-sha256="))
+                .map(hash)
+                .transpose()?;
+            if palette_digest.is_some() {
+                args.pop();
+            }
             let mut max_stack_members = 0u16;
             let base_len = if args.len() == 12 {
                 let raw = args[11]
@@ -98,6 +109,9 @@ mod qualification {
             let managed = cfg!(feature = "regular-profile-preview")
                 && base_len == 11
                 && args[10] == "--managed-session";
+            if palette_digest.is_some() && !managed {
+                return Err(io::Error::other("stack palette requires a managed session"));
+            }
             let regular_profile = managed
                 || (cfg!(feature = "regular-profile-preview")
                     && base_len == 11
@@ -140,6 +154,8 @@ mod qualification {
                 interactive,
                 regular_profile,
                 managed,
+                #[cfg(feature = "regular-profile-preview")]
+                palette_digest,
                 max_stack_members,
             })
         }
@@ -321,7 +337,12 @@ mod qualification {
             }
             #[cfg(feature = "regular-profile-preview")]
             if input.regular_profile {
-                preview.run_regular_profile_with_guard(input.lifetime(), &|| Ok(()), &control)?;
+                preview.run_regular_with_palette(
+                    input.lifetime(),
+                    &|| Ok(()),
+                    &control,
+                    input.palette_digest,
+                )?;
                 if input.managed {
                     use std::io::Write;
                     let parent = input
