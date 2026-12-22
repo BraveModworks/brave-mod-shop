@@ -93,6 +93,39 @@ pub(super) fn installed_application() -> io::Result<PathBuf> {
     checked_directory(&application).map_err(io::Error::other)
 }
 
+const STACK_PALETTE: &str = "bmw-stack-palette-v1.rgb";
+
+// An optional companion contributes exactly four opaque RGB triples. Keep
+// the approved file pinned until the regular session has fully retired.
+fn stack_palette(root: &Path, digest: Option<[u8; 32]>) -> io::Result<Option<PinnedFile>> {
+    let path = root.join(STACK_PALETTE);
+    let Some(digest) = digest else {
+        return match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            _ => Err(io::Error::other("unexpected stack palette")),
+        };
+    };
+    checked_regular_file(&path).map_err(io::Error::other)?;
+    if fs::metadata(&path)?.len() != 12 {
+        return Err(io::Error::other("invalid stack palette size"));
+    }
+    let file = PinnedFile::verify_sha256(&path, digest)?;
+    let bytes: [u8; 12] = fs::read(file.path())?
+        .try_into()
+        .map_err(|_| io::Error::other("invalid stack palette size"))?;
+    let [surface, foreground, accent, accent_foreground] =
+        [&bytes[..3], &bytes[3..6], &bytes[6..9], &bytes[9..]]
+            .map(|rgb| format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]));
+    let palette: bms_sdk::theme::ThemePolicy = serde_json::from_value(serde_json::json!({
+        "schemaVersion": 1, "surface": surface, "foreground": foreground,
+        "accent": accent, "accentForeground": accent_foreground,
+    }))?;
+    if palette.effective(false, false).is_none() {
+        return Err(io::Error::other("invalid stack palette contrast"));
+    }
+    Ok(Some(file))
+}
+
 pub(super) fn validate_regular(root: &Path, version: &str) -> io::Result<PathBuf> {
     validate_version(version)?;
     let root = checked_directory(root).map_err(io::Error::other)?;
@@ -116,6 +149,7 @@ pub(super) fn validate_regular(root: &Path, version: &str) -> io::Result<PathBuf
                 | "native-module.dll"
                 | "stack-tabs-preview.bmsdev"
                 | "tab-policy.bmsdev"
+                | STACK_PALETTE
                 | ".bms-regular-preview",
             ) => {
                 checked_regular_file(&entry.path()).map_err(io::Error::other)?;
@@ -233,7 +267,19 @@ impl RuntimeTabPreview<'_> {
         guard: &dyn Fn() -> io::Result<()>,
         control: &InteractivePreviewControl,
     ) -> io::Result<()> {
+        self.run_regular_with_palette(timeout, guard, control, None)
+    }
+
+    /// The manager supplies a pin only after review of the complete set.
+    pub fn run_regular_with_palette(
+        &self,
+        timeout: Duration,
+        guard: &dyn Fn() -> io::Result<()>,
+        control: &InteractivePreviewControl,
+        palette_digest: Option<[u8; 32]>,
+    ) -> io::Result<()> {
         Self::validate_regular_host(self.fixture_root, self.brave_version, self.state_directory)?;
+        let _palette = stack_palette(self.fixture_root, palette_digest)?;
         let session = control.begin()?;
         let startup_deadline = Instant::now() + Duration::from_secs(60);
         let check = || {
@@ -271,6 +317,34 @@ fn check_startup_deadline(
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
+    #[test]
+    fn optional_palette_requires_an_exact_contrasting_approved_file() {
+        let root = tempfile::tempdir().unwrap();
+        let host = root.path();
+        let path = host.join(STACK_PALETTE);
+        let pin = |bytes: &[u8]| -> Option<[u8; 32]> {
+            Some(
+                ring::digest::digest(&ring::digest::SHA256, bytes)
+                    .as_ref()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        let valid = [16, 20, 33, 255, 255, 255, 99, 200, 247, 0, 0, 0];
+        assert!(stack_palette(host, None).unwrap().is_none());
+        assert!(stack_palette(host, pin(&valid)).is_err());
+        for malformed in [&valid[..11], &[0; 12], &[0; 13]] {
+            fs::write(&path, malformed).unwrap();
+            assert!(stack_palette(host, pin(malformed)).is_err());
+        }
+        fs::write(&path, valid).unwrap();
+        assert!(stack_palette(host, None).is_err());
+        assert!(stack_palette(host, pin(&[1; 12])).is_err());
+        let approved = stack_palette(host, pin(&valid)).unwrap();
+        assert!(approved.is_some());
+        assert!(fs::write(&path, [0; 12]).is_err());
+    }
 
     #[test]
     fn startup_deadline_still_bounds_the_authenticated_exchange() {
