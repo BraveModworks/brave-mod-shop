@@ -40,6 +40,10 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       answer(false);
+    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+      e.preventDefault();
+      const body = card?.firstElementChild;
+      if (body) body.scrollBy(0, body.clientHeight * (e.key === 'PageDown' ? 0.9 : -0.9));
     } else if (e.key === 'Tab') {
       // Keep focus on the two buttons.
       e.preventDefault();
@@ -75,43 +79,44 @@
     aria-describedby="prompt-body"
     class="card flex w-full max-w-[540px] flex-col overflow-hidden rounded-xl border border-line-2 bg-raised text-text shadow-pop"
   >
-    <div class="flex gap-4 px-6 pt-6">
-      <span
-        class="grid size-10 shrink-0 place-items-center rounded-lg ring-1 ring-inset {warning ? 'bg-warn-soft text-warn ring-warn/25' : 'bg-accent-soft text-accent-text ring-accent-text/25'}"
-        aria-hidden="true"
-      >
-        {#if warning}<TriangleAlert class="size-5" />{:else}<Info class="size-5" />{/if}
-      </span>
-      <div class="flex min-w-0 flex-col gap-1.5 pt-0.5">
-        <h1 id="prompt-title" class="text-[17px] leading-6 font-semibold text-balance">{tr(p.title)}</h1>
-        <p id="prompt-body" class="text-[13px] leading-5 text-text-2">{tr(p.body)}</p>
+    <div class="max-h-[calc(100dvh-9rem)] overflow-y-auto pb-5">
+      <div class="flex gap-4 px-6 pt-6">
+        <span
+          class="grid size-10 shrink-0 place-items-center rounded-lg ring-1 ring-inset {warning ? 'bg-warn-soft text-warn ring-warn/25' : 'bg-accent-soft text-accent-text ring-accent-text/25'}"
+          aria-hidden="true"
+        >
+          {#if warning}<TriangleAlert class="size-5" />{:else}<Info class="size-5" />{/if}
+        </span>
+        <div class="flex min-w-0 flex-col gap-1.5 pt-0.5">
+          <h1 id="prompt-title" class="text-[17px] leading-6 font-semibold text-balance">{tr(p.title)}</h1>
+          <p id="prompt-body" class="text-[13px] leading-5 text-text-2">{tr(p.body)}</p>
+        </div>
       </div>
-    </div>
 
-    {#if p.facts.length || p.tags}
-      <div class="mx-6 mt-5 flex flex-col rounded-lg border border-line bg-sunken">
-        {#if p.facts.length}
-          <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2.5 px-4 py-3.5">
-            {#each p.facts as fact (fact.label)}
-              <dt class="text-[12px] leading-5 text-text-3">{tr(fact.label)}</dt>
-              <dd class="mono text-[12.5px] leading-5 break-all text-text select-text">{fact.value}</dd>
-            {/each}
-          </dl>
-        {/if}
-        {#if p.tags}
-          <div class="flex flex-col gap-2 px-4 py-3.5 {p.facts.length ? 'border-t border-line' : ''}">
-            <p class="text-[12px] leading-5 text-text-3">{tr(p.tags.label)}</p>
-            <ul class="flex flex-wrap gap-1.5">
-              {#each p.tags.items as item (item)}
-                <li class="mono rounded-sm border border-line-2 bg-hover px-2 py-0.5 text-[11.5px] leading-5 text-text-2">{item}</li>
+      {#if p.facts.length || p.tags}
+        <div class="mx-6 mt-5 flex flex-col rounded-lg border border-line bg-sunken">
+          {#if p.facts.length}
+            <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2.5 px-4 py-3.5">
+              {#each p.facts as fact}
+                <dt class="text-[12px] leading-5 text-text-3">{tr(fact.label)}</dt>
+                <dd class="mono text-[12.5px] leading-5 break-all whitespace-pre-wrap text-text select-text">{fact.value}</dd>
               {/each}
-            </ul>
-          </div>
-        {/if}
-      </div>
-    {/if}
-
-    <div class="mt-6 flex justify-end gap-2 border-t border-line bg-sunken/60 px-6 py-4">
+            </dl>
+          {/if}
+          {#if p.tags}
+            <div class="flex flex-col gap-2 px-4 py-3.5 {p.facts.length ? 'border-t border-line' : ''}">
+              <p class="text-[12px] leading-5 text-text-3">{tr(p.tags.label)}</p>
+              <ul class="flex flex-wrap gap-1.5">
+                {#each p.tags.items as item (item)}
+                  <li class="mono rounded-sm border border-line-2 bg-hover px-2 py-0.5 text-[11.5px] leading-5 text-text-2">{item}</li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+    <div class="flex flex-wrap justify-end gap-2 border-t border-line bg-sunken/60 px-6 py-4">
       <Button bind:ref={cancelButton} variant="ghost" disabled={answered} onclick={() => answer(false)}>{tr('common.cancel')}</Button>
       <Button bind:ref={confirmButton} disabled={answered} onclick={() => answer(true)}>{tr(p.confirm)}</Button>
     </div>

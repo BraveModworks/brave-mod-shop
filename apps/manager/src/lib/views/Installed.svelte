@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from '$lib/i18n.svelte';
+  import { claim } from '$lib/braveChanges';
   import { app } from '$lib/app.svelte';
   import { api, inTauri } from '$lib/api';
   import { SAMPLE_INSTALLED } from '$lib/sample';
@@ -27,13 +28,14 @@
   const samples = $derived(SAMPLE_INSTALLED.filter((s) => app.sample[s.id]).map((s) => ({ def: s, st: app.sample[s.id], mod: app.mod(s.id)! })));
   const attention = (st: { status: string; update?: string }, conflict?: string) => st.status === 'incompat' || st.status === 'failed' || (!!conflict && !app.conflictReviewed && !!app.sample[conflict]);
   const matchQ = (name: string) => !q.trim() || name.toLowerCase().includes(q.trim().toLowerCase());
-  const shownPreviews = $derived(previews.filter((p) => matchQ(p.name) && (filter === 'all' || (filter === 'active' ? app.activePreviewId === p.id : filter === 'disabled' ? app.activePreviewId !== p.id : false))));
+  const activeCount = $derived(previews.filter(p => app.isActive(p)).length);
+  const shownPreviews = $derived(previews.filter((p) => matchQ(p.name) && (filter === 'all' || (filter === 'active' ? app.isActive(p) : filter === 'disabled' ? !app.isActive(p) : !!app.issue(p)))));
   const shownSamples = $derived(samples.filter((x) => matchQ(x.mod.name) && (filter === 'all' || (filter === 'attention' ? attention(x.st, x.def.conflict) : x.st.status === filter))));
   const counts = $derived({
     all: previews.length + samples.length,
-    active: (app.activePreviewId ? 1 : 0) + samples.filter((x) => x.st.status === 'active').length,
-    disabled: previews.length - (app.activePreviewId ? 1 : 0) + samples.filter((x) => x.st.status === 'disabled').length,
-    attention: samples.filter((x) => attention(x.st, x.def.conflict)).length
+    active: activeCount + samples.filter((x) => x.st.status === 'active').length,
+    disabled: previews.length - activeCount + samples.filter((x) => x.st.status === 'disabled').length,
+    attention: previews.filter(p => app.issue(p)).length + samples.filter((x) => attention(x.st, x.def.conflict)).length
   });
   const FILTERS = $derived<[Filter, string][]>([['all', tr('common.all')], ['active', tr('common.active')], ['disabled', tr('common.disabled')], ['attention', tr('installed.attention')]]);
   const selId = $derived.by(() => {
@@ -55,8 +57,7 @@
   }
   async function pauseAll() {
     if (app.regularBusy) {
-      const current = app.preview(app.regular.id!);
-      if (current) app.stage(current, false);
+      if (app.store) app.stageOff();
       else await app.stopRegular();
       return;
     }
@@ -122,10 +123,11 @@
           <p class="px-2 pt-1 pb-1 text-[11.5px] font-medium text-text-3">{tr(inTauri() && app.regular.available ? 'installed.mods' : 'settings.devPreviews')}</p>
           <ul class="mb-2 flex flex-col gap-0.5">
             {#each shownPreviews as b (b.id)}
-              {@const on = app.activePreviewId === b.id}
+              {@const on = app.isActive(b)}
               {@const icon = (void iconTick, knownIconFor(b.id))}
-              {@const native = app.regular.available && b.nativeTabPolicy}
-              {@const wanted = app.desiredMod === b.id}
+              {@const native = app.regular.available && !!claim(b)}
+              {@const wanted = app.selected(b)}
+              {@const issue = app.issue(b)}
               <li class="flex items-center gap-2 rounded-md pr-3 {selId === b.id ? 'bg-active' : 'hover:bg-hover'}">
                 <button onclick={() => app.go({ name: 'installed', id: b.id })} aria-current={selId === b.id ? 'true' : undefined} data-row
                 class="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left">
@@ -135,7 +137,9 @@
                   <FlaskConical class="size-4 shrink-0 text-text-3" aria-hidden="true" />
                 {/if}
                 <span class="min-w-0 flex-1"><span class="flex items-center gap-1.5"><span class="truncate font-medium">{b.name}</span><span class="rounded-xs bg-sunken px-1 text-[10.5px] text-text-2">{tr('common.local')}</span></span>
-                  <span class="flex items-center gap-1 text-[12px] {on ? 'text-ok' : 'text-text-3'}">{#if app.regular.id === b.id}<CircleCheck class="size-3" aria-hidden="true" />{tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting')}{:else if on}<CircleCheck class="size-3" aria-hidden="true" />{tr('installed.previewing')}{:else}<CirclePause class="size-3" aria-hidden="true" />{tr('common.off')}{/if}<span class="mono text-text-3">· {b.version}</span></span></span>
+                  <span class="flex flex-wrap items-center gap-1 text-[12px] {on ? 'text-ok' : 'text-text-3'}">{#if on && app.regularBusy}<CircleCheck class="size-3" aria-hidden="true" />{tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting')}{:else if on}<CircleCheck class="size-3" aria-hidden="true" />{tr('installed.previewing')}{:else}<CirclePause class="size-3" aria-hidden="true" />{tr('common.off')}{/if}<span class="mono text-text-3">· {b.version}</span></span>
+                  {#if issue}<span class="block text-[11.5px] text-warn">{tr(issue)}</span>{/if}
+                </span>
               </button>
               {#if native}
                 <div class="flex shrink-0 flex-col items-end gap-1">

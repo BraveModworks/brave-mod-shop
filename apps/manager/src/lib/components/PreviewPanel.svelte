@@ -1,6 +1,7 @@
 <script lang="ts">
   // Detail panel for a real developer preview, backed by bms-manager.
   import { tr } from '$lib/i18n.svelte';
+  import { claim } from '$lib/braveChanges';
   import { app } from '$lib/app.svelte';
   import { api, bundleSettingCount, bytes, describeCapability, errText, type Bundle } from '$lib/api';
   import { knownIconFor } from '$lib/marketplace';
@@ -12,11 +13,13 @@
 
   let { bundle: b }: { bundle: Bundle } = $props();
   const icon = $derived(knownIconFor(b.id));
-  const nativeMode = $derived(app.regular.available && b.nativeTabPolicy === true);
-  const nativeSelected = $derived(app.regular.id === b.id);
-  const active = $derived(app.activePreviewId === b.id);
+  const role = $derived(claim(b));
+  const nativeMode = $derived(app.regular.available && !!role);
+  const issue = $derived(app.issue(b));
+  const nativeSelected = $derived(app.regularBusy && app.isActive(b));
+  const active = $derived(app.isActive(b));
   const missingCapabilities = $derived(app.missingRuntimeCapabilities(b));
-  const wanted = $derived(nativeMode ? app.desiredMod === b.id : active);
+  const wanted = $derived(nativeMode ? app.selected(b) : active);
   const groupBorder = $derived(nativeSelected ? app.regular.sessionGroupBorder : app.regular.groupBorder);
   const nativeStatus = $derived(nativeSelected && app.regular.phase === 'running' ? tr('native.running')
     : nativeSelected && app.regular.phase === 'starting' ? tr('native.starting')
@@ -58,8 +61,8 @@
       <ModIcon name={b.name} iconPath={icon.path} iconAlt={icon.alt} size={44} />
     {/if}
     <div class="min-w-0 flex-1">
-      <div class="flex items-center gap-2"><h2 class="text-[20px] leading-7 font-semibold">{b.name}</h2><span class="rounded-xs bg-sunken px-1.5 text-[11px] text-text-2">{tr('common.local')}</span></div>
-      <p class="mono text-[12px] text-text-3">{b.id} · {b.version} · {bytes(b.size)}</p>
+      <div class="flex flex-wrap items-center gap-2"><h2 class="break-words text-[20px] leading-7 font-semibold">{b.name}</h2><span class="rounded-xs bg-sunken px-1.5 text-[11px] text-text-2">{tr('common.local')}</span></div>
+      <p class="mono break-all text-[12px] text-text-3">{b.id} · {b.version} · {bytes(b.size)}</p>
       <p class="mt-0.5 text-[12.5px] font-medium {active ? 'text-ok' : 'text-text-3'}">{nativeSelected ? nativeStatus : active ? tr('preview.active') : tr('common.off')}</p>
       {#if nativeSelected && app.regular.phase === 'running' && app.regular.runtimeRevision}
         <p class="text-[12.5px] text-text-3">{tr('native.runtimeRevision', { revision: app.regular.runtimeRevision })}</p>
@@ -73,17 +76,16 @@
   </header>
   {#if app.store?.safeMode}
     <p class="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-text-2">{tr('preview.safeMode')}</p>
-  {:else if nativeMode && app.pending?.after && app.pending.before.id && (active || wanted)}
-    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr('batch.replacement', {
-      next: app.preview(app.pending.after.id)?.name ?? app.pending.after.id,
-      previous: app.preview(app.pending.before.id)?.name ?? app.pending.before.id
-    })}</p>
-  {:else if nativeMode && !active && app.desiredMod && app.desiredMod !== b.id}
-    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr('batch.exclusive', { name: app.preview(app.desiredMod)?.name ?? app.desiredMod })}</p>
-  {:else if app.activePreviewId && !active && !app.pending}
-    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr(nativeMode && app.regular.phase === 'running' ? 'native.switchHint' : 'preview.exclusive')}</p>
+  {:else if issue}
+    <p class="rounded-md bg-warn-soft px-3 py-2 text-[12.5px] text-warn">{tr(issue)}</p>
+  {:else if !nativeMode && app.activePreviewId && !active && !app.pending}
+    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr('preview.exclusive')}</p>
   {/if}
-  {#if nativeMode}
+  {#if nativeMode && role}
+    <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">
+      <strong class="mr-1 text-text">{tr(`planner.${role}`)}</strong>
+      {tr(role === 'layout' ? 'settings.conflictsDescription' : 'planner.themeScope')}
+    </p>
     {#if app.regular.compatibility !== 'compatible'}
       <p class="text-[12.5px] text-text-2" role="status">{app.runtimeCompatibilityText}</p>
     {:else if missingCapabilities.length > 0}
@@ -94,10 +96,10 @@
     {:else}
       <p class="text-[12.5px] text-text-2" role="status">{tr('native.hint')}</p>
     {/if}
-    {#if groupBorder === false && (nativeSelected || !missingCapabilities.length) && b.capabilities.includes('ui.tab-groups')}
+    {#if groupBorder === false && (nativeSelected || !missingCapabilities.length) && (role !== 'layout' || b.capabilities.includes('ui.tab-groups'))}
       <p class="text-[12.5px] text-text-2">{tr('native.groupBorderUnavailable')}</p>
     {/if}
-  {:else if b.nativeTabPolicy}
+  {:else if role}
     <p class="text-[12.5px] text-text-2">{tr('native.runtimeUnavailable')}</p>
   {/if}
 

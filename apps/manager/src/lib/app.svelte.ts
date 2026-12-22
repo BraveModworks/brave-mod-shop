@@ -2,7 +2,11 @@ import { api, bundleSettingCount, errText, braveShort, inTauri, isStoreProblem, 
 import { SAMPLE_MODS, SAMPLE_INSTALLED, SAMPLE_BRAVE, type CatalogMod, type Status as ModStatus } from './sample';
 import { countFields } from './fields';
 import { getLocale, tr, type Message } from './i18n.svelte';
-import { canApply, planChange, recordStep, rememberMod, rememberedMod, type ChangeSet, type Operation, type Progress, type Step } from './braveChanges';
+import {
+  activeMembers, canApply, claim, current, decisionKey, eligible, exactBundles, includesMod,
+  loadPolicy, planChange, recordStep, rememberMods, rememberedMods, review, sameSet, savePolicy,
+  type ChangeSet, type Conflict, type Operation, type Progress, type Selection, type Step
+} from './braveChanges';
 import type { Startup } from './api';
 import {
   NATIVE_PREFS, PREF_DEFAULTS, changedPreference, isNativePref, loadBrowserPreferences,
@@ -42,7 +46,9 @@ class App {
   startup = $state<Startup | null>(null);
   savingStartup = $state(false);
   #signInHandled = false;
-  #confirming: Bundle | null = null;
+  #confirming: Bundle[] | null = null;
+  #policy = $state(loadPolicy());
+  #explicit = new Map<string, string>();
   #confirmationTimer?: ReturnType<typeof setTimeout>;
   reviewingRestart = $state(false);
   #regularPolling = false;
@@ -106,12 +112,12 @@ class App {
         (this.regular.compatibility === 'unsupported' && ['waiting', 'checking'].includes(this.regular.runtimeLookup ?? ''))) return;
     this.#signInHandled = true;
     if (startup.browserRunning || this.regularBlocked || this.pending || !this.store || this.store.active || this.store.safeMode) return;
-    const saved = rememberedMod(this.store);
+    const saved = rememberedMods(this.store);
     if (saved) {
-      this.go({ name: 'installed', id: saved.id });
-      if (this.canStage(saved)) {
-        this.stage(saved, true);
-        await this.applyChanges(true);
+      this.go({ name: 'installed', id: saved[0].id });
+      if (saved.every(mod => this.canStage(mod))) {
+        const planned = await this.#plan(saved, false);
+        if (planned && sameSet(planned.selected, saved)) await this.applyChanges(true);
       }
       return;
     }
@@ -148,26 +154,85 @@ class App {
   get regularBusy() { return this.regular.id !== null; }
   get regularBlocked() { return this.regularBusy || this.regular.phase === 'recovery'; }
   get activePreviewId() { return this.regular.id ?? this.store?.active ?? null; }
-  get desiredMod() { return this.pending ? this.pending.after?.id ?? null : this.regular.id; }
+  get runningMods() { return activeMembers(this.regular, this.store); }
+  get selectedMods() { return this.pending?.selected ?? this.runningMods; }
+  isActive(mod: Bundle) { return this.store?.active === mod.id || includesMod(this.runningMods, mod); }
+  selected(mod: Bundle) { return includesMod(this.selectedMods, mod); }
   get changesValid() { return !!this.pending && canApply(this.pending, this.store, this.regular); }
-  canStage(mod: Bundle) {
-    if (!mod.nativeTabPolicy || !this.store || this.store.active || this.busy || !this.regular.available ||
-        !['running', 'off'].includes(this.regular.phase) || this.progress?.outcome === 'pending') return false;
-    return this.desiredMod === mod.id || this.regular.id === mod.id ||
-      (!this.store.safeMode && this.regular.compatibility === 'compatible' && !this.missingRuntimeCapabilities(mod).length);
+  get stale() { return !!this.pending && !current(this.pending, this.store, this.regular); }
+  get keepActive() { return this.#policy.keep; }
+  get hasChoices() { return this.#policy.choices.size > 0; }
+
+  setPolicy(keep: boolean, choices = this.#policy.choices) {
+    try {
+      savePolicy(keep, choices);
+      this.#policy = { keep, choices };
+    } catch { this.notify(tr('planner.saveFailed'), true); }
   }
+  canStage(mod: Bundle) {
+    if (!this.store || this.store.active || this.busy || !this.regular.available || this.stale ||
+        !['running', 'off'].includes(this.regular.phase) || this.progress?.outcome === 'pending') return false;
+    return this.selected(mod) || (!this.store.safeMode && eligible(mod, this.regular));
+  }
+  issue(mod: Bundle): Message | undefined {
+    const plan = this.pending?.plan;
+    const block = plan?.blocked.find(b => b.id === mod.id);
+    if (block) return `planner.${block.reason}`;
+    if (plan?.conflicts.some(c => c.ids.includes(mod.id))) return 'installed.conflict';
+    if (this.pending && includesMod(this.pending.requested, mod) && !this.selected(mod)) return 'planner.paused';
+    if (this.regular.available && (!claim(mod) || !eligible(mod, this.regular))) return 'planner.unsupported';
+  }
+
+  async #plan(requested: Selection[], usePolicy = true) {
+    if (!this.store) return;
+    if (!this.pending) this.#explicit.clear();
+    const changes = planChange(this.regular, this.store, requested);
+    this.pending = changes;
+    if (!changes || !requested.length) return;
+    const pending = this.pending;
+    const choices = usePolicy ? this.#policy.choices : new Map<string, string>();
+    try {
+      const result = await review(changes, this.store, api.planRegular, choices, usePolicy && this.keepActive, new Map(this.#explicit));
+      // A newer toggle or Discard invalidates every reply for this request.
+      if (this.pending !== pending) return;
+      this.pending = result;
+      return result;
+    } catch (error) {
+      if (this.pending === pending) this.pending = { ...changes, error: errText(error) };
+    }
+  }
+
   stage(mod: Bundle, enabled: boolean) {
-    if (!this.store || !this.canStage(mod) || enabled === (this.desiredMod === mod.id)) return;
-    this.pending = planChange(this.regular, this.store.revision, enabled ? mod : null);
+    if (!this.canStage(mod) || enabled === this.selected(mod)) return;
+    const requested = this.pending?.requested ?? this.runningMods;
+    // Selecting a paused package explicitly brings the choice back for review.
+    if (enabled && includesMod(requested, mod)) return this.reconsider();
+    void this.#plan(enabled ? [...requested, mod] : requested.filter(item => item.id !== mod.id));
+  }
+  stageOff() { if (!this.busy && this.regularBusy) void this.#plan([]); }
+  resolve(conflict: Conflict, winner: string, remember: boolean) {
+    if (this.busy || !this.pending || !this.store || this.stale || !conflict.ids.includes(winner)) return;
+    const key = decisionKey(conflict, this.store);
+    this.#explicit.set(key, winner);
+    if (remember) this.setPolicy(this.keepActive, new Map(this.#policy.choices).set(key, winner));
+    void this.#plan(this.pending.requested);
+  }
+  reconsider() {
+    if (!this.pending || this.stale || this.busy) return;
+    this.#explicit.clear();
+    void this.#plan(this.pending.requested, false);
   }
   async applyChanges(atSignIn = false) {
     const changes = this.pending;
-    if (!changes || !this.changesValid) return;
-    const target = changes.after;
-    if (!target) return this.stopRegular();
-    const mod = this.preview(target.id);
-    if (mod) await this.restart('enable', report =>
-      api.enableRegular(target.id, target.sha256, changes.revision, changes.before, report, atSignIn), mod);
+    if (!changes || !this.store || !this.changesValid) return;
+    if (!changes.requested.length) return this.stopRegular();
+    const mods = exactBundles(changes.selected, this.store);
+    if (mods) await this.#enable(mods, changes.revision, changes.before, atSignIn);
+  }
+  #enable(mods: Bundle[], revision: number, before: ChangeSet['before'], atSignIn = false) {
+    const [layout, ...companions] = mods;
+    return this.restart('enable', report =>
+      api.enableRegular(layout, companions.map(({ id, sha256 }) => ({ id, sha256 })), revision, before, report, atSignIn), mods);
   }
   async stopRegular() {
     const { id, generation } = this.regular;
@@ -181,7 +246,7 @@ class App {
   #finishRestart(status: RegularStatus) {
     if (this.progress?.outcome !== 'pending') return;
     const enabling = this.progress.operation === 'enable';
-    if (enabling && status.phase === 'starting' && status.id === this.#confirming?.id) {
+    if (enabling && status.phase === 'starting' && status.id === this.#confirming?.[0].id) {
       // Do not trap the user in a modal if the controller stops replying.
       this.#confirmationTimer ??= setTimeout(() => {
         if (this.progress?.outcome === 'pending') {
@@ -194,9 +259,12 @@ class App {
     }
     clearTimeout(this.#confirmationTimer);
     this.#confirmationTimer = undefined;
-    const ready = enabling ? status.phase === 'running' && status.id === this.#confirming?.id : status.phase === 'off';
+    const ready = enabling
+      ? status.phase === 'running' && !!this.#confirming && status.id === this.#confirming[0].id &&
+        sameSet(activeMembers(status, this.store), this.#confirming)
+      : status.phase === 'off';
     if (ready) {
-      rememberMod(this.#confirming);
+      rememberMods(this.#confirming);
       this.pending = null;
       this.progress = { ...this.progress, outcome: 'ready' };
     } else {
@@ -205,10 +273,10 @@ class App {
     this.#confirming = null;
   }
 
-  private async restart(operation: Operation, run: (report: (step: Step) => void) => Promise<RegularStatus>, mod?: Bundle) {
+  private async restart(operation: Operation, run: (report: (step: Step) => void) => Promise<RegularStatus>, mods?: Bundle[]) {
     if (this.busy || this.progress?.outcome === 'pending') return;
     let listening = true;
-    const initial: Progress = { operation, name: mod?.name, visited: [], outcome: 'pending' };
+    const initial: Progress = { operation, name: mods?.map(mod => mod.name).join(' · '), visited: [], outcome: 'pending' };
     const report = (step: Step) => {
       if (!listening) return;
       this.progress = recordStep(this.progress ?? initial, step);
@@ -218,9 +286,10 @@ class App {
     await this.runRegular(async () => {
       try {
         const status = await run(report);
-        if (!status.cancelled) {
+        if (status.cancelled) this.progress = null;
+        else {
           this.progress ??= initial;
-          this.#confirming = mod ?? null;
+          this.#confirming = mods ?? null;
           this.#finishRestart(status);
         }
         return status;
@@ -268,24 +337,21 @@ class App {
 
   chooseRuntimeMod() {
     const mod = this.store?.previews.find((bundle) =>
-      bundle.nativeTabPolicy && this.missingRuntimeCapabilities(bundle).length === 0);
+      claim(bundle) === 'layout' && eligible(bundle, this.regular));
     this.go({ name: 'installed', id: mod?.id });
   }
 
   get canRestartRuntime() {
-    const current = this.store?.previews.find(({ id }) => id === this.regular.id);
-    return !this.pending && this.regular.phase === 'running' && this.regular.compatibility === 'compatible' && !!this.regular.runtimeUpdateReady
-      && !!current && this.missingRuntimeCapabilities(current).length === 0;
+    const mods = this.store && exactBundles(this.runningMods, this.store);
+    return !this.pending && this.regular.phase === 'running' && !!this.regular.runtimeUpdateReady &&
+      !!mods && mods.every(mod => eligible(mod, this.regular));
   }
 
   restartRuntime() {
-    if (!this.canRestartRuntime) return;
-    const store = this.store;
-    const current = store?.previews.find(({ id }) => id === this.regular.id);
-    if (store && current) {
-      const { id, generation } = this.regular;
-      void this.restart('enable', report => api.enableRegular(current.id, current.sha256, store.revision, { id, generation }, report), current);
-    }
+    if (!this.canRestartRuntime || !this.store) return;
+    const mods = exactBundles(this.runningMods, this.store);
+    const { id, generation } = this.regular;
+    if (mods) void this.#enable(mods, this.store.revision, { id, generation });
   }
 
   async checkRuntime() {
@@ -373,7 +439,7 @@ class App {
       const s = await f();
       if (s) {
         this.store = s;
-        if (s.safeMode) { this.pending = null; rememberMod(null); }
+        if (s.safeMode) { this.pending = null; rememberMods(null); }
         if (inTauri()) await this.refreshRegular();
         if (done) this.notify(done);
       }

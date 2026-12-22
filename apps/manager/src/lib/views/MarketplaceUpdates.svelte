@@ -23,7 +23,7 @@
     iconAlt: string | null;
   };
 
-  const DEFAULT_VERSION = '0.3.0-beta.3';
+  const DEFAULT_VERSION = '0.3.0-beta.4';
   const checkingRuntime = $derived(app.runtimeChecking || app.regular.runtimeLookup === 'checking');
   let checkingMods = $state(false);
   let checkedOnce = $state(false);

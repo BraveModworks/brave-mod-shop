@@ -1,7 +1,7 @@
 // Typed wrappers for the manager's IPC commands (src-tauri/src/lib.rs).
 // bms-manager validates every request; the UI never sends file paths.
 import { Channel, invoke } from '@tauri-apps/api/core';
-import type { SessionRef, Step } from './braveChanges';
+import type { Plan, Selection, SessionRef, Step } from './braveChanges';
 import type { GroupedSchema } from './fields';
 import { tr, type Message } from './i18n.svelte';
 
@@ -16,6 +16,7 @@ export type Bundle = {
   id: string; name: string; version: string; sha256: string; size: number;
   capabilities: string[]; settings: Setting[]; groupedSettingCount: number;
   nativeTabPolicy?: boolean;
+  nativeClaim?: 'layout' | 'theme' | 'surface' | 'accent' | null;
 };
 export const bundleSettingCount = (bundle: Bundle) => bundle.settings.length + bundle.groupedSettingCount;
 
@@ -31,6 +32,7 @@ export type PreviewSettingEdit =
 export type Status = { previews: Bundle[]; active: string | null; safeMode: boolean; revision: number };
 export type RegularStatus = {
   generation: number;
+  members?: Selection[];
   cancelled?: boolean;
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
   compatibility: 'unavailable' | 'checking' | 'missing' | 'updating' | 'unsupported' | 'compatible';
@@ -87,8 +89,10 @@ export const api = {
   disable: () => invoke<Status>('disable_preview'),
   regularStatus: () => invoke<RegularStatus>('regular_status'),
   checkRuntimeUpdate: () => invoke<RegularStatus>('check_runtime_update'),
-  enableRegular: (id: string, sha256: string, revision: number, expected: SessionRef, report: (step: Step) => void, atSignIn = false) =>
-    invoke<RegularStatus>('enable_regular_preview', { id, sha256, revision, expected, onProgress: progressChannel(report), atSignIn }),
+  planRegular: (requested: Selection[], revision: number, expected: SessionRef) =>
+    invoke<Plan>('plan_regular_previews', { requested, revision, expected }),
+  enableRegular: ({ id, sha256 }: Selection, companions: Selection[], revision: number, expected: SessionRef, report: (step: Step) => void, atSignIn = false) =>
+    invoke<RegularStatus>('enable_regular_preview', { id, sha256, companions, revision, expected, onProgress: progressChannel(report), atSignIn }),
   disableRegular: (expected: SessionRef, report: (step: Step) => void) =>
     invoke<RegularStatus>('disable_regular_preview', { expected, onProgress: progressChannel(report) }),
   recoverRegular: (expected: SessionRef, report: (step: Step) => void) =>
