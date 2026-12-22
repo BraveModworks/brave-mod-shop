@@ -40,7 +40,31 @@ pub(super) struct Features {
     pub(super) trust: Trust,
 }
 
+// V1 sidecars must remain readable by layout-only managers. Each reviewed
+// manifest binds the exact browser images, controller, launcher and adapter.
+const STACK_PALETTES: &[(u32, &str)] = &[
+    // Brave Release 159.1.101.67 and 159.1.101.68, respectively.
+    (
+        3,
+        "5028fb475b93cd70c8654c43a401d20611efaf719e28e0df32ddc6c2fb25bbf9",
+    ),
+    (
+        1,
+        "4c44d9dfaec50e598c6f1657f506009b564c1b8ec68ba03ad13e3db6787d39ee",
+    ),
+];
+
 impl Features {
+    pub(super) fn qualify_stack_palette(&mut self, revision: u32, manifest_sha256: &str) {
+        if STACK_PALETTES.contains(&(revision, manifest_sha256))
+            && self.capabilities.iter().any(|c| c == "ui.tab-groups")
+            && !self.capabilities.iter().any(|c| c == "ui.theme")
+        {
+            self.capabilities.push("ui.theme".into());
+            self.group_border = self.group_border.or(Some(true));
+        }
+    }
+
     pub(super) fn legacy(trust: Trust) -> Self {
         Self {
             capabilities: V1_CAPABILITIES.map(str::to_owned).to_vec(),
@@ -148,6 +172,31 @@ mod tests {
 
     const BUILD: &str = "159.1.101.63";
     const MANIFEST: &[u8] = b"exact manifest bytes";
+
+    #[test]
+    fn theme_requires_both_a_qualified_runtime_and_tab_groups() {
+        for &(revision, digest) in STACK_PALETTES {
+            let mut features = Features::legacy(Trust::Embedded);
+            features.qualify_stack_palette(revision + 1, digest);
+            features.qualify_stack_palette(revision, &assets::sha256(MANIFEST));
+            assert!(features.require(&["ui.theme".into()]).is_err());
+            let mut restricted = features.clone();
+            restricted.capabilities.retain(|c| c != "ui.tab-groups");
+            restricted.qualify_stack_palette(revision, digest);
+            assert!(restricted.require(&["ui.theme".into()]).is_err());
+            features.qualify_stack_palette(revision, digest);
+            features.qualify_stack_palette(revision, digest);
+            assert_eq!(
+                features
+                    .capabilities
+                    .iter()
+                    .filter(|c| *c == "ui.theme")
+                    .count(),
+                1
+            );
+            assert!(features.require(&["ui.theme".into()]).is_ok());
+        }
+    }
 
     #[test]
     fn signed_sidecar_binds_build_revision_manifest_and_feature_report() {

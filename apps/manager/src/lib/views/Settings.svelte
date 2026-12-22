@@ -1,5 +1,6 @@
 <script lang="ts">
   // App-wide settings only. Each mod's settings are on its own page, opened from Installed.
+  import { claim } from '$lib/braveChanges';
   import { app, PREF_DEFAULTS, type PrefKey } from '$lib/app.svelte';
   import { api, bytes, braveShort, errText, inTauri, type CleanupPlan, type Usage } from '$lib/api';
   import { LANGUAGE_NAMES, tr, type Message } from '$lib/i18n.svelte';
@@ -15,12 +16,12 @@
   import { appUpdate } from '$lib/appUpdate.svelte';
   import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import { setup } from '$lib/setup.svelte';
-  import { ArrowLeft, Search, Palette, Monitor, RefreshCw, HardDrive, GitMerge, ShieldCheck, EyeOff, Stethoscope, Code, Info, ChevronUp, ChevronDown, CircleCheck, TriangleAlert, FolderOpen } from '@lucide/svelte';
+  import { ArrowLeft, Search, Palette, Monitor, RefreshCw, HardDrive, GitMerge, ShieldCheck, EyeOff, Stethoscope, Code, Info, CircleCheck, TriangleAlert, FolderOpen } from '@lucide/svelte';
   import wordDark from '../../assets/wordmark-on-dark.png';
   import wordLight from '../../assets/wordmark-on-light.png';
 
   const SOURCE_REPOSITORY = 'BraveModworks/brave-mod-shop';
-  const DEFAULT_VERSION = '0.3.0-beta.3';
+  const DEFAULT_VERSION = '0.3.0-beta.4';
 
   const page = $derived(app.route.name === 'settings' && app.route.page && PAGES[app.route.page] ? app.route.page : 'appearance');
   let q = $state('');
@@ -41,8 +42,7 @@
 
   const PAGE_KEYS: Record<string, PrefKey[]> = {
     appearance: ['theme', 'density', 'motion', 'autoCollapse', 'sidebarCollapsed', 'lang', 'defaultSort'],
-    updates: inTauri() ? [] : ['updMode', 'pause', 'pre', 'freq'], storage: ['backup', 'keep'],
-    conflicts: ['newConflict']
+    updates: inTauri() ? [] : ['updMode', 'pause', 'pre', 'freq'], storage: ['backup', 'keep']
   };
   const modified = $derived((PAGE_KEYS[page] ?? []).some((k) => app.prefs[k] !== PREF_DEFAULTS[k]));
   const NAV: [Message, [string, typeof Palette][]][] = [
@@ -83,13 +83,7 @@
   async function rescan() { scanning = true; try { app.brave = await api.detectBrave(); } catch (e) { app.notify(errText(e), true); } scanning = false; }
   async function openFolder() { try { await api.openStoreFolder(); } catch (e) { app.notify(errText(e), true); } }
 
-  const conflict = $derived(!!app.sample['org.example.compact-toolbar'] && !!app.sample['org.example.downloads-shelf-classic']);
-  function move(i: number, d: number) {
-    const o = [...app.loadOrder];
-    [o[i], o[i + d]] = [o[i + d], o[i]];
-    app.loadOrder = o;
-    app.conflictReviewed = true;
-  }
+  const conflicts = $derived(app.pending?.plan?.conflicts.length ?? 0);
   const THEMES = $derived([['system', tr('appearance.system'), '#F7F8FA', '#16191D'], ['light', tr('appearance.light'), '#F7F8FA', '#F7F8FA'], ['dark', tr('appearance.dark'), '#16191D', '#16191D']] as const);
   let lightNow = $state(document.documentElement.classList.contains('light'));
   $effect(() => { void app.prefs.theme; queueMicrotask(() => (lightNow = document.documentElement.classList.contains('light'))); });
@@ -116,7 +110,7 @@
       <p class="px-2 pt-2 pb-0.5 text-[11px] font-medium text-text-3">{tr(group)}</p>
       {#each items as [id, Icon] (id)}
         {@const label = localizedPage(id)[1]}
-        {@const badge = id === 'brave' ? (app.releaseBrave?.short ?? '') : id === 'storage' && usage ? bytes(usage.bytes) : id === 'conflicts' && conflict && !app.conflictReviewed ? '1' : ''}
+        {@const badge = id === 'brave' ? (app.releaseBrave?.short ?? '') : id === 'storage' && usage ? bytes(usage.bytes) : id === 'conflicts' && conflicts ? String(conflicts) : ''}
         <button onclick={() => app.go({ name: 'settings', page: id })} aria-current={page === id && !q ? 'page' : undefined} title={label}
           class="flex min-h-7 w-full items-center gap-2.5 rounded-sm px-2 py-1 text-left text-[13px] transition-colors duration-[var(--dur-fast)] {page === id && !q ? 'bg-active font-medium text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
           <Icon class="size-4 shrink-0" aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{label}</span>
@@ -286,29 +280,38 @@
           {@render card(tr('settings.backups'), backupBody)}
 
         {:else if page === 'conflicts'}
-          {#snippet orderBody()}
-            {#if conflict}
-              <p class="px-4 pt-3 text-[12.5px] text-text-2">{tr('settings.conflictExample')} <Pending issue="lifecycle" /></p>
-              <ol id="row-order" aria-label={tr('settings.loadOrder')} class="m-4 overflow-hidden rounded-md border border-line {flash === 'order' ? 'bg-accent-soft' : ''}">
-                {#each app.loadOrder as mid, i (mid)}
-                  <li class="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
-                    <span class="mono w-4 text-text-3">{i + 1}</span><span class="flex-1">{app.mod(mid)?.name}</span>
-                    {#if i === app.loadOrder.length - 1}<span class="rounded-xs bg-ok-soft px-1.5 text-[11px] text-ok">{tr('settings.wins')}</span>{/if}
-                    <Button size="icon-sm" variant="ghost" disabled={i === 0} onclick={() => move(i, -1)} aria-label={tr('settings.moveUp', { name: app.mod(mid)?.name ?? mid })}><ChevronUp aria-hidden="true" /></Button>
-                    <Button size="icon-sm" variant="ghost" disabled={i === app.loadOrder.length - 1} onclick={() => move(i, 1)} aria-label={tr('settings.moveDown', { name: app.mod(mid)?.name ?? mid })}><ChevronDown aria-hidden="true" /></Button>
-                  </li>
-                {/each}
-              </ol>
-              {#if !app.conflictReviewed}
-                <div class="flex items-center gap-3 px-4 pb-3"><p class="flex-1 text-[12.5px] text-warn">{tr('settings.unreviewedConflict')}</p><Button size="sm" onclick={() => (app.conflictReviewed = true)}>{tr('settings.keepOrder')}</Button></div>
-              {/if}
-            {:else}
-              <p id="row-order" class="px-4 py-3 text-text-2">{tr('settings.noConflicts')}</p>
-            {/if}
+          {#snippet selectionBody()}
+            <div id="row-order" class="divide-y divide-line {flash === 'order' ? 'bg-accent-soft' : ''}">
+              {#each app.store?.previews ?? [] as mod (mod.id)}
+                {@const role = claim(mod)}
+                {@const issue = app.issue(mod)}
+                <button class="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-hover"
+                  onclick={() => app.go({ name: 'installed', id: mod.id })}>
+                  <span class="min-w-0 flex-[1_1_10rem] break-words">
+                    <span class="block font-medium">{mod.name}</span>
+                    <span class="text-[12px] text-text-3">{role ? tr(`planner.${role}`) : tr('settings.devPreviews')} · {mod.version}</span>
+                  </span>
+                  <span class="text-[12px] {issue ? 'text-warn' : app.selected(mod) ? 'text-accent-text' : 'text-text-3'}">
+                    {tr(issue ?? (app.selected(mod) !== app.isActive(mod) && role
+                      ? app.selected(mod) ? 'batch.enable' : 'batch.disable'
+                      : app.isActive(mod) ? 'common.active' : 'common.off'))}
+                  </span>
+                </button>
+              {:else}
+                <p class="px-4 py-3 text-text-2">{app.storeError ?? tr('installed.empty')}</p>
+              {/each}
+            </div>
           {/snippet}
-          {@render card(tr('settings.toolbarLayout'), orderBody)}
+          {@render card(tr('planner.selection'), selectionBody)}
           {#snippet newBody()}
-            <PrefSelect k="newConflict" id="newconflict" label={tr('settings.newConflict')} hint={tr('settings.newConflictHint')} options={{ ask: tr('settings.askMe'), newest: tr('settings.newestWins'), keep: tr('settings.keepWinner') }} pending="lifecycle" flash={flash === 'newconflict'} />
+            <Row id="newconflict" forId="keep-active" label={tr('settings.keepWinner')} hint={tr('settings.newConflictHint')} flash={flash === 'newconflict'}>
+              <Switch id="keep-active" bind:checked={() => app.keepActive, value => app.setPolicy(value)} />
+            </Row>
+            {#if app.hasChoices}
+              <div class="px-4 py-3">
+                <Button size="sm" variant="outline" onclick={() => app.setPolicy(app.keepActive, new Map())}>{tr('planner.forget')}</Button>
+              </div>
+            {/if}
           {/snippet}
           {@render card(tr('settings.newConflicts'), newBody)}
 

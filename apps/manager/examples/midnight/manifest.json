@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "org.bravemodworks.midnight",
+  "name": "Midnight Surface",
+  "version": "1.0.0",
+  "sdk": ">=0.1.0 <0.2.0",
+  "entry": {
+    "kind": "declarative",
+    "path": "theme.json"
+  },
+  "capabilities": [
+    "ui.theme"
+  ],
+  "slots": [
+    {
+      "id": "chrome-theme.surface",
+      "mode": "shared-v1"
+    }
+  ],
+  "license": "Apache-2.0"
+}

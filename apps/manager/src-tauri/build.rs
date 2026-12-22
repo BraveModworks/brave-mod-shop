@@ -23,6 +23,7 @@ const COMMANDS: &[&str] = &[
     "regular_status",
     "check_runtime_update",
     "set_crash_logging",
+    "plan_regular_previews",
     "enable_regular_preview",
     "disable_regular_preview",
     "recover_regular_preview",

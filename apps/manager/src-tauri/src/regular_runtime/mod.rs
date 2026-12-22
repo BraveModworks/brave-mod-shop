@@ -8,6 +8,16 @@ pub(super) struct Package {
     pub version: String,
 }
 pub(super) mod commands;
+pub(super) mod plan;
+
+#[cfg_attr(not(all(windows, feature = "regular-profile-dev")), allow(dead_code))]
+pub(crate) struct Activation {
+    generation: u64,
+    package: Package,
+    set: plan::ApprovedSet,
+    preview: bms_manager::ExactTabPreview,
+    required: Vec<String>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -40,6 +50,7 @@ pub(super) struct RegularStatus {
     pub available: bool,
     pub phase: &'static str,
     pub id: Option<String>,
+    pub members: Vec<plan::Member>,
     pub compatibility: &'static str,
     pub runtime_lookup: &'static str,
     pub installed_build: Option<String>,
@@ -95,6 +106,7 @@ impl RegularRuntime {
             available: false,
             phase: "off",
             id: None,
+            members: Vec::new(),
             compatibility: "unavailable",
             runtime_lookup: "waiting",
             installed_build: None,
@@ -128,10 +140,7 @@ impl RegularRuntime {
 
     pub fn start(
         &mut self,
-        _package: Package,
-        _digest: &str,
-        _preview: bms_manager::ExactTabPreview,
-        _required: &[String],
+        _activation: Activation,
         _at_sign_in: bool,
         _progress: Progress<'_>,
     ) -> Result<(), String> {

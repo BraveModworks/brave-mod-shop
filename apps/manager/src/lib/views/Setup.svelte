@@ -15,7 +15,7 @@
   import symbol from '../../assets/symbol-256.png';
 
   const desktop = inTauri();
-  const DEFAULT_VERSION = '0.3.0-beta.3';
+  const DEFAULT_VERSION = '0.3.0-beta.4';
   const win = () => (desktop ? getCurrentWindow() : null);
   const MODES = $derived([
     ['installCompatible', tr('settings.installCompatible'), tr('settings.updateModeHint')],

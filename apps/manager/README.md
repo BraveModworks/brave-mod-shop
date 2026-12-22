@@ -93,6 +93,34 @@ webview. Do not package or distribute this feature in production.
 - `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings`.
 - `cargo test --manifest-path src-tauri/Cargo.toml --locked`.
 
+## Applying several mods in the Windows beta
+
+In **Installed**, select one supported tab layout. Add one static theme or up to two
+[shared theme parts](../../sdk/docs/declarative-sdk.md#share-a-static-theme).
+A single part supplies its fallback palette. With both parts, the surface colors
+the drop target and the accent colors its frame and supported stack outlines.
+The beta leaves other browser surfaces alone. The Windows beta enables this
+combination on Brave Release 159.1.101.68 with the included runtime revision 1
+and on 159.1.101.67 with downloadable revision 3. Other builds need separate
+qualification before they can use stack colors.
+
+To try both parts, import the optional [Midnight Surface](examples/midnight)
+and [Marigold Accent](examples/marigold) developer bundles from the beta release
+before starting a session. Select both alongside a supported tab layout. A stack
+drop target uses a deep blue fill and gold frame. Removing either part restores
+the other package's full palette.
+
+Resolve each conflict in the pending changes before restarting Brave. Remembered
+choices apply only to matching package digests and slots. **Settings → Conflicts**
+lets you clear those choices or prefer an active owner. A paused package stays
+installed. Turn off all members to restore stock Brave. Sign-in still requires
+consent and cannot restart an already running browser.
+
+The manager checks the complete selection before and after consent. It only
+confirms the set after the layout is ready and the runtime acknowledges the
+exact palette. The regular-window and high-contrast checks still apply.
+If a package changes, discard the stale plan and review the new selection.
+
 ## What's real
 
 | Area | Backed by |
@@ -121,13 +149,12 @@ values are saved in the application's preview store alongside bundle settings.
 | Area | Issue |
 |---|---|
 | Browser-only Discover, sample mod pages, and trusted install / update / roll back of catalog mods | #47 (catalog client), #49 (lifecycle) |
-| Installed mod statuses, conflicts, load order, rollback, Pause all | #49 |
+| Catalog mod statuses, load order and rollback | #49 |
 | Updates page and automatic-update preferences | #50 |
 | Brave-profile settings, native font/CSS/image rendering, theme matching, and live shortcut ownership | #51 |
 | Studio live reload in isolated Brave, author listing editor, signing and catalog submission | #52 |
 | Full screen and native validation-message translation | #54 |
 | Engine status, Brave profiles, and other unconnected security preferences | #53 |
-| App updates (**Settings › About › Check for updates**): available, updating, done and rolled-back states run on a placeholder release | #53 |
 
 The [marketplace privacy policy](../../docs/marketplace.md#community-features-and-privacy) applies to the prototype. Signed publisher identity and package verification are pending catalog integration.
 

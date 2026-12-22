@@ -1,6 +1,7 @@
 //! Stage independently reviewed assets in a dedicated session directory.
 //! Arm recovery only immediately before launching the approved controller.
 use super::{
+    super::plan::{ApprovedSet, Member},
     assets,
     recovery::{checked_root, remove_acknowledged_pending},
     Package, Session,
@@ -8,7 +9,10 @@ use super::{
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    os::windows::process::CommandExt,
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -20,7 +24,73 @@ use std::{
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
+pub(super) struct Palette {
+    _pin: fs::File,
+    receipt: PathBuf,
+    expected: [u8; 12],
+}
+
+impl Palette {
+    fn stage(host: &Path, theme: bms_sdk::ThemePolicy) -> io::Result<Self> {
+        let expected: [u8; 12] = [
+            theme.surface,
+            theme.foreground,
+            theme.accent,
+            theme.accent_foreground,
+        ]
+        .map(|color| color.channels())
+        .as_flattened()
+        .try_into()
+        .expect("four RGB triples");
+        let path = host.join("bmw-stack-palette-v1.rgb");
+        // Deny replacement or editing while the adapter consumes the exact
+        // consented colors. No theme package or executable enters the host.
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .share_mode(1)
+            .open(&path)?;
+        file.write_all(&expected)?;
+        file.sync_all()?;
+        drop(file);
+        let mut pin = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .custom_flags(0x0020_0000)
+            .open(&path)?;
+        let mut actual = [0; 12];
+        pin.read_exact(&mut actual)?;
+        let meta = pin.metadata()?;
+        if actual != expected || meta.len() != 12 || meta.file_attributes() & 0x400 != 0 {
+            return Err(io::Error::other("invalid stack palette"));
+        }
+        Ok(Self {
+            _pin: pin,
+            expected,
+            receipt: host.join("bmw-stack-palette-v1.ready"),
+        })
+    }
+
+    pub(super) fn acknowledged(&self) -> bool {
+        let Ok(mut file) = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .custom_flags(0x0020_0000)
+            .open(&self.receipt)
+        else {
+            return false;
+        };
+        let mut actual = [0; 12];
+        file.metadata().is_ok_and(|meta| {
+            meta.is_file() && meta.file_attributes() & 0x400 == 0 && meta.len() == 12
+        }) && file.read_exact(&mut actual).is_ok()
+            && actual == self.expected
+    }
+}
+
 pub(super) struct Prepared {
+    members: Vec<Member>,
+    palette: Option<Palette>,
     directory: PathBuf,
     host: PathBuf,
     package: PathBuf,
@@ -30,7 +100,12 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    pub(super) fn new(root: &Path, bytes: &[u8], runtime: &assets::Runtime) -> io::Result<Self> {
+    pub(super) fn new(
+        root: &Path,
+        bytes: &[u8],
+        runtime: &assets::Runtime,
+        set: &ApprovedSet,
+    ) -> io::Result<Self> {
         checked_root(root)?;
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -45,6 +120,11 @@ impl Prepared {
         assets::write_new(&package, bytes)?;
         assets::write_new(&host.join(".bms-regular-preview"), b"")?;
         Ok(Self {
+            members: set.members.clone(),
+            palette: set
+                .theme
+                .map(|theme| Palette::stage(&host, theme))
+                .transpose()?,
             directory,
             host,
             package,
@@ -85,6 +165,12 @@ impl Prepared {
         if max_stack_members != 0 {
             command.arg(format!("--max-stack-members={max_stack_members}"));
         }
+        if let Some(palette) = &self.palette {
+            command.arg(format!(
+                "--stack-palette-sha256={}",
+                assets::sha256(&palette.expected)
+            ));
+        }
         let child = command
             .current_dir(&self.directory)
             .creation_flags(NO_WINDOW)
@@ -101,17 +187,11 @@ impl Prepared {
                 return Err(error);
             }
         };
-        approve(child, package, self.pins, self.revision, self.group_border)
+        approve(child, package, self)
     }
 }
 
-fn approve(
-    mut child: Child,
-    package: Package,
-    pins: assets::Pins,
-    revision: u32,
-    group_border: Option<bool>,
-) -> io::Result<Session> {
+fn approve(mut child: Child, package: Package, prepared: Prepared) -> io::Result<Session> {
     let running = Arc::new(AtomicBool::new(false));
     let stdout = child
         .stdout
@@ -151,9 +231,11 @@ fn approve(
         control: Some(control),
         running,
         scope_reported: false,
-        pins,
-        revision,
-        group_border,
+        members: prepared.members,
+        palette: prepared.palette,
+        pins: prepared.pins,
+        revision: prepared.revision,
+        group_border: prepared.group_border,
     })
 }
 
@@ -161,12 +243,38 @@ fn approve(
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_a_matching_complete_palette_receipt_can_confirm_activation() {
+        let root = tempfile::tempdir().unwrap();
+        let theme = bms_sdk::load_directory(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/examples/chrome-theme"),
+        )
+        .unwrap()
+        .theme()
+        .unwrap();
+        let palette = Palette::stage(root.path(), theme).unwrap();
+        assert_eq!(
+            palette.expected,
+            [32, 36, 42, 255, 255, 255, 255, 209, 102, 32, 36, 42]
+        );
+        assert!(!palette.acknowledged());
+        assert!(fs::write(root.path().join("bmw-stack-palette-v1.rgb"), [0; 12]).is_err());
+        for invalid in [vec![0; 12], palette.expected[..11].to_vec(), vec![0; 13]] {
+            fs::write(&palette.receipt, invalid).unwrap();
+            assert!(!palette.acknowledged());
+        }
+        fs::write(&palette.receipt, palette.expected).unwrap();
+        assert!(palette.acknowledged());
+    }
+
     fn without_controller(root: &Path) -> Prepared {
         let directory = root.join("session-1-2");
         fs::create_dir(&directory).unwrap();
         let host = directory.join("host");
         fs::create_dir(&host).unwrap();
         Prepared {
+            members: Vec::new(),
+            palette: None,
             directory,
             package: host.join("tab-policy.bmsdev"),
             host,
@@ -180,6 +288,93 @@ mod tests {
                 launcher_sha256: "00".repeat(32),
                 adapter_sha256: "00".repeat(32),
             },
+        }
+    }
+
+    #[test]
+    #[ignore = "child process fixture only"]
+    fn layout_ready_fixture() {
+        if std::env::var("BMS_TEST_LAYOUT_READY").as_deref() == Ok("1") {
+            let mut input = io::stdin().lock();
+            let mut consent = [0; 7];
+            input.read_exact(&mut consent).unwrap();
+            assert_eq!(&consent, b"ENABLE\n");
+            let mut out = io::stdout().lock();
+            out.write_all(b"\nBMS_REGULAR_RUNNING_V1\n").unwrap();
+            out.flush().unwrap();
+            assert_eq!(input.read(&mut [0]).unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn layout_ready_alone_cannot_activate_a_partial_set() {
+        for matched in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut runtime = super::super::RegularRuntime::new(root.path().to_owned());
+            let mut prepared = without_controller(root.path());
+            let theme = bms_sdk::load_directory(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/examples/chrome-theme"),
+            )
+            .unwrap()
+            .theme()
+            .unwrap();
+            let palette = Palette::stage(&prepared.host, theme).unwrap();
+            if matched {
+                fs::write(&palette.receipt, palette.expected).unwrap();
+            }
+            prepared.palette = Some(palette);
+            prepared.members = ["layout", "theme"]
+                .map(|id| Member {
+                    id: id.into(),
+                    sha256: "ab".repeat(32),
+                })
+                .to_vec();
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "--nocapture",
+                    "regular_runtime::session::launch::tests::layout_ready_fixture",
+                ])
+                .env("BMS_TEST_LAYOUT_READY", "1")
+                .creation_flags(NO_WINDOW)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let session = approve(
+                child,
+                Package {
+                    id: "layout".into(),
+                    version: "1.0.0".into(),
+                },
+                prepared,
+            )
+            .unwrap();
+            let signal = Arc::clone(&session.running);
+            runtime.session = Some(session);
+            let start = std::time::Instant::now();
+            while !signal.load(Ordering::Acquire) {
+                assert!(
+                    start.elapsed().as_secs() < 30,
+                    "layout fixture did not report readiness"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let status = runtime.status();
+            if matched {
+                assert_eq!(status.phase, "running");
+                assert_eq!(status.members.len(), 2);
+                runtime.stop();
+            } else {
+                assert_ne!(status.phase, "running");
+                assert!(status.members.is_empty());
+                assert_eq!(status.failure, Some("native.activationRecovery"));
+            }
+            if let Some(session) = runtime.session.as_mut() {
+                assert!(session.control.is_none());
+                assert!(session.child.wait().unwrap().success());
+            }
         }
     }
 
