@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0-beta.4 - 2026-12-22
+
+### Features
+
+- Select a tab layout and a static theme in **Installed**, then review the entire set before one Brave restart. The theme colors stack drop targets and available stack outlines.
+- Resolve competing layouts and theme colors by choosing which mod to keep. Remember a decision for those exact packages or prefer the active mod. Paused mods stay installed.
+- Combine one shared surface with one shared accent. The manager checks the resulting contrast before activation. Existing full themes retain both slots.
+
+### Fixes
+
+- Verify each package again after consent. Confirm a themed set only when the runtime reports a ready layout and the approved colors match.
+- Restore the complete last confirmed selection for sign-in review. If a member changed or went missing, the manager cannot start a subset automatically.
+
+### Distribution
+
+- Windows x64 Beta includes runtime revision 1 for Brave Release 159.1.101.68. Brave Release 159.1.101.67 can download revision 3 through the manager. Both support stack themes.
+- The Windows setup asset is available to the in-app GitHub updater as `BraveModworks-setup.exe`.
+
 ## 0.3.0-beta.3 - 2026-12-21
 
 ### Features

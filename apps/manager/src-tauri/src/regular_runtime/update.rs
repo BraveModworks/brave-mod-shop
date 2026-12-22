@@ -310,8 +310,11 @@ async fn refresh_for(app: &AppHandle, installed: &InstalledBuild) -> Res<()> {
     .await
     .map_err(|_| "native.runtimeUnavailable")??;
     let files = download_files(&cache, &candidate, github::download_asset).await?;
-    let verified = assets::Runtime::downloaded(pins, candidate.revision, features, files)
+    let mut verified = assets::Runtime::downloaded(pins, candidate.revision, features, files)
         .map_err(|_| "native.runtimeUnavailable")?;
+    verified
+        .features
+        .qualify_stack_palette(candidate.revision, &assets::sha256(&manifest));
     let app = app.clone();
     let installed = installed.clone();
     tauri::async_runtime::spawn_blocking(move || {

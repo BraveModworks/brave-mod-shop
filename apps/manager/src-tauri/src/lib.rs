@@ -131,6 +131,7 @@ struct Bundle {
     settings: Vec<Setting>,
     grouped_setting_count: usize,
     native_tab_policy: bool,
+    native_claim: Option<regular_runtime::plan::Claim>,
 }
 
 fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
@@ -146,6 +147,7 @@ fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
             .form_settings()
             .map_or(0, |schema| schema.field_count()),
         native_tab_policy: bms_manager::supports_native_tab_policy(package),
+        native_claim: regular_runtime::plan::claim(package),
     }
 }
 
@@ -737,6 +739,7 @@ pub fn run() {
             regular_runtime::commands::regular_status,
             regular_runtime::commands::check_runtime_update,
             regular_runtime::commands::set_crash_logging,
+            regular_runtime::commands::plan_regular_previews,
             regular_runtime::commands::enable_regular_preview,
             regular_runtime::commands::disable_regular_preview,
             regular_runtime::commands::recover_regular_preview,

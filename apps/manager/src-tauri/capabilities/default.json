@@ -30,6 +30,7 @@
     "allow-regular-status",
     "allow-check-runtime-update",
     "allow-set-crash-logging",
+    "allow-plan-regular-previews",
     "allow-enable-regular-preview",
     "allow-disable-regular-preview",
     "allow-recover-regular-preview",

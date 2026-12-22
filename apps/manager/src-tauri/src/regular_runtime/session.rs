@@ -4,7 +4,8 @@ use super::{
     assets,
     diagnostic::{self, Event, Operation},
     install::{self, Installation, InstalledBuild},
-    restart, Package, Progress, RegularStatus, Step,
+    plan::Member,
+    restart, Activation, Package, Progress, RegularStatus, Step,
 };
 mod launch;
 pub(super) mod recovery;
@@ -21,6 +22,8 @@ use std::{
 
 struct Session {
     package: Package,
+    members: Vec<Member>,
+    palette: Option<launch::Palette>,
     child: Child,
     control: Option<ChildStdin>,
     running: Arc<AtomicBool>,
@@ -90,7 +93,17 @@ impl RegularRuntime {
             return;
         };
         let had_scope = session.running.load(Ordering::Acquire);
-        if had_scope && !session.scope_reported {
+        // The layout controller can signal readiness only after the visual
+        // adapter has loaded. Missing or divergent colors revoke the set.
+        if had_scope
+            && !session.scope_reported
+            && session.control.is_some()
+            && session.palette.as_ref().is_some_and(|p| !p.acknowledged())
+        {
+            session.control.take();
+            self.failure = Some("native.activationRecovery");
+        }
+        if had_scope && !session.scope_reported && session.control.is_some() {
             session.scope_reported = true;
             self.last_active = Some((session.pins.version.clone(), session.revision));
             let _ = diagnostic::record(&self.root, Some(&session.package), Event::ScopeReady);
@@ -155,7 +168,7 @@ impl RegularRuntime {
             Some(session) if session.control.is_none() => {
                 ("stopping", Some(session.package.id.clone()))
             }
-            Some(session) if session.running.load(Ordering::Acquire) => {
+            Some(session) if session.scope_reported => {
                 ("running", Some(session.package.id.clone()))
             }
             Some(session) => ("starting", Some(session.package.id.clone())),
@@ -167,6 +180,12 @@ impl RegularRuntime {
             generation: self.generation,
             available: self.embedded_runtime.is_some(),
             phase,
+            members: self
+                .session
+                .as_ref()
+                .filter(|s| phase == "running" && s.scope_reported)
+                .map(|s| s.members.clone())
+                .unwrap_or_default(),
             id,
             compatibility: self.compatibility(),
             runtime_lookup: self.runtime_lookup,
@@ -453,22 +472,43 @@ impl RegularRuntime {
     /// before stopping an existing session or requesting normal closure.
     pub fn start(
         &mut self,
-        package: Package,
-        digest: &str,
-        preview: bms_manager::ExactTabPreview,
-        required: &[String],
+        activation: Activation,
         at_sign_in: bool,
         progress: Progress<'_>,
     ) -> Result<(), String> {
         self.preflight()?;
+        if self.generation != activation.generation {
+            return Err("native.selectionChanged".into());
+        }
+        let Activation {
+            generation: _,
+            package,
+            set,
+            preview,
+            required,
+        } = activation;
+        let digest = &set
+            .members
+            .first()
+            .filter(|member| member.id == package.id)
+            .ok_or("native.selectionChanged")?
+            .sha256;
         if !assets::sha256(&preview.bytes).eq_ignore_ascii_case(digest) {
             return Err("native.selectionChanged".into());
         }
         let runtime = self.compatible_runtime()?;
-        runtime.features.require(required)?;
+        runtime.features.require(&required)?;
+        if set.theme.is_some() != required.iter().any(|cap| cap == "ui.theme") {
+            return Err("native.selectionChanged".into());
+        }
         let pins = &runtime.pins;
         self.record_runtime(Some(&package), pins, runtime.revision);
         self.advance_generation()?;
+        // Prepare the entire selection before asking a working session to stop.
+        progress(Step::Preparing);
+        let prepared = launch::Prepared::new(&self.root, &preview.bytes, &runtime, &set)
+            .map_err(|_| "native.startFailed")?;
+        self.failure = None;
         let was_running = if at_sign_in {
             // Even if Brave opened during consent, sign-in has no Stop or close authority.
             self.allow_mutation()?;
@@ -478,24 +518,14 @@ impl RegularRuntime {
             self.stop_cleanly(progress)?;
             restart::close(Some(pins), progress)?
         };
-        progress(Step::Preparing);
-        // Stage immediately before launch, not while waiting for the old
-        // browser to exit. If preparation fails, reopen stock only if no
-        // uncertain native session exists.
-        let result = match launch::Prepared::new(&self.root, &preview.bytes, &runtime) {
-            Ok(prepared) => {
-                // Refuse a browser opened during staging before arming recovery.
-                restart::require_idle(at_sign_in)?;
-                progress(Step::Launching);
-                prepared.spawn(
-                    &self.root,
-                    package.clone(),
-                    digest,
-                    preview.max_stack_members,
-                )
-            }
-            Err(error) => Err(error),
-        };
+        restart::require_idle(at_sign_in)?;
+        progress(Step::Launching);
+        let result = prepared.spawn(
+            &self.root,
+            package.clone(),
+            digest,
+            preview.max_stack_members,
+        );
         match result {
             Ok(session) => {
                 self.session = Some(session);

@@ -8,7 +8,10 @@ enum Operation {
     Disable,
     Recover,
 }
-use super::{Package, Progress, RegularRuntime, RegularStatus, Step};
+use super::{
+    plan::{self, ApprovedSet, Member},
+    Activation, Package, Progress, RegularRuntime, RegularStatus, Step,
+};
 use crate::{
     lock_regular_owner,
     prompt::{self, Fact, Prompt, Tags, Tone},
@@ -81,7 +84,45 @@ fn snapshot(s: &State<'_, Store>) -> Res<RegularStatus> {
     Ok(runtime.status())
 }
 
+#[tauri::command]
+pub(crate) async fn plan_regular_previews(
+    app: tauri::AppHandle,
+    requested: Vec<Member>,
+    revision: u64,
+    expected: ExpectedSession,
+) -> Res<plan::Review> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<Store>();
+        let guard = lock_regular_owner(&store)?;
+        let manager = guard.as_ref().map_err(|_| "native.selectionChanged")?;
+        let mut runtime = store.regular.lock().map_err(|_| "native.recovery")?;
+        runtime.observe_installation()?;
+        let status = runtime.status();
+        check_session(Some(&expected), &status)?;
+        plan::review(manager, &requested, revision, &status)
+    })
+    .await
+    .map_err(|_| "native.runtimeUnavailable")?
+}
+
+fn current_set(status: &RegularStatus) -> Option<String> {
+    if status.members.is_empty() {
+        status.id.clone()
+    } else {
+        Some(
+            status
+                .members
+                .iter()
+                .map(|member| member.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    }
+}
+
 struct Selection {
+    set: ApprovedSet,
+    max_stack_members: u16,
     previous: Option<String>,
     version: String,
     capabilities: Vec<String>,
@@ -94,6 +135,7 @@ fn selection(
     s: &State<'_, Store>,
     id: &str,
     digest: &str,
+    companions: Vec<Member>,
     revision: u64,
     expected: Option<&ExpectedSession>,
 ) -> Res<Selection> {
@@ -102,22 +144,36 @@ fn selection(
     let mut runtime = s.regular.lock().map_err(|_| "native.recovery")?;
     runtime.observe_installation()?;
     runtime.preflight()?;
-    manager
+    let layout = manager
         .read_exact_tab_preview_with_options(id, digest, revision)
         .map_err(|_| "native.selectionChanged")?;
     let preview = manager
         .inspect_preview(id)
         .map_err(|_| "native.selectionChanged")?;
-    let capabilities = preview.capabilities().to_vec();
-    runtime.check_capabilities(&capabilities)?;
+    let mut capabilities = preview.capabilities().to_vec();
+    let mut requested = companions;
+    if requested.len() > 2 || (!requested.is_empty() && expected.is_none()) {
+        return Err("native.selectionChanged".into());
+    }
+    requested.push(Member {
+        id: id.into(),
+        sha256: digest.into(),
+    });
     let status = runtime.status();
     check_session(expected, &status)?;
+    let set = plan::review(manager, &requested, revision, &status)?.approved(id)?;
+    if set.theme.is_some() {
+        capabilities.push("ui.theme".into());
+    }
+    runtime.check_capabilities(&capabilities)?;
     let degraded = status.group_border == Some(false)
         && capabilities
             .iter()
             .any(|capability| capability == "ui.tab-groups");
     Ok(Selection {
-        previous: status.id,
+        previous: current_set(&status),
+        set,
+        max_stack_members: layout.max_stack_members,
         version: preview.version().to_string(),
         capabilities,
         generation: status.generation,
@@ -218,6 +274,16 @@ fn consent(id: &str, sha256: &str, selection: &Selection) -> Prompt {
             items: selection.capabilities.clone(),
         }),
     };
+    for member in selection.set.members.iter().skip(1) {
+        prompt.facts.push(Fact {
+            label: "common.package",
+            value: member.id.clone(),
+        });
+        prompt.facts.push(Fact {
+            label: "prompt.sha256",
+            value: member.sha256.clone(),
+        });
+    }
     if let Some(previous) = selection
         .previous
         .as_ref()
@@ -272,6 +338,8 @@ fn recovery() -> Prompt {
     }
 }
 
+// Preserve the existing single-layout IPC shape for older clients.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn enable_regular_preview(
     webview: tauri::Webview,
@@ -281,6 +349,7 @@ pub(crate) async fn enable_regular_preview(
     expected: Option<ExpectedSession>,
     on_progress: Option<JavaScriptChannelId>,
     at_sign_in: Option<bool>,
+    companions: Option<Vec<Member>>,
 ) -> Res<RegularStatus> {
     let app = webview.app_handle().clone();
     let on_progress = on_progress.map(|id| id.channel_on(webview));
@@ -295,6 +364,7 @@ pub(crate) async fn enable_regular_preview(
             &check_app.state::<Store>(),
             &check_id,
             &check_digest,
+            companions.unwrap_or_default(),
             revision,
             expected.as_ref(),
         )
@@ -317,14 +387,27 @@ pub(crate) async fn enable_regular_preview(
             let preview = manager
                 .read_exact_tab_preview_with_options(&id, &sha256, revision)
                 .map_err(|_| "native.selectionChanged")?;
+            let status = runtime.status();
+            let set =
+                plan::review(manager, &selected.set.members, revision, &status)?.approved(&id)?;
+            if set != selected.set
+                || status.generation != selected.generation
+                || status.installed_build.as_ref() != Some(&selected.brave_build)
+                || preview.max_stack_members != selected.max_stack_members
+            {
+                return Err("native.selectionChanged".into());
+            }
             runtime.start(
-                Package {
-                    id,
-                    version: selected.version,
+                Activation {
+                    generation: selected.generation,
+                    package: Package {
+                        id,
+                        version: selected.version,
+                    },
+                    set,
+                    preview,
+                    required: selected.capabilities,
                 },
-                &sha256,
-                preview,
-                &selected.capabilities,
                 at_sign_in,
                 progress,
             )
@@ -348,9 +431,15 @@ pub(crate) async fn disable_regular_preview(
         return Ok(status);
     };
     let restart_allowed = status.compatibility == "compatible";
-    let approved = prompt::confirm(&app, &disable(&id, restart_allowed))
-        .await
-        .map_err(|_| "native.startFailed")?;
+    let approved = prompt::confirm(
+        &app,
+        &disable(
+            &current_set(&status).unwrap_or_else(|| id.clone()),
+            restart_allowed,
+        ),
+    )
+    .await
+    .map_err(|_| "native.startFailed")?;
     if !approved {
         return snapshot(&s).map(RegularStatus::declined);
     }
@@ -415,6 +504,8 @@ mod tests {
     fn fixture(capabilities: Vec<String>, degraded: bool) -> Selection {
         Selection {
             previous: None,
+            set: ApprovedSet::default(),
+            max_stack_members: 0,
             version: "1.2.3".into(),
             capabilities,
             generation: 1,
@@ -461,6 +552,29 @@ mod tests {
         expected.id = Some("org.example.two".to_owned());
         assert!(check_session(Some(&expected), &status).is_err());
         assert_eq!(check_session(None, &status), Ok(()));
+    }
+
+    #[test]
+    fn consent_binds_every_companion_digest() {
+        let mut selected = fixture(vec!["ui.theme".into()], false);
+        selected.set.members = ["layout", "surface", "accent"]
+            .map(|id| Member {
+                id: id.into(),
+                sha256: format!("digest-{id}"),
+            })
+            .to_vec();
+        let prompt = consent("layout", "digest-layout", &selected);
+        for member in &selected.set.members {
+            assert!(prompt
+                .facts
+                .iter()
+                .any(|f| f.label == "common.package" && f.value == member.id));
+            assert!(prompt
+                .facts
+                .iter()
+                .any(|f| f.label == "prompt.sha256" && f.value == member.sha256));
+        }
+        prompt::assert_keys_in_catalogs(&prompt);
     }
 
     #[test]

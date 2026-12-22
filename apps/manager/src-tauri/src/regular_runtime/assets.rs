@@ -100,13 +100,16 @@ pub(super) fn embedded() -> io::Result<Runtime> {
     let embedded = EMBEDDED
         .as_ref()
         .ok_or_else(|| io::Error::other("runtime unavailable"))?;
-    let runtime = Runtime {
+    let mut runtime = Runtime {
         pins: parse_pins(embedded.manifest)?,
         revision: embedded.revision,
         features: Features::legacy(Trust::Embedded),
         files: embedded_files(embedded).map(Cow::Borrowed),
     };
     runtime.verify()?;
+    runtime
+        .features
+        .qualify_stack_palette(embedded.revision, &sha256(embedded.manifest));
     Ok(runtime)
 }
 
