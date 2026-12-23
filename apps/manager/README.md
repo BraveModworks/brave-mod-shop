@@ -93,19 +93,19 @@ webview. Do not package or distribute this feature in production.
 - `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings`.
 - `cargo test --manifest-path src-tauri/Cargo.toml --locked`.
 
-## Applying several mods in the Windows beta
+## Applying several mods in the Windows manager
 
 In **Installed**, select one supported tab layout. Add one static theme or up to two
 [shared theme parts](../../sdk/docs/declarative-sdk.md#share-a-static-theme).
 A single part supplies its fallback palette. With both parts, the surface colors
 the drop target and the accent colors its frame and supported stack outlines.
-The beta leaves other browser surfaces alone. The Windows beta enables this
+Other browser surfaces keep their existing colors. The manager enables this
 combination on Brave Release 159.1.101.68 with the included runtime revision 1
 and on 159.1.101.67 with downloadable revision 3. Other builds need separate
 qualification before they can use stack colors.
 
 To try both parts, import the optional [Midnight Surface](examples/midnight)
-and [Marigold Accent](examples/marigold) developer bundles from the beta release
+and [Marigold Accent](examples/marigold) developer bundles from [Beta 4](https://github.com/BraveModworks/brave-mod-shop/releases/tag/v0.3.0-beta.4)
 before starting a session. Select both alongside a supported tab layout. A stack
 drop target uses a deep blue fill and gold frame. Removing either part restores
 the other package's full palette.
@@ -207,7 +207,7 @@ Add or edit the corresponding key in all four files under src/lib/locales. Run n
 
 ## Manager release versioning and updates
 
-Manager releases use Semantic Versioning (`MAJOR.MINOR.PATCH`): breaking changes increment major, compatible features increment minor, and compatible fixes increment patch. While the manager is pre-1.0, minor releases may also introduce explicitly documented breaking changes. Previews add a channel suffix and sequence, for example `0.2.0-sdk-preview.1`; tags use the `v` prefix. The Cargo and npm base version and base Tauri configuration must agree. The SDK native preview overlay must use that base plus the preview suffix. Release tags use the full preview version.
+Manager releases use Semantic Versioning (`MAJOR.MINOR.PATCH`): breaking changes increment major, compatible features increment minor, and compatible fixes increment patch. While the manager is pre-1.0, minor releases may also introduce explicitly documented breaking changes. Previews add a channel suffix and sequence, for example `0.2.0-sdk-preview.1`; tags use the `v` prefix. The Cargo and npm base version and base Tauri configuration must agree. The SDK native preview overlay must use that base plus the preview suffix. Release tags use the full version, including any preview suffix.
 
 The native preview and Beta channels check for an exact runtime when Brave Release changes. **Updates** shows compatibility, verification source and any missing group outlines. A staged update can be applied with a confirmed restart or selected on the next activation in **Installed**. If the installed build has no verified runtime, **Stop mod** restores stock behavior without requesting browser closure.
 
@@ -215,7 +215,9 @@ Use the switches in **Installed** to stage a layout change. The pending bar list
 
 The opt-in SDK native development preview asks before restarting Brave to enable, disable, or switch compatible imported policies. It requests normal window closure and waits for browser/runtime processes, without forcing a shutdown or changing profile files. Save work before confirming. The recovery banner offers the same bounded restart flow; real restoration failures stay fail-closed. See [Regular-profile SDK development candidate](../../docs/regular-profile-preview.md) for limitations and the manual fallback.
 
-The Windows Beta and SDK native preview check the official Shop GitHub releases when the manager opens after setup. To check manually, go to **Updates > Check for updates** or **Settings > About**. The Beta accepts newer numbered Betas and stable releases. The SDK native preview accepts only its own preview channel.
+The Windows manager and SDK native preview check the official Shop GitHub releases when the manager opens after setup. To check manually, go to **Updates > Check for updates** or **Settings > About**. Stable installations accept only newer stable releases. Beta installations can upgrade to newer numbered Betas and stable releases. The SDK native preview accepts only its own preview channel.
+
+For a stable Windows release, use `scripts/package-windows.ps1 -Stable` with `-RuntimeAssets` and `-RuntimeManifestSha256`. The `tauri.stable.json` overlay keeps the Beta application identity and uses the base Tauri version. Publish `BraveModworks-setup.exe` on a non-prerelease GitHub release tagged `v<version>`. Verify the downloaded installer against the published size and SHA-256 digest. The [latest Windows installer](https://github.com/BraveModworks/brave-mod-shop/releases/latest/download/BraveModworks-setup.exe) follows the stable release.
 
 For a Windows Beta, run `scripts/package-windows.ps1 -Beta` with the reviewed runtime assets and manifest hash. The default output is `setup/<version>/BraveModworks-setup.exe` under the target release directory. Publish it under that exact filename on a GitHub prerelease tagged `v<version>` matching `src-tauri/tauri.beta.json`. Check the uploaded asset size and GitHub SHA-256 digest. Versioned filenames, draft releases and installers over 96 MiB are ineligible.
 

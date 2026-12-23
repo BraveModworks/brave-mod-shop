@@ -81,10 +81,9 @@
     </div>
   {/if}
   {#if desktop && app.reviewingRestart && !app.progress}
-    <div role="status" class="flex shrink-0 items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
-      <p class="flex-1">{tr('restart.review')}</p>
-    </div>
-  {:else if desktop && app.regular.phase === 'recovery'}
+    <div role="status" class="sr-only">{tr('restart.review')}</div>
+  {/if}
+  {#if desktop && app.regular.phase === 'recovery'}
     <div role="alert" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-warn/40 bg-warn-soft px-4 py-2.5 text-[13px]">
       <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />
       <p class="flex-1">{tr(app.regular.failure ?? 'native.recovery')}</p>

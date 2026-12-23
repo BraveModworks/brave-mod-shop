@@ -15,7 +15,6 @@
   import symbol from '../../assets/symbol-256.png';
 
   const desktop = inTauri();
-  const DEFAULT_VERSION = '0.3.0-beta.4';
   const win = () => (desktop ? getCurrentWindow() : null);
   const MODES = $derived([
     ['installCompatible', tr('settings.installCompatible'), tr('settings.updateModeHint')],
@@ -88,7 +87,7 @@
           <Select.Trigger aria-labelledby="setup-lang-label" class="h-auto min-h-8 whitespace-normal text-left">{LANGUAGE_NAMES[app.prefs.lang as keyof typeof LANGUAGE_NAMES] ?? LANGUAGE_NAMES['en-US']}</Select.Trigger>
           <Select.Content>{#each Object.entries(LANGUAGE_NAMES) as [v, name] (v)}<Select.Item value={v} label={name} />{/each}</Select.Content>
         </Select.Root>
-        <p class="mono px-2.5 text-[11.5px] text-text-3">{tr('setup.versionPlatform', { version: desktopUpdate.status?.current ?? DEFAULT_VERSION })}</p>
+        <p class="mono px-2.5 text-[11.5px] text-text-3">{tr('setup.versionPlatform', { version: desktopUpdate.current })}</p>
       </div>
     </nav>
 

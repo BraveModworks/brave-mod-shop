@@ -5,7 +5,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 pub(super) const SDK_PREVIEW_ASSET: &str = "BraveModworks-SDK-Native-Development-Preview-setup.exe";
-pub(super) const BETA_ASSET: &str = "BraveModworks-setup.exe";
+pub(super) const MANAGER_ASSET: &str = "BraveModworks-setup.exe";
 pub(super) const MAX_INSTALLER: usize = 96 * 1024 * 1024;
 pub(super) const RELEASES: &str =
     "https://api.github.com/repos/BraveModworks/brave-mod-shop/releases?per_page=100";
@@ -20,7 +20,7 @@ impl Channel {
     pub(super) fn asset(self) -> &'static str {
         match self {
             Self::SdkPreview => SDK_PREVIEW_ASSET,
-            Self::BetaOrStable => BETA_ASSET,
+            Self::BetaOrStable => MANAGER_ASSET,
         }
     }
 
@@ -146,6 +146,10 @@ fn expected_url(version: &str, asset: &str) -> String {
 
 fn candidate(channel: Channel, release: &Release, current: &Version) -> Option<Version> {
     let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
+    // Once a manager reaches stable, never move it back onto a prerelease.
+    if current.pre.is_empty() && !version.pre.is_empty() {
+        return None;
+    }
     (channel.accepts_release(release, &version) && version > *current).then_some(version)
 }
 
@@ -258,11 +262,11 @@ mod tests {
         let current = v("0.3.0-beta.1");
         let releases = [
             release("0.9.0-sdk-preview.1"),
-            release_with("0.3.0-beta.2", BETA_ASSET, true),
-            release_with("0.3.0", BETA_ASSET, false),
-            release_with("0.4.0-beta.1", BETA_ASSET, false),
-            release_with("0.4.0", BETA_ASSET, true),
-            release_with("0.2.9", BETA_ASSET, false),
+            release_with("0.3.0-beta.2", MANAGER_ASSET, true),
+            release_with("0.3.0", MANAGER_ASSET, false),
+            release_with("0.4.0-beta.1", MANAGER_ASSET, false),
+            release_with("0.4.0", MANAGER_ASSET, true),
+            release_with("0.2.9", MANAGER_ASSET, false),
         ];
         assert_eq!(
             select_for(Channel::BetaOrStable, &current, &releases)
@@ -271,15 +275,32 @@ mod tests {
                 .version,
             "0.3.0"
         );
-        let beta_only = [release_with("0.3.0-beta.2", BETA_ASSET, true)];
+        let beta_only = [release_with("0.3.0-beta.2", MANAGER_ASSET, true)];
         let selected = select_for(Channel::BetaOrStable, &current, &beta_only)
             .unwrap()
             .unwrap();
         assert_eq!(selected.version, "0.3.0-beta.2");
-        assert_eq!(selected.asset_name(), BETA_ASSET);
+        assert_eq!(selected.asset_name(), MANAGER_ASSET);
         assert!(select_for(Channel::BetaOrStable, &v("0.3.0"), &beta_only)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn stable_skips_future_betas_and_accepts_stable_patches() {
+        let releases = [
+            release_with("0.4.0-beta.1", MANAGER_ASSET, true),
+            release_with("0.3.1", MANAGER_ASSET, false),
+        ];
+        let current = v("0.3.0");
+        assert!(select_for(Channel::BetaOrStable, &current, &releases[..1])
+            .unwrap()
+            .is_none());
+        let next = select_for(Channel::BetaOrStable, &current, &releases)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.version, "0.3.1");
+        assert_eq!(next.asset_name(), "BraveModworks-setup.exe");
     }
 
     #[test]

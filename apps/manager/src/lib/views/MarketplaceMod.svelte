@@ -131,7 +131,7 @@
       <p role="status" class="rounded-lg border border-warn/40 bg-warn-soft px-4 py-3 text-[13px]">{tr('marketplace.stopBeforeInstall')}</p>
     {/if}
     <div class="rounded-lg border border-line bg-sunken/70 p-4">
-      <p class="font-medium">{tr(downloadsAdvertised ? 'marketplace.betaChannel' : 'marketplace.readOnly')}</p>
+      <p class="font-medium">{tr(downloadsAdvertised ? 'marketplace.managerName' : 'marketplace.readOnly')}</p>
       <p class="mt-1 text-text-2">{tr(downloadsAdvertised ? 'marketplace.installHelp' : 'marketplace.trustNotice')}</p>
     </div>
     <section aria-label={tr('mod.details')} class="rounded-lg border border-line bg-raised p-4">

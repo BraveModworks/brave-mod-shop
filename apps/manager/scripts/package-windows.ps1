@@ -11,7 +11,7 @@
 param(
     # Optional Tauri configuration overlay, for example the preview identity.
     [string]$Config,
-    # Defaults to <target>/x86_64-pc-windows-msvc/release/setup, with a version folder for Beta.
+    # Defaults to <target>/x86_64-pc-windows-msvc/release/setup, with a version folder for Beta and Stable.
     [string]$OutDir,
     # Package an executable an earlier build produced instead of building again.
     [switch]$NoBuild,
@@ -19,6 +19,8 @@ param(
     [switch]$SdkNativePreview,
     # Public Beta build of the BraveModworks desktop app.
     [switch]$Beta,
+    # Stable GitHub release of the BraveModworks desktop app.
+    [switch]$Stable,
     # Trusted build inputs, reviewed independently before packaging.
     [string]$RuntimeAssets,
     [string]$RuntimeManifestSha256,
@@ -79,20 +81,23 @@ function Confirm-RuntimeAssets([string]$Root, [string]$ManifestPin) {
 
 $nativeConfig = Join-Path $app 'src-tauri/tauri.sdk-native-preview.json'
 $betaConfig = Join-Path $app 'src-tauri/tauri.beta.json'
-if ($SdkNativePreview -and $Beta) { throw 'Choose either -SdkNativePreview or -Beta, not both.' }
-$withRuntime = [bool]($SdkNativePreview -or $Beta)
+$stableConfig = Join-Path $app 'src-tauri/tauri.stable.json'
+if ($Beta -and $Stable) { throw 'Choose either -Beta or -Stable, not both.' }
+$manager = [bool]($Beta -or $Stable)
+if ($SdkNativePreview -and $manager) { throw 'Choose SDK native preview or the manager, not both.' }
+$withRuntime = [bool]($SdkNativePreview -or $manager)
 if ($SdkNativePreview) {
     if ($Config -or $NoBuild) { throw 'SDK native preview requires its dedicated configuration and a fresh build.' }
     if (!$RuntimeAssets -or !$RuntimeManifestSha256) { throw 'SDK native preview requires reviewed runtime assets and the manifest SHA-256.' }
     $RuntimeAssets = Confirm-RuntimeAssets $RuntimeAssets $RuntimeManifestSha256
     $Config = $nativeConfig
-} elseif ($Beta) {
-    if ($Config -or $NoBuild) { throw 'Beta packaging requires its dedicated configuration and a fresh build.' }
-    if (!$RuntimeAssets -or !$RuntimeManifestSha256) { throw 'Beta packaging requires reviewed runtime assets and the manifest SHA-256.' }
+} elseif ($manager) {
+    if ($Config -or $NoBuild) { throw 'Manager packaging requires its dedicated configuration and a fresh build.' }
+    if (!$RuntimeAssets -or !$RuntimeManifestSha256) { throw 'Manager packaging requires reviewed runtime assets and the manifest SHA-256.' }
     $RuntimeAssets = Confirm-RuntimeAssets $RuntimeAssets $RuntimeManifestSha256
-    $Config = $betaConfig
+    $Config = if ($Stable) { $stableConfig } else { $betaConfig }
 } elseif ($RuntimeAssets -or $RuntimeManifestSha256) {
-    throw 'Runtime assets require explicit SDK native preview or Beta opt-in.'
+    throw 'Runtime assets require explicit SDK native preview, Beta or Stable opt-in.'
 }
 $base = Read-Json (Join-Path $app 'src-tauri/tauri.conf.json')
 $overlay = if ($Config) { Read-Json (Resolve-Path -LiteralPath $Config).Path } else { [pscustomobject]@{} }
@@ -119,16 +124,16 @@ foreach ($key in @('productName', 'identifier', 'mainBinaryName')) {
         if (!$value -or $value -eq $standard -or $value -eq $ordinaryPreview.$key) {
             throw "SDK native preview needs a distinct $key."
         }
-    } elseif ($Beta) {
-        if ($value -ne $betaIdentity.$key) {
-            throw "Beta packaging needs $key from tauri.beta.json."
+    } elseif ($manager) {
+        if ($value -cne $betaIdentity.$key) {
+            throw "The manager must retain the $key used for Beta upgrades."
         }
     } else {
         if ($value -eq $nativeIdentity.$key) {
             throw 'SDK native preview identity requires explicit opt-in.'
         }
         if ($key -ne 'identifier' -and $value -eq $betaIdentity.$key) {
-            throw 'Beta identity requires explicit -Beta opt-in.'
+            throw 'Manager identity requires explicit -Beta or -Stable opt-in.'
         }
     }
 }
@@ -138,12 +143,16 @@ if ($Config) { $arguments += @('--config', (Resolve-Path -LiteralPath $Config).P
 if ($withRuntime) { $arguments += @('--features', 'regular-profile-dev') }
 $arguments += @('--', '--locked')
 
-# The Beta updater requires a fixed GitHub asset name. Keep the version in the
+# The manager updater requires a fixed GitHub asset name. Keep the version in the
 # default output directory so successive builds do not replace older releases.
 $setupName = "${product}_${version}_x64-setup.exe"
-if ($Beta) {
+if ($manager) {
     $number = '(?:0|[1-9][0-9]*)'
-    if ($version -cnotmatch "^$number\.$number\.$number-beta\.$number\z") {
+    $core = "$number\.$number\.$number"
+    if ($Stable -and $version -cnotmatch "^$core\z") {
+        throw 'Stable packaging requires a MAJOR.MINOR.PATCH version.'
+    }
+    if ($Beta -and $version -cnotmatch "^$core-beta\.$number\z") {
         throw 'Beta packaging requires a numbered MAJOR.MINOR.PATCH-beta.N version.'
     }
     $setupName = 'BraveModworks-setup.exe'
@@ -188,15 +197,15 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 $release = Join-Path $target "$triple/release"
 $exe = Join-Path $release "$binary.exe"
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "The built manager is missing: $exe" }
-if ($Beta) {
+if ($manager) {
     $size = (Get-Item -LiteralPath $exe).Length
     if ($size -lt 2 -or $size -gt 96MB) {
-        throw 'The Beta installer must be between 2 bytes and 96 MiB for the GitHub updater.'
+        throw 'The manager installer must be between 2 bytes and 96 MiB for the GitHub updater.'
     }
 }
 if (!$OutDir) {
     $OutDir = Join-Path $release 'setup'
-    if ($Beta) { $OutDir = Join-Path $OutDir $version }
+    if ($manager) { $OutDir = Join-Path $OutDir $version }
 }
 $null = New-Item -ItemType Directory -Force -Path $OutDir
 # The "-setup" suffix is what switches the binary into setup mode.

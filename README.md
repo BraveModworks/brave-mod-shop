@@ -10,7 +10,6 @@
 
 <p align="center">
   <a href="https://github.com/BraveModworks/brave-mod-shop/actions/workflows/quality.yml"><img alt="Portable quality gates on main" src="https://github.com/BraveModworks/brave-mod-shop/actions/workflows/quality.yml/badge.svg?branch=main&amp;event=push"></a>
-  <a href="docs/roadmap.md"><img alt="Status: developer alpha" src="docs/assets/bravemodworks/badge-alpha.svg"></a>
   <a href="docs/compatibility.md"><img alt="Target platform: Windows x64" src="docs/assets/bravemodworks/badge-windows.svg"></a>
   <a href="LICENSING.md"><img alt="Core license: Apache-2.0" src="docs/assets/bravemodworks/badge-licensing.svg"></a>
 </p>
@@ -23,17 +22,17 @@
 </p>
 
 > [!IMPORTANT]
-> **Developer preview.** The [marketplace](https://bravemodworks.rrmtools.uk/) is a read-only catalogue preview. The local manager and SDK support developer bundles and synthetic testing. The Windows preview installer is for qualification. Marketplace installation, native activation and daily-profile support remain pending. Use an isolated Brave profile for experimental browser builds.
+> **Windows x64 manager** — [Download the latest stable installer](https://github.com/BraveModworks/brave-mod-shop/releases/latest/download/BraveModworks-setup.exe) or [review the release notes and checksums](https://github.com/BraveModworks/brave-mod-shop/releases/latest). The installer is unsigned. Native browser changes are experimental and require a compatible Brave Release build. Save work before restarting Brave.
 
 ## <img src="docs/assets/bravemodworks/app-icon.png" width="24" alt=""> What we're building
 
-- **A desktop Mod Shop** with read-only marketplace discovery, local unsigned previews and a Developer Studio. Trusted installation, updates, conflicts and rollback remain separate release gates.
+- **A desktop Mod Shop** with marketplace discovery, local unsigned previews and a Developer Studio. Open a listing anywhere on its card. Review compatible mods and resolve conflicts in **Installed** before one restart.
 - **An SDK for independent authors** to create, validate, test and pack six declarative templates: tabs, toolbar, theme, commands, sidebar and file chooser. All six accept grouped preview settings with twelve control types; settings do not apply native browser policy or grant browser access. Authors can host mods in their own repositories.
 - **A build-matched native bridge** for narrow, host-controlled UI operations. The design keeps official Brave and its updater intact, never asks users to disable browser protections, and falls back to stock when a build is not supported. Arbitrary third-party DLLs are not the community mod model.
 
 ## Downloads
 
-The [shop releases](https://github.com/BraveModworks/brave-mod-shop/releases) publish Windows manager installers, release notes, notices and checksums. See the [manager changelog](apps/manager/CHANGELOG.md). Mods are released independently in their authors' repositories, for example [Stack Tabs](https://github.com/Beelzebub2/stack-tabs/releases). The shop owns its manager source, runtime and releases; installers do not bundle mods. Read each development preview's compatibility and qualification limitations before use.
+The [shop releases](https://github.com/BraveModworks/brave-mod-shop/releases) publish Windows manager installers, release notes, notices and checksums. See the [manager changelog](apps/manager/CHANGELOG.md). Authors release mods separately. The installer contains the manager and its runtime. Check the release notes for supported builds and recovery steps.
 
 ## Try the SDK
 

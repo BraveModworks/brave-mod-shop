@@ -1013,7 +1013,7 @@
   "marketplace.runtimeCurrent": "Revisão ativa do runtime: {revision}.",
   "marketplace.runtimeNotActive": "Não existe nenhuma sessão nativa ativa neste momento. As atualizações são transferidas automaticamente quando necessário.",
   "marketplace.runtimeChecked": "Verificação do runtime concluída.",
-  "marketplace.betaChannel": "BraveModworks Beta",
+  "marketplace.managerName": "BraveModworks",
   "settings.betaAbout": "BraveModworks {version}",
   "setup.betaNotice": "Instala mods revistos em Descobrir. Confirma um reinício para aplicar um esquema de separadores compatível e cores opcionais das pilhas no Brave Release.",
   "setup.versionPlatform": "{version} · Windows x64",

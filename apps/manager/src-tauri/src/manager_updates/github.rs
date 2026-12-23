@@ -13,8 +13,8 @@ use tauri::{AppHandle, State};
 mod setup;
 
 const IDENTIFIER: &str = "community.bravemodworks.sdk-native-preview";
-const BETA_IDENTIFIER: &str = "community.bravemodworks.manager";
-const BETA_PRODUCT_NAME: &str = "BraveModworks";
+const MANAGER_IDENTIFIER: &str = "community.bravemodworks.manager";
+const MANAGER_PRODUCT_NAME: &str = "BraveModworks";
 const MAX_METADATA: usize = 4 * 1024 * 1024;
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
@@ -30,8 +30,8 @@ pub(super) fn channel(app: &AppHandle) -> Option<Channel> {
     let version = &app.package_info().version;
     if config.identifier == IDENTIFIER && Channel::SdkPreview.allows_version(version) {
         Some(Channel::SdkPreview)
-    } else if config.identifier == BETA_IDENTIFIER
-        && config.product_name.as_deref() == Some(BETA_PRODUCT_NAME)
+    } else if config.identifier == MANAGER_IDENTIFIER
+        && config.product_name.as_deref() == Some(MANAGER_PRODUCT_NAME)
         && Channel::BetaOrStable.allows_version(version)
     {
         Some(Channel::BetaOrStable)

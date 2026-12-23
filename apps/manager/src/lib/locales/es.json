@@ -1013,7 +1013,7 @@
   "marketplace.runtimeCurrent": "Revisión activa del entorno: {revision}.",
   "marketplace.runtimeNotActive": "No hay ninguna sesión nativa activa ahora mismo. Las actualizaciones se descargan automáticamente cuando hacen falta.",
   "marketplace.runtimeChecked": "Comprobación del entorno completada.",
-  "marketplace.betaChannel": "BraveModworks Beta",
+  "marketplace.managerName": "BraveModworks",
   "settings.betaAbout": "BraveModworks {version}",
   "setup.betaNotice": "Instala mods revisados desde Descubrir. Confirma un reinicio para aplicar una disposición de pestañas compatible y colores opcionales de las pilas en Brave Release.",
   "setup.versionPlatform": "{version} · Windows x64",

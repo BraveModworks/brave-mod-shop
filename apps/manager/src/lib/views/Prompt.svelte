@@ -30,12 +30,6 @@
     void answerPrompt(accepted);
   }
 
-  // A click on the dimmed manager doesn't dismiss the prompt; the card nudges instead.
-  function onBackdrop(e: PointerEvent) {
-    if (!card || card.contains(e.target as Node) || root.classList.contains('reduce-motion')) return;
-    card.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.018)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'cubic-bezier(.2, 0, 0, 1)' });
-  }
-
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -65,10 +59,12 @@
 <svelte:window onkeydown={onKey} />
 
 <div
-  class="backdrop fixed inset-0 grid place-items-center overflow-auto p-6"
+  class="dialog-dim fixed inset-0 grid place-items-center overflow-auto p-6"
   class:rounded-[8px]={rounded}
   role="presentation"
-  onpointerdown={onBackdrop}
+  onpointerdown={(event) => {
+    if (event.target === event.currentTarget) event.preventDefault();
+  }}
 >
   <div
     bind:this={card}
@@ -77,7 +73,7 @@
     aria-modal="true"
     aria-labelledby="prompt-title"
     aria-describedby="prompt-body"
-    class="card flex w-full max-w-[540px] flex-col overflow-hidden rounded-xl border border-line-2 bg-raised text-text shadow-pop"
+    class="flex w-full max-w-[540px] flex-col overflow-hidden rounded-xl border border-line-2 bg-raised text-text shadow-pop"
   >
     <div class="max-h-[calc(100dvh-9rem)] overflow-y-auto pb-5">
       <div class="flex gap-4 px-6 pt-6">
@@ -124,16 +120,6 @@
 </div>
 
 <style>
-  /* The prompt window is transparent; only the dim layer and the card are drawn. */
+  /* The native window is transparent behind the dim layer. */
   :global(html.prompt-window), :global(html.prompt-window body) { background: transparent; overflow: hidden; }
-
-  .backdrop {
-    background: rgb(8 10 12 / 0.55);
-    animation: dim var(--dur-fast) var(--ease-out) both;
-  }
-  :global(html.light) .backdrop { background: rgb(31 35 41 / 0.32); }
-  .card { animation: rise var(--dur-base) var(--ease-emph) both; }
-
-  @keyframes dim { from { opacity: 0; } }
-  @keyframes rise { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
 </style>
