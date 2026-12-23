@@ -63,7 +63,23 @@ try {
     Assert-True (($validatedBeta.Arguments -join ' ') -like '*--features regular-profile-dev -- --locked') 'Beta feature missing.'
     Assert-Refused { & $package -Beta -ValidateOnly } 'requires reviewed runtime assets'
     Assert-Refused { & $package -SdkNativePreview -Beta -RuntimeAssets $root -RuntimeManifestSha256 $pin -ValidateOnly } 'not both'
-    Assert-Refused { & $package -Config (Join-Path $app 'src-tauri/tauri.beta.json') -ValidateOnly } 'explicit -Beta opt-in'
+    Assert-Refused { & $package -Config (Join-Path $app 'src-tauri/tauri.beta.json') -ValidateOnly } 'explicit -Beta or -Stable opt-in'
+
+    $stable = @{ Stable = $true; RuntimeAssets = $root; RuntimeManifestSha256 = $pin; ValidateOnly = $true }
+    $public = & $package @stable
+    foreach ($key in 'ProductName', 'Identifier', 'MainBinaryName', 'SetupFileName', 'RuntimeManifestSha256') {
+        Assert-True ($public.$key -ceq $validatedBeta.$key) "Stable $key must match the Beta upgrade path."
+    }
+    $packageVersion = (Get-Content (Join-Path $app 'package.json') -Raw | ConvertFrom-Json).version
+    Assert-True ($public.Version -ceq $packageVersion) 'Stable version differs from the UI.'
+    Assert-True ($validated.Version.StartsWith("$packageVersion-sdk-preview.")) 'SDK preview version differs from the base.'
+    Assert-True ($public.Version -cmatch '^\d+\.\d+\.\d+$') 'Stable version incorrect.'
+    Assert-True (($public.Arguments -join ' ') -like '*tauri.stable.json --features regular-profile-dev -- --locked') 'Stable build arguments incorrect.'
+    Assert-Refused { & $package -Stable -ValidateOnly } 'requires reviewed runtime assets'
+    Assert-Refused { & $package @stable -NoBuild } 'requires its dedicated configuration'
+    Assert-Refused { & $package @stable -Beta } 'not both'
+    Assert-Refused { & $package @stable -SdkNativePreview } 'not both'
+    Assert-Refused { & $package -Config (Join-Path $app 'src-tauri/tauri.stable.json') -ValidateOnly } 'explicit -Beta or -Stable opt-in'
 
     Assert-Refused { & $package -SdkNativePreview -ValidateOnly } 'requires reviewed runtime assets'
     Assert-Refused { & $package -RuntimeAssets $root -ValidateOnly } 'require explicit'

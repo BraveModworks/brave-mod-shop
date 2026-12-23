@@ -1013,7 +1013,7 @@
   "marketplace.runtimeCurrent": "Active runtime revision {revision}.",
   "marketplace.runtimeNotActive": "No native runtime session is active right now. Updates download automatically when needed.",
   "marketplace.runtimeChecked": "Runtime check completed.",
-  "marketplace.betaChannel": "BraveModworks Beta",
+  "marketplace.managerName": "BraveModworks",
   "settings.betaAbout": "BraveModworks {version}",
   "setup.betaNotice": "Install reviewed mods from Discover. Confirm one restart to apply a supported tab layout and optional stack colors in Brave Release.",
   "setup.versionPlatform": "{version} · Windows x64",

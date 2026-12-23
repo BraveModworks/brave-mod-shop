@@ -23,7 +23,6 @@
     iconAlt: string | null;
   };
 
-  const DEFAULT_VERSION = '0.3.0-beta.4';
   const checkingRuntime = $derived(app.runtimeChecking || app.regular.runtimeLookup === 'checking');
   let checkingMods = $state(false);
   let checkedOnce = $state(false);
@@ -88,7 +87,7 @@
   <header class="flex flex-wrap items-start justify-between gap-3">
     <div>
       <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em]">{tr('nav.updates')}</h1>
-      <p class="text-text-2">{tr('marketplace.betaChannel')}</p>
+      <p class="text-text-2">{tr('marketplace.managerName')}</p>
     </div>
     <Button variant="outline" onclick={checkModUpdates} disabled={checkingMods}>
       <RefreshCw class="size-4" aria-hidden="true" />{tr('marketplace.checkMods')}
@@ -150,7 +149,7 @@
       </Button>
     </div>
     <p class="mt-1.5 text-[13px] text-text-2">
-      {tr('marketplace.currentVersion', { version: desktopUpdate.status?.current ?? DEFAULT_VERSION })}
+      {tr('marketplace.currentVersion', { version: desktopUpdate.current })}
     </p>
     {#if desktopUpdate.status?.version}
       <p role="status" class="mt-2 font-medium text-accent-text">

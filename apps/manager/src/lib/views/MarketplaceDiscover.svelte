@@ -104,7 +104,9 @@
   async function back(id: string) {
     app.go({ name: 'discover' });
     await tick();
-    (document.getElementById(`listing-${id}`) ?? search)?.focus();
+    const button = document.getElementById(`listing-${id}`);
+    (button ?? search)?.focus();
+    button?.closest('li')?.scrollIntoView({ block: 'nearest' });
   }
 
   function onKey(event: KeyboardEvent) {
@@ -133,7 +135,7 @@
   </header>
 
   <div class="rounded-lg border border-line bg-sunken/70 p-4">
-    <p class="font-medium">{tr(downloadsAdvertised ? 'marketplace.betaChannel' : 'marketplace.readOnly')}</p>
+    <p class="font-medium">{tr(downloadsAdvertised ? 'marketplace.managerName' : 'marketplace.readOnly')}</p>
     <p class="mt-1 max-w-[75ch] text-text-2">{tr(downloadsAdvertised ? 'marketplace.installHelp' : 'marketplace.trustNotice')}</p>
     <p class="mt-2 max-w-[75ch] text-text-2">{tr('marketplace.nativeModWarning')}</p>
   </div>
@@ -164,14 +166,14 @@
           {@const installed = app.preview(listing.id)}
           {@const latest = latestVersions[listing.id]}
           {@const hasUpdate = !!installed && !!latest && compareSemver(latest.version, installed.version) > 0}
-          <li class="min-w-0 p-4 transition-colors duration-[var(--dur-fast)] hover:bg-hover/50">
+          <li class="relative isolate min-w-0 p-4 transition-colors duration-[var(--dur-fast)] hover:bg-hover/50">
             <div class="flex flex-wrap items-start gap-3.5">
               <ModIcon name={listing.name} iconPath={listing.icon_path} iconAlt={listing.icon_alt} size={44} />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-2">
                     <h3 class="min-w-0 break-words font-semibold">
-                      <button id="listing-{listing.id}" class="text-left text-accent-text hover:underline"
+                      <button id="listing-{listing.id}" class="listing-link text-left text-accent-text hover:underline"
                         onclick={() => app.go({ name: 'mod', id: listing.id })}>{listing.name}</button>
                     </h3>
                     {#if latest}
@@ -191,7 +193,7 @@
                 <p class="mt-1.5 break-words text-text-2">{listing.summary}</p>
               </div>
               {#if downloadsAdvertised}
-                <div class="flex shrink-0 items-center gap-2">
+                <div class="relative z-10 flex shrink-0 items-center gap-2">
                   {#if hasUpdate && latest}
                     <Button size="sm" disabled={!!installingId || app.busy || app.regularBlocked} onclick={() => installFromCard(listing)}>
                       <Download aria-hidden="true" />{installingId === listing.id ? tr('marketplace.installing') : tr('common.update')}
@@ -219,3 +221,19 @@
   </section>
 </div>
 {/if}
+
+<style>
+  /* Extend the title's native button to the row. The action stays above it,
+     including when its disabled button ignores pointer events. */
+  .listing-link::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+  }
+  .listing-link:focus-visible { outline: none; }
+  .listing-link:focus-visible::after {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -3px;
+  }
+</style>

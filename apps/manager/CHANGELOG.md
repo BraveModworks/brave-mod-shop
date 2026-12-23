@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0 - 2026-12-23
+
+### Features
+
+- Open a marketplace listing by clicking its icon, description or empty space. Install, Update and Open in Installed keep their own actions. Keyboard navigation uses a single details button with a full-row focus ring.
+
+### Fixes
+
+- Keep the manager in place when a confirmation opens. The background dims without zooming, blurring or moving the page. Reduced motion skips the fade.
+- Stable installations check GitHub for newer stable versions and skip prereleases.
+
+### Distribution
+
+- First stable Windows x64 manager release. Beta users can upgrade in **Updates**. The installer remains unsigned.
+- Experimental stack themes retain support for Brave Release 159.1.101.68 with the included runtime and 159.1.101.67 with downloadable revision 3.
+
 ## 0.3.0-beta.4 - 2026-12-22
 
 ### Features

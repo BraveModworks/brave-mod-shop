@@ -1013,7 +1013,7 @@
   "marketplace.runtimeCurrent": "Aktive Laufzeit-Revision {revision}.",
   "marketplace.runtimeNotActive": "Derzeit ist keine native Laufzeitsitzung aktiv. Updates werden bei Bedarf automatisch heruntergeladen.",
   "marketplace.runtimeChecked": "Laufzeitprüfung abgeschlossen.",
-  "marketplace.betaChannel": "BraveModworks Beta",
+  "marketplace.managerName": "BraveModworks",
   "settings.betaAbout": "BraveModworks {version}",
   "setup.betaNotice": "Installiere geprüfte Mods aus „Entdecken“. Bestätige einen Neustart, um eine unterstützte Tab-Anordnung und optionale Stapelfarben in Brave Release zu verwenden.",
   "setup.versionPlatform": "{version} · Windows x64",

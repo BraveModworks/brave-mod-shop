@@ -1,3 +1,4 @@
+import { version } from '../../package.json';
 import { invoke } from '@tauri-apps/api/core';
 import { tr, type Message } from './i18n.svelte';
 
@@ -25,6 +26,7 @@ class DesktopUpdate {
       this.message = key === 'native.recovery' || key === 'native.busy' ? key : 'appUpdate.failed';
     } finally { this.busy = false; }
   }
+  get current() { return this.status?.current ?? version; }
   get text() { return this.message ? tr(this.message) : ''; }
 }
 export const desktopUpdate = new DesktopUpdate();
