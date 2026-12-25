@@ -42,7 +42,7 @@ pub(super) fn remove_acknowledged_pending(path: &Path) -> io::Result<()> {
     }
 }
 
-pub(super) fn bounded_text(path: &Path, max: u64) -> io::Result<String> {
+pub(in crate::regular_runtime) fn bounded_text(path: &Path, max: u64) -> io::Result<String> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.file_attributes() & REPARSE != 0 || meta.len() > max {
         return Err(io::Error::other("invalid runtime state marker"));

@@ -4,6 +4,7 @@ use super::{
     assets,
     diagnostic::{self, Event, Operation},
     install::{self, Installation, InstalledBuild},
+    measure::{Measured, Measurements},
     plan::Member,
     restart, Activation, Package, Progress, RegularStatus, Step,
 };
@@ -48,6 +49,7 @@ pub(crate) struct RegularRuntime {
     failure: Option<&'static str>,
     generation: u64,
     installation: Installation,
+    measurements: Measurements,
     runtime_lookup: &'static str,
     embedded_runtime: Option<Arc<assets::Runtime>>,
     compatible: Option<Arc<assets::Runtime>>,
@@ -62,6 +64,7 @@ pub(crate) struct RegularRuntime {
 impl RegularRuntime {
     pub fn new(root: PathBuf) -> Self {
         Self {
+            measurements: Measurements::open(&root),
             root,
             session: None,
             fault: false,
@@ -415,6 +418,11 @@ impl RegularRuntime {
             Installation::Missing => "missing",
             Installation::Updating(_) => "updating",
             Installation::Present(_) if self.compatible.is_some() => "compatible",
+            Installation::Present(installed)
+                if self.measurements.awaited(installed) && self.candidates().next().is_some() =>
+            {
+                "checking"
+            }
             Installation::Present(_) => "unsupported",
         }
     }
@@ -423,7 +431,24 @@ impl RegularRuntime {
         if self.embedded_runtime.is_none() {
             return Ok(());
         }
-        self.update_installation(install::observe(&self.installation))
+        self.update_installation(install::observe(&self.installation))?;
+        if self.measurements.poll(&self.root) {
+            self.select_compatible_runtime();
+        }
+        if self.candidates().next().is_some() {
+            if let Installation::Present(installed) = &self.installation {
+                self.measurements.request(installed);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn measured(&self, installed: &InstalledBuild) -> Option<Measured> {
+        self.measurements.known(installed).cloned()
+    }
+
+    pub(super) fn record_measurement(&mut self, measured: Measured) {
+        self.measurements.record(&self.root, measured);
     }
 
     fn update_installation(&mut self, next: Installation) -> Result<(), String> {
@@ -456,18 +481,29 @@ impl RegularRuntime {
     }
 
     fn select_compatible_runtime(&mut self) {
-        self.compatible = self.match_runtime(|pins| restart::validate_build(pins).is_ok());
+        self.compatible = self
+            .installed_build()
+            .and_then(|installed| self.measurements.known(installed).map(|m| (installed, m)))
+            .and_then(|(installed, measured)| {
+                self.match_runtime(|pins| measured.matches(installed, pins))
+            });
+    }
+
+    /// Runtimes for the installed version, newest first.
+    fn candidates(&self) -> impl Iterator<Item = &Arc<assets::Runtime>> {
+        let version = self.installed_build().map(|build| build.version.as_str());
+        self.next_runtime
+            .iter()
+            .chain(self.embedded_runtime.iter())
+            .filter(move |runtime| version == Some(runtime.pins.version.as_str()))
     }
 
     fn match_runtime(
         &self,
         verify: impl Fn(&assets::Pins) -> bool,
     ) -> Option<Arc<assets::Runtime>> {
-        let installed = self.installed_build()?;
-        self.next_runtime
-            .iter()
-            .chain(self.embedded_runtime.iter())
-            .find(|runtime| installed.version == runtime.pins.version && verify(&runtime.pins))
+        self.candidates()
+            .find(|runtime| verify(&runtime.pins))
             .cloned()
     }
 
@@ -521,7 +557,10 @@ impl RegularRuntime {
 
     fn compatible_runtime(&self) -> Result<Arc<assets::Runtime>, String> {
         let candidate = self.compatible.as_ref().ok_or("native.unsupportedBuild")?;
-        restart::validate_build(&candidate.pins)?;
+        // Its files must still be the ones that were measured.
+        if install::observe(&self.installation) != self.installation {
+            return Err("native.unsupportedBuild".into());
+        }
         Ok(Arc::clone(candidate))
     }
 

@@ -86,6 +86,8 @@ pub(crate) mod diagnostic;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod install;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
+mod measure;
+#[cfg(all(windows, feature = "regular-profile-dev"))]
 mod restart;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod session;

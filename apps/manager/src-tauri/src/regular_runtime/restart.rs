@@ -27,15 +27,6 @@ fn executable_pin(pins: &Pins) -> Res<[u8; 32]> {
     Ok(digest)
 }
 
-pub(super) fn validate_build(pins: &Pins) -> Res<()> {
-    RuntimeTabPreview::verify_regular_restart_build(
-        &pins.version,
-        executable_pin(pins)?,
-        &pins.chrome_sha256,
-    )
-    .map_err(|_| "native.unsupportedBuild".into())
-}
-
 pub(super) fn wait_until(
     mut ready: impl FnMut() -> bool,
     retries: usize,

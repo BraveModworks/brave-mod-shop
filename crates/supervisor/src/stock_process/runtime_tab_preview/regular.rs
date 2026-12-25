@@ -169,6 +169,15 @@ pub(super) fn validate_regular(root: &Path, version: &str) -> io::Result<PathBuf
     Ok(root)
 }
 
+/// Digests of one installed build. Both files were pinned against changes
+/// while they were read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegularBuildDigests {
+    pub brave: [u8; 32],
+    /// Hexadecimal, as reported by the image inspection.
+    pub chrome: String,
+}
+
 impl RuntimeTabPreview<'_> {
     /// Read-only preflight for the trusted manager. Existing browser processes
     /// are never forcibly closed or used as activation targets.
@@ -207,27 +216,17 @@ impl RuntimeTabPreview<'_> {
         action(&exe)
     }
 
-    /// Verify compatibility before asking an existing stock browser to
-    /// close. Native activation still independently attests mapped images.
-    pub fn verify_regular_restart_build(
-        version: &str,
-        expected_exe: [u8; 32],
-        expected_dll: &str,
-    ) -> io::Result<()> {
+    /// Hash the installed browser's two reviewed images, in full. Compare the
+    /// result before asking an existing stock browser to close. It never
+    /// authorizes activation, which independently attests the mapped images.
+    pub fn measure_regular_build(version: &str) -> io::Result<RegularBuildDigests> {
         validate_version(version)?;
-        Self::with_regular_restart_target(expected_exe, |exe| {
-            let application = exe
-                .parent()
-                .ok_or_else(|| io::Error::other("missing application"))?;
-            let mut dll = PinnedFile::open(&application.join(version).join("chrome.dll"))?;
-            if !dll
-                .browser_identity()?
-                .sha256
-                .eq_ignore_ascii_case(expected_dll)
-            {
-                return Err(io::Error::other("installed browser image differs from pin"));
-            }
-            Ok(())
+        let application = installed_application()?;
+        let mut exe = PinnedFile::open(&application.join("brave.exe"))?;
+        let mut dll = PinnedFile::open(&application.join(version).join("chrome.dll"))?;
+        Ok(RegularBuildDigests {
+            brave: exe.sha256()?,
+            chrome: dll.browser_identity()?.sha256,
         })
     }
 

@@ -45,6 +45,8 @@ pub use runtime_tab_adapter::{run_runtime_tab_adapter, RuntimeTabAction};
 pub const REGULAR_PROFILE_LIMIT: std::time::Duration = std::time::Duration::from_secs(8 * 60 * 60);
 #[cfg(windows)]
 pub use stock_identity::StockImages;
+#[cfg(all(windows, feature = "regular-profile-preview"))]
+pub use stock_process::RegularBuildDigests;
 #[cfg(windows)]
 pub use stock_process::{CheckedStockSession, StockExitOutcome, StockRunMode, StockSession};
 #[cfg(all(windows, feature = "isolated-tab-preview"))]

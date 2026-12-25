@@ -10,6 +10,8 @@ use std::{
 
 const STOP_RESERVE: Duration = Duration::from_secs(10);
 const SCOPE_TIMEOUT: Duration = Duration::from_secs(20);
+const START_POLL: Duration = Duration::from_millis(20);
+const WATCH_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -233,7 +235,8 @@ fn await_interactive(
                 "interactive tab scope not observed",
             ));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        // Report the start without delay, then stay light for the session.
+        std::thread::sleep(if scoped { WATCH_POLL } else { START_POLL });
     }
 }
 
