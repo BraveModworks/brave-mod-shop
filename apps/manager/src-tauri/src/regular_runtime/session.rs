@@ -258,6 +258,7 @@ impl RegularRuntime {
         RegularStatus {
             cancelled: false,
             generation: self.generation,
+            platform: super::PLATFORM,
             available: self.embedded_runtime.is_some(),
             phase,
             members: self

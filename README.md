@@ -23,11 +23,13 @@
 
 > [!IMPORTANT]
 > **Windows x64 manager** — [Download the latest stable installer](https://github.com/BraveModworks/brave-mod-shop/releases/latest/download/BraveModworks-setup.exe) or [review the release notes and checksums](https://github.com/BraveModworks/brave-mod-shop/releases/latest). The installer is unsigned. Native browser changes are experimental and require a compatible Brave Release build. Save work before restarting Brave.
+>
+> **Linux x64 manager** — in development, with no release yet. It installs, sets up and creates mods, but [can’t apply them to Brave](docs/compatibility.md#linux). [Build the packages from source](apps/manager/README.md#build-linux-packages).
 
 ## <img src="docs/assets/bravemodworks/app-icon.png" width="24" alt=""> What we're building
 
 - **A desktop Mod Shop** with marketplace discovery, local unsigned previews and a Developer Studio. Open a listing anywhere on its card. Review compatible mods and resolve conflicts in **Installed** before one restart.
-- **An SDK for independent authors** to create, validate, test and pack six declarative templates: tabs, toolbar, theme, commands, sidebar and file chooser. All six accept grouped preview settings with twelve control types; settings do not apply native browser policy or grant browser access. Authors can host mods in their own repositories.
+- **An SDK for independent authors** to create, validate, test and pack six declarative templates: tabs, toolbar, theme, commands, sidebar and file chooser. All six accept grouped preview settings with twelve control types; settings do not apply native browser policy or grant browser access. One package works on Windows and Linux. Authors can host mods in their own repositories.
 - **A build-matched native bridge** for narrow, host-controlled UI operations. The design keeps official Brave and its updater intact, never asks users to disable browser protections, and falls back to stock when a build is not supported. Arbitrary third-party DLLs are not the community mod model.
 
 ## Downloads

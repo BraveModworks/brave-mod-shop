@@ -102,7 +102,7 @@
       <p class="text-[12.5px] text-text-2">{tr('native.groupBorderUnavailable')}</p>
     {/if}
   {:else if role}
-    <p class="text-[12.5px] text-text-2">{tr('native.runtimeUnavailable')}</p>
+    <p class="text-[12.5px] text-text-2">{app.runtimeUnavailableText}</p>
   {/if}
 
   <div class="grid gap-3 sm:grid-cols-2">

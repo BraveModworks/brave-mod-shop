@@ -325,6 +325,10 @@ class App {
       && this.#runtimeCheckedBuild !== null && this.#runtimeCheckedBuild === this.regular.installedBuild;
   }
 
+  /** The manager runs on Linux, but no reviewed adapter exists for Brave there. */
+  get linux() { return this.regular.platform === 'linux-x64'; }
+  get runtimeUnavailableText() { return tr(this.linux ? 'native.platformUnavailable' : 'native.runtimeUnavailable'); }
+
   get runtimeCompatibilityText() {
     const status = this.regular;
     switch (status.compatibility) {
@@ -338,7 +342,7 @@ class App {
         return tr(key, { build: status.installedBuild ?? '' });
       }
       case 'compatible': return tr('native.buildCompatible', { build: status.installedBuild ?? '' });
-      default: return tr('native.runtimeUnavailable');
+      default: return this.runtimeUnavailableText;
     }
   }
 

@@ -1,4 +1,4 @@
-//! Opt-in Windows sign-in. Registration and launch requests are deliberately
+//! Opt-in start at sign-in. Registration and launch requests are deliberately
 //! separate: a settings change never launches Brave in the current session.
 use crate::Res;
 use serde::Serialize;
@@ -33,6 +33,34 @@ impl SignIn {
             pending: Mutex::new(matches!(_args, [flag] if flag == ORDERED)),
         }
     }
+}
+
+/// Linux starts only the manager: opening Brave in order belongs to the native
+/// runtime, which Linux doesn't have.
+#[cfg(target_os = "linux")]
+fn linux_status(app: &AppHandle, change: Option<bool>) -> Res<Status> {
+    use crate::linux::{
+        autostart::{Entry, Mode},
+        install,
+    };
+    use tauri::Manager;
+    let config = app.path().config_dir().map_err(|_| "startup.failed")?;
+    let Some(entry) = Entry::new(&config, &app.config().identifier, install()) else {
+        return if change.is_some() {
+            Err("startup.unavailable".into())
+        } else {
+            Ok(Status::default())
+        };
+    };
+    if let Some(enabled) = change {
+        entry.set(enabled).map_err(|_| "startup.failed")?;
+    }
+    let mode = entry.mode().map_err(|_| "startup.failed")?;
+    Ok(Status {
+        available: mode != Mode::Foreign,
+        enabled: mode == Mode::Enabled,
+        ..Status::default()
+    })
 }
 
 #[cfg(windows)]
@@ -84,14 +112,16 @@ pub(crate) async fn get_startup(app: AppHandle) -> Res<Status> {
     return tauri::async_runtime::spawn_blocking(move || status(&app, None))
         .await
         .map_err(|_| "startup.failed")?;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux_status(&app, None);
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = app;
         Ok(Status::default())
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn consent(open_brave: bool) -> crate::prompt::Prompt {
     use crate::prompt::{Prompt, Tone};
     Prompt {
@@ -137,7 +167,25 @@ pub(crate) async fn set_startup(app: AppHandle, enabled: bool, open_brave: bool)
             .await
             .map_err(|_| "startup.failed")?
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        if open_brave {
+            return Err("startup.unavailable".into());
+        }
+        let current = linux_status(&app, None)?;
+        if enabled == current.enabled {
+            return Ok(current);
+        }
+        if enabled
+            && !crate::prompt::confirm(&app, &consent(false))
+                .await
+                .map_err(|_| "startup.failed")?
+        {
+            return Ok(current);
+        }
+        linux_status(&app, Some(enabled))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (app, enabled, open_brave);
         Err("startup.unavailable".into())

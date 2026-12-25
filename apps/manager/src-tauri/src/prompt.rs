@@ -111,6 +111,9 @@ struct Request<'a> {
     appearance: AppearancePreferences,
     /// Windows 11 rounds a restored window's corners; the dimmed backdrop follows them.
     rounded: bool,
+    /// WebKitGTK draws nothing before a window is on screen, so on Linux the
+    /// page can't wait for its first frame before it asks to be shown.
+    draws_hidden: bool,
 }
 
 struct Pending {
@@ -225,7 +228,8 @@ fn open(app: &AppHandle, main: &WebviewWindow, prompt: &Prompt, id: u64) -> Res<
     let script = script(&Request {
         prompt,
         appearance: appearance(app),
-        rounded: !main.is_maximized().unwrap_or(false),
+        rounded: cfg!(windows) && !main.is_maximized().unwrap_or(false),
+        draws_hidden: cfg!(not(target_os = "linux")),
     })?;
     let window = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App("index.html".into()))
         .title("BraveModworks")
@@ -360,6 +364,7 @@ mod tests {
             prompt: &prompt,
             appearance: AppearancePreferences::default(),
             rounded: true,
+            draws_hidden: true,
         })
         .unwrap();
         let json = script

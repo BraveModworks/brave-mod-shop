@@ -99,7 +99,7 @@
     <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
       <p class="flex-1">{tr('appUpdate.availableDescription', { version: desktopUpdate.status.version, current: desktopUpdate.status.current })}</p>
       {#if desktopUpdate.message}<span>{desktopUpdate.text}</span>{/if}
-      <Button variant="outline" size="sm" disabled={desktopUpdate.busy || app.regularBlocked || app.busy} onclick={() => desktopUpdate.install()}>{desktopUpdate.busy ? tr('appUpdate.download') : tr('appUpdate.now')}</Button>
+      <Button variant="outline" size="sm" disabled={desktopUpdate.busy || app.regularBlocked || app.busy} onclick={() => desktopUpdate.install()}>{desktopUpdate.action}</Button>
     </div>
   {/if}
   {#if desktop && app.reviewingRestart && !app.progress}
@@ -110,6 +110,11 @@
       <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />
       <p class="flex-1">{tr(recovery.text)}</p>
       <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.recoverRegular()}>{tr(recovery.action)}</Button>
+    </div>
+  {:else if desktop && app.linux}
+    <div role="status" class="flex shrink-0 items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
+      <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />
+      <p class="flex-1">{app.runtimeUnavailableText}</p>
     </div>
   {:else if desktop && app.regular.available && app.regular.compatibility !== 'compatible'}
     <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">

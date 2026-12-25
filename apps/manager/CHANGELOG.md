@@ -7,6 +7,7 @@
 - Start Brave with the mods you last used in one click. When Brave is closed, the manager says so and offers to start it instead of asking for a restart.
 - Discover shows listings as cards, with search beside the title and the safety notice above them. Listings and icons from the last visit appear at once and refresh in the background.
 - A page that fails to draw shows a message with **Try again**. The rest of the manager keeps working.
+- Run the manager on Linux x64: browse, install, set up and create mods, start at sign-in, and see which Brave build is installed. The manager can't apply mods to Brave on Linux yet.
 
 ### Performance
 
@@ -21,6 +22,10 @@
 - Agreeing to start Brave never closes a Brave window you opened in the meantime.
 - Remove the runtime copies that every activation left behind. The newest three sessions and any session that needs recovery are kept.
 - Load every bundled font in the packaged app. Its content policy blocked the smallest files.
+
+### Distribution
+
+- Build deb, rpm, AppImage and Arch packages. AppImage copies update themselves; other copies open the release page.
 
 ## 0.3.0 - 2026-12-23
 

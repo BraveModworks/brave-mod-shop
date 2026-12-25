@@ -1,0 +1,49 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ],
+    "category": "Utility",
+    "publisher": "BraveModworks",
+    "homepage": "https://bravemodworks.rrmtools.uk",
+    "copyright": "Copyright BraveModworks contributors",
+    "license": "Apache-2.0",
+    "licenseFile": "../../../LICENSE",
+    "shortDescription": "Find, set up and create mods for Brave",
+    "longDescription": "BraveModworks finds, checks and sets up mods for the Brave browser, and helps you create your own. On Linux it can't apply mods to Brave yet. An independent project, not made by Brave Software.",
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": [
+          "fontconfig",
+          "libssl3",
+          "xdg-utils"
+        ],
+        "files": {
+          "/usr/share/doc/brave-modworks/LICENSE": "../../../LICENSE",
+          "/usr/share/doc/brave-modworks/NOTICE": "../../../NOTICE"
+        }
+      },
+      "rpm": {
+        "depends": [
+          "fontconfig",
+          "libssl.so.3()(64bit)",
+          "xdg-utils"
+        ],
+        "files": {
+          "/usr/share/doc/brave-modworks/LICENSE": "../../../LICENSE",
+          "/usr/share/doc/brave-modworks/NOTICE": "../../../NOTICE"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/doc/brave-modworks/LICENSE": "../../../LICENSE",
+          "/usr/share/doc/brave-modworks/NOTICE": "../../../NOTICE"
+        }
+      }
+    }
+  }
+}

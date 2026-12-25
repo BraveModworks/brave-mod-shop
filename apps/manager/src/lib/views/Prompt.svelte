@@ -9,7 +9,7 @@
   import { Info, TriangleAlert } from '@lucide/svelte';
 
   let { request }: { request: PromptRequest } = $props();
-  const { prompt: p, appearance: a, rounded } = untrack(() => request);
+  const { prompt: p, appearance: a, rounded, drawsHidden } = untrack(() => request);
   const warning = p.tone === 'warning';
 
   const root = document.documentElement;
@@ -47,11 +47,10 @@
   onMount(async () => {
     await tick();
     // Show the window only after the first frame is painted, so it never flashes empty.
-    requestAnimationFrame(() => requestAnimationFrame(async () => {
-      await promptReady();
-      // A risky change starts on Cancel, like a native warning.
-      (warning ? cancelButton : confirmButton)?.focus();
-    }));
+    if (drawsHidden) await new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted)));
+    await promptReady();
+    // A risky change starts on Cancel, like a native warning.
+    (warning ? cancelButton : confirmButton)?.focus();
   });
 </script>
 

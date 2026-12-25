@@ -35,6 +35,21 @@ pub(super) enum Step {
     Confirming,
 }
 
+pub(super) const PLATFORM: &str = if cfg!(target_os = "linux") {
+    "linux-x64"
+} else {
+    "windows-x64"
+};
+
+/// Brave's Linux builds have no reviewed adapter: Brave publishes no class
+/// layouts or vtables for them (see docs/compatibility.md).
+#[cfg(not(all(windows, feature = "regular-profile-dev")))]
+const UNAVAILABLE: &str = if cfg!(target_os = "linux") {
+    "native.platformUnavailable"
+} else {
+    "native.runtimeUnavailable"
+};
+
 type Progress<'a> = &'a dyn Fn(Step);
 
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
@@ -47,6 +62,8 @@ pub(super) struct RegularStatus {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cancelled: bool,
     pub generation: u64,
+    /// The system this manager was built for, in the listing schema's terms.
+    pub platform: &'static str,
     pub available: bool,
     pub phase: &'static str,
     pub id: Option<String>,
@@ -128,6 +145,7 @@ impl RegularRuntime {
         RegularStatus {
             cancelled: false,
             generation: 0,
+            platform: PLATFORM,
             available: false,
             phase: "off",
             id: None,
@@ -154,7 +172,7 @@ impl RegularRuntime {
     }
 
     pub fn preflight(&mut self) -> Result<(), String> {
-        Err("native.runtimeUnavailable".into())
+        Err(UNAVAILABLE.into())
     }
 
     pub fn observe_installation(&mut self) -> Result<(), String> {
@@ -162,7 +180,7 @@ impl RegularRuntime {
     }
 
     pub fn check_capabilities(&self, _required: &[String]) -> Result<(), String> {
-        Err("native.runtimeUnavailable".into())
+        Err(UNAVAILABLE.into())
     }
 
     pub fn start(
@@ -171,7 +189,7 @@ impl RegularRuntime {
         _start_only: bool,
         _progress: Progress<'_>,
     ) -> Result<(), String> {
-        Err("native.runtimeUnavailable".into())
+        Err(UNAVAILABLE.into())
     }
 
     pub fn generation(&self) -> u64 {
@@ -185,7 +203,7 @@ impl RegularRuntime {
         _restart: bool,
         _progress: Progress<'_>,
     ) -> Result<(), String> {
-        Err("native.runtimeUnavailable".into())
+        Err(UNAVAILABLE.into())
     }
 
     pub fn recover_and_restart(
@@ -193,6 +211,6 @@ impl RegularRuntime {
         _restart: bool,
         _progress: Progress<'_>,
     ) -> Result<(), String> {
-        Err("native.runtimeUnavailable".into())
+        Err(UNAVAILABLE.into())
     }
 }

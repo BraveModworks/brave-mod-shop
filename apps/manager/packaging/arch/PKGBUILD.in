@@ -1,0 +1,21 @@
+# Repackages the release's deb for Arch Linux and its derivatives.
+# scripts/package-linux.sh fills in the version and checksum.
+pkgname=bravemodworks-bin
+_version=@VERSION@
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc='Find, set up and create mods for the Brave browser'
+arch=(x86_64)
+url='https://github.com/BraveModworks/brave-mod-shop'
+license=(Apache-2.0)
+depends=(cairo fontconfig gdk-pixbuf2 glib2 glibc gtk3 libgcc openssl webkit2gtk-4.1 xdg-utils)
+provides=("bravemodworks=$pkgver")
+conflicts=(bravemodworks)
+options=(!strip !debug)
+source=("BraveModworks-$pkgver.deb::$url/releases/download/v$_version/BraveModworks-amd64.deb")
+noextract=("BraveModworks-$pkgver.deb")
+sha256sums=(@SHA256@)
+
+package() {
+  bsdtar -xOf "BraveModworks-$pkgver.deb" 'data.tar.*' | bsdtar -C "$pkgdir" -xf -
+}

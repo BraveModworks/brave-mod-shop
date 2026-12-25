@@ -32,6 +32,7 @@ export type PreviewSettingEdit =
 export type Status = { previews: Bundle[]; active: string | null; safeMode: boolean; revision: number };
 export type RegularStatus = {
   generation: number;
+  platform?: 'windows-x64' | 'linux-x64';
   members?: Selection[];
   cancelled?: boolean;
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
@@ -137,7 +138,7 @@ export function isStoreProblem(reason: unknown): reason is { message: string; re
     'requiresMigration' in reason && typeof reason.requiresMigration === 'boolean';
 }
 
-const nativeErrors = ['native.runtimeUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
+const nativeErrors = ['native.runtimeUnavailable', 'native.platformUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
   'native.startFailed', 'native.closeBrave', 'native.unsupportedBuild', 'native.stopTimeout',
   'native.restartIncomplete', 'native.reopenFailed', 'native.missingCapabilities', 'native.runtimeVerificationFailed',
   'startup.unavailable', 'startup.failed', 'startup.alreadyRunning'] as const;

@@ -7,6 +7,8 @@ mod font_inventory;
 mod image_picker;
 #[cfg(windows)]
 mod installer;
+#[cfg(target_os = "linux")]
+mod linux;
 mod manager_updates;
 mod marketplace;
 mod preview_settings;
@@ -383,24 +385,27 @@ async fn storage_usage(s: State<'_, Store>) -> Res<Usage> {
     })
 }
 
-/// Opens the preview store in File Explorer. The path is the app's own, never one from the webview.
+/// Opens the preview store in the system file manager. The path is the app's own, never one from the webview.
 #[tauri::command]
 async fn open_store_folder(s: State<'_, Store>) -> Res<()> {
+    #[cfg(any(windows, target_os = "linux"))]
+    if s.dir.as_os_str().is_empty() || !s.dir.is_dir() {
+        return Err("The preview store folder is not available yet.".into());
+    }
+    #[cfg(target_os = "linux")]
+    return linux::open(s.dir.as_os_str());
     #[cfg(windows)]
     {
-        if s.dir.as_os_str().is_empty() || !s.dir.is_dir() {
-            return Err("The preview store folder is not available yet.".into());
-        }
         std::process::Command::new(installer::win::system_exe("explorer.exe"))
             .arg(&s.dir)
             .spawn()
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = s;
-        Err("Opening the folder is only available on Windows.".into())
+        Err("Opening the folder isn’t available on this system.".into())
     }
 }
 
@@ -461,11 +466,12 @@ async fn run_cleanup(s: State<'_, Store>) -> Res<Cleaned> {
 struct BraveInstall {
     channel: &'static str,
     path: Option<String>,
-    /// Full build, e.g. 158.1.100.59; None when the channel isn't installed.
+    /// Full build, e.g. 158.1.100.59; None when it isn't installed or can't be read.
     build: Option<String>,
 }
 
 /// Newest `a.b.c.d` version directory inside a Brave `Application` folder.
+#[cfg(any(not(target_os = "linux"), test))]
 fn latest_build(app_dir: &Path) -> Option<String> {
     let parse = |s: &str| -> Option<Vec<u32>> {
         let parts: Vec<u32> = s
@@ -484,6 +490,7 @@ fn latest_build(app_dir: &Path) -> Option<String> {
         .map(|(_, n)| n)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn brave_search_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for var in [
@@ -518,6 +525,7 @@ fn brave_search_roots() -> Vec<PathBuf> {
     roots
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 fn detect_brave_in(roots: &[PathBuf]) -> Vec<BraveInstall> {
     [
         ("Release", "Brave-Browser"),
@@ -544,7 +552,10 @@ fn detect_brave_in(roots: &[PathBuf]) -> Vec<BraveInstall> {
 
 /// Read-only detection from standard install folders. Never launches Brave or opens a profile.
 #[tauri::command]
-async fn detect_brave() -> Vec<BraveInstall> {
+async fn detect_brave(#[allow(unused_variables)] app: tauri::AppHandle) -> Vec<BraveInstall> {
+    #[cfg(target_os = "linux")]
+    return linux::brave::detect(app.path().data_dir().ok().as_deref());
+    #[cfg(not(target_os = "linux"))]
     detect_brave_in(&brave_search_roots())
 }
 
@@ -732,6 +743,11 @@ pub fn run() {
             }
         }
     };
+    #[cfg(target_os = "linux")]
+    let listener = match linux::instance::claim(&context.config().identifier) {
+        linux::instance::Claim::First(listener) => listener,
+        linux::instance::Claim::Running => return,
+    };
     #[cfg(windows)]
     if tauri::webview_version().is_err() {
         installer::win::message(
@@ -744,7 +760,11 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(startup::SignIn::new(&args))
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            if let Some(listener) = listener {
+                linux::instance::listen(app.handle().clone(), listener);
+            }
             if let Some(window) = app.get_webview_window("main") {
                 if let Ok(Some(monitor)) = window.current_monitor() {
                     let scale = monitor.scale_factor();
@@ -760,6 +780,9 @@ pub fn run() {
                     }
                 }
             }
+            #[cfg(target_os = "linux")]
+            let data = linux::data_dir(app.handle());
+            #[cfg(not(target_os = "linux"))]
             let data = app.path().app_data_dir().map_err(|e| e.to_string());
             app.manage(Prefs::new(data.clone()));
             app.manage(Projects::new(data.clone()));

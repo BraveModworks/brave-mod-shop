@@ -1,6 +1,6 @@
 # BraveModworks manager UI prototype
 
-The Windows UI and accessibility prototype for the local manager (#7), built with Tauri 2 (Rust) and Svelte 5 + TypeScript, Vite, Tailwind 4, shadcn-svelte and Lucide. It covers Discover, mod details, Installed, Updates, Settings and Developer Studio.
+The UI and accessibility prototype for the local manager (#7) on Windows and Linux, built with Tauri 2 (Rust) and Svelte 5 + TypeScript, Vite, Tailwind 4, shadcn-svelte and Lucide. It covers Discover, mod details, Installed, Updates, Settings and Developer Studio.
 
 Unsigned developer previews run through `bms-manager` and `bms-sdk` in the synthetic SDK host. The standard app never launches Brave, opens a profile, installs or trusts a signed package, or activates anything natively. Screens whose backend doesn't exist yet run on placeholder data. They're marked **Sample** or **Not connected**, with the tracking issue number.
 
@@ -11,7 +11,7 @@ activation controls. See [signed test qualification](#signed-test-qualification)
 
 ## Run it
 
-Needs Node 20+, the pinned Rust toolchain (`rust-toolchain.toml`) and the WebView2 runtime that ships with Windows 11.
+Needs Node 20+, the pinned Rust toolchain (`rust-toolchain.toml`) and the WebView2 runtime that ships with Windows 11. On Linux, install the [build libraries](#build-linux-packages) instead of WebView2.
 Run these commands from the repository root to fetch the pinned SDK and start the manager.
 
 ```powershell
@@ -45,6 +45,42 @@ manager executable owned by the current user is eligible. Active native
 runtime workers prevent forced closure; setup never terminates Brave, those
 workers, another edition, or an unrelated process holding a file lock.
 Existing recovery markers remain intact.
+
+## Build Linux packages
+
+The Linux x64 manager installs, sets up and creates mods. It can't
+[apply them to Brave](../../docs/compatibility.md#linux) yet. No release
+includes Linux packages so far.
+
+On Ubuntu or Debian, install the build libraries:
+
+```sh
+sudo apt install build-essential file libgtk-3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev rpm xdg-utils
+```
+
+From `apps/manager`, after `npm ci`, run the script. It prints the output folder:
+
+```sh
+scripts/package-linux.sh stable
+```
+
+| File | For | Install |
+|---|---|---|
+| `BraveModworks-amd64.deb` | Ubuntu 22.04, Debian 12 and later | `sudo apt install ./BraveModworks-amd64.deb` |
+| `BraveModworks-x86_64.rpm` | Fedora | `sudo dnf install ./BraveModworks-x86_64.rpm` |
+| `PKGBUILD` | Arch Linux and derivatives | `makepkg -si`, once the release it names is published |
+| `BraveModworks-x86_64.AppImage` | Other distributions | Mark it executable and run it |
+
+To try the `PKGBUILD` before a release, copy the deb beside it as
+`BraveModworks-<version>.deb` first.
+
+Packages need at least the glibc of the system that built them. Build releases
+on Ubuntu 22.04, as `.github/workflows/manager-linux-package.yml` does, and
+publish all files under these exact names on the release tagged `v<version>`.
+A release without the AppImage isn't offered as an update on Linux.
+
+If the window stays blank with an NVIDIA driver, start the manager with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
 ## Signed test qualification
 
@@ -132,7 +168,7 @@ If a package changes, discard the stale plan and review the new selection.
 | Developer Studio › Check a bundle | `bms_sdk::inspect_file`: the SDK's own validation and digest, without importing |
 | Settings › Diagnostics › Preview store and safe mode | `PreviewManager` reports store availability and revision, and persists safe mode. A native save dialog exports a local JSON report of app version, preview ID/version inventory and preview-store status. |
 | Settings › Storage › location, space used, open folder, cleanup | `storage_usage`, `open_store_folder`, and `plan_cleanup`/`run_cleanup`: you review the exact orphan bundles before they're deleted |
-| Settings › Brave installations | Detects Release, Beta and Nightly. Installed Windows copies can opt in to starting the manager at sign-in. Native builds can also open a supported Brave Release after the manager is ready. |
+| Settings › Brave installations | Detects Release, Beta and Nightly. Installed copies can opt in to starting the manager at sign-in. Native builds can also open a supported Brave Release after the manager is ready. |
 | Appearance, Discover sort, sidebar state and update policy | `bms_manager::preferences` stores values in the app-data directory with revision-checked writes. Diagnostics and recovery offers a typed reset for all manager preferences. Update scheduling remains tracked in #50. |
 | Developer Studio › Projects, edit, export, and Preview in Installed | Native folder selection and a persistent project registry. The SDK validates manifest edits and edits to an existing settings schema. It packs the same source for local unsigned export or synthetic preview. |
 | First-run setup (Welcome, Brave check, Options, Set up, Finish) | `store_status`, `detect_brave`, `storage_usage` and the revision-checked preference writes. A failed step stops the run and can be retried; a missing Brave is a warning, not a failure. Shown once per setup version, and again from **Settings › About › Run setup again**. |
@@ -194,8 +230,8 @@ tracks the remaining service integration and broader reset design.
 - **Mod settings:** each installed mod has its own settings page, opened from Installed (or the command palette). The app's Settings screen lists no mods, so it scales to any number of them.
 - **`src/lib/sample.ts`:** every placeholder record, with the issue numbers. Shapes follow `docs/mod-listing.md`: author claims are separate from publisher verification, and requested capabilities from approved ones. Capability IDs are the SDK's.
 - **`src/lib/fields.ts` and `components/SchemaForm.svelte`:** one field model and form for all 12 control types, matching the SDK's grouped schema. SDK v1 fields map onto it.
-- **`src-tauri`:** its own Cargo workspace, outside the root workspace. Tauri uses WebView2 on Windows and has its own Windows workflow (`.github/workflows/manager-ui.yml`). The quality workflow verifies its Cargo lockfile SBOM separately from the root workspace.
-- **`capabilities/default.json`:** grants only this app's commands (one `allow-<command>` each) plus minimize, maximize, close and window dragging. There's no shell, filesystem, generic HTTP or opener plugin. Marketplace reads use the fixed-origin native command. The only process the app starts is File Explorer on its own store folder.
+- **`src-tauri`:** its own Cargo workspace, outside the root workspace. Tauri uses WebView2 on Windows, WebKitGTK on Linux, and `.github/workflows/manager-ui.yml` checks both. Linux-only code is in `src/linux`. The quality workflow verifies its Cargo lockfile SBOM separately from the root workspace.
+- **`capabilities/default.json`:** grants only this app's commands (one `allow-<command>` each) plus minimize, maximize, close and window dragging. There's no shell, filesystem, generic HTTP or opener plugin. Marketplace reads use the fixed-origin native command. On Windows, the only process the app starts is File Explorer on its own store folder. On Linux, it starts `xdg-open` for that folder or the release page, and `fc-list` to list fonts.
 - **`capabilities/prompt.json` and `src-tauri/src/prompt.rs`:** confirmations the manager asks before changing local state, such as upgrading the preview store, open in their own `prompt-<id>` window laid over the manager and drawn in the app's design. Rust chooses every message key and value, disables the manager until the person answers and accepts the answer only from that prompt's window. The prompt window can only report that it has drawn and send its answer; the manager webview can neither open nor answer a prompt. File pickers stay native.
 - **Untrusted input:** the webview never sends a path, and author text is rendered as text, never as HTML.
 
@@ -215,11 +251,13 @@ Use the switches in **Installed** to stage a layout change. The pending bar list
 
 The opt-in SDK native development preview asks before restarting Brave to enable, disable, or switch compatible imported policies. It requests normal window closure and waits for browser/runtime processes, without forcing a shutdown or changing profile files. Save work before confirming. The recovery banner offers the same bounded restart flow; real restoration failures stay fail-closed. See [Regular-profile SDK development candidate](../../docs/regular-profile-preview.md) for limitations and the manual fallback.
 
-The Windows manager and SDK native preview check the official Shop GitHub releases when the manager opens after setup. To check manually, go to **Updates > Check for updates** or **Settings > About**. Stable installations accept only newer stable releases. Beta installations can upgrade to newer numbered Betas and stable releases. The SDK native preview accepts only its own preview channel.
+The manager and SDK native preview check the official Shop GitHub releases when the manager opens after setup. To check manually, go to **Updates > Check for updates** or **Settings > About**. Stable installations accept only newer stable releases. Beta installations can upgrade to newer numbered Betas and stable releases. The SDK native preview accepts only its own preview channel.
 
 For a stable Windows release, use `scripts/package-windows.ps1 -Stable` with `-RuntimeAssets` and `-RuntimeManifestSha256`. The `tauri.stable.json` overlay keeps the Beta application identity and uses the base Tauri version. Publish `BraveModworks-setup.exe` on a non-prerelease GitHub release tagged `v<version>`. Verify the downloaded installer against the published size and SHA-256 digest. The [latest Windows installer](https://github.com/BraveModworks/brave-mod-shop/releases/latest/download/BraveModworks-setup.exe) follows the stable release.
 
 For a Windows Beta, run `scripts/package-windows.ps1 -Beta` with the reviewed runtime assets and manifest hash. The default output is `setup/<version>/BraveModworks-setup.exe` under the target release directory. Publish it under that exact filename on a GitHub prerelease tagged `v<version>` matching `src-tauri/tauri.beta.json`. Check the uploaded asset size and GitHub SHA-256 digest. Versioned filenames, draft releases and installers over 96 MiB are ineligible.
+
+On Linux, an AppImage replaces its own file after the same size and SHA-256 checks and reopens. A copy installed by a package manager never replaces itself: the update button opens the release page.
 
 Stop or recover any active native session before choosing **Update now**. After confirmation the manager downloads the selected installer, checks the exact GitHub URL, size and digest, and verifies the staged file again under a read lock. The manager closes only after launching setup. Setup keeps its normal confirmation and rollback flow.
 
