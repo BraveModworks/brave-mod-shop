@@ -17,6 +17,8 @@ const [oldSetup, newSetup, shots] = process.argv.slice(2).map((path) => resolve(
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const EXE = 'BraveModworks.exe';
 const PORT = 9333;
+/** The window in use, for a screenshot when something fails. */
+let current = null;
 mkdirSync(shots, { recursive: true });
 
 async function until(what, check, seconds = 60) {
@@ -72,7 +74,7 @@ async function attach(what, ready) {
         shot: async (name) => writeFileSync(join(shots, `${name}.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64')),
         close: () => socket.close(),
       };
-      if (await ready(page).catch(() => false)) return page;
+      if (await ready(page).catch(() => false)) return (current = page);
       socket.close();
     }
     return null;
@@ -81,6 +83,8 @@ async function attach(what, ready) {
 
 const shows = (pattern) => async (page) => pattern.test(await page.text());
 const stop = () => { try { execFileSync('taskkill', ['/F', '/T', '/IM', EXE], { stdio: 'ignore' }); } catch { /* not running */ } };
+const running = () => execFileSync('tasklist', ['/FI', `IMAGENAME eq ${EXE}`, '/NH'], { encoding: 'utf8' }).includes(EXE);
+const setupDone = (page) => page.run("localStorage.getItem('bmw.setup')");
 const registry = (name) => execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BraveModworks', '/v', name], { encoding: 'utf8' })
   .match(/REG_\w+\s+(.*)/)[1].trim();
 
@@ -101,17 +105,20 @@ async function install(setup, action, name) {
 
 try {
   const old = await install(oldSetup, 'Install', 'old');
-  const { current } = await old.invoke('check_manager_update');
-  assert.notEqual(current, version);
-  assert.equal(registry('DisplayVersion'), current);
+  const previous = (await old.invoke('check_manager_update')).current;
+  assert.notEqual(previous, version);
+  assert.equal(registry('DisplayVersion'), previous);
   // First-run setup, then a preference that the upgrade has to keep.
   for (const label of ['Next', 'Next', 'Set up', 'Next', 'Open BraveModworks']) await old.click(label);
   await until('the old manager', async () => (await old.run('document.querySelectorAll("nav button").length')) > 2);
   const before = await old.invoke('get_preferences');
+  assert.ok(await setupDone(old));
   await old.shot('old-3-manager');
+  // Close the window as an update does. Killing it would also kill its web
+  // engine, which saves the finished setup a moment later.
   old.close();
-  stop();
-  await until('the old manager to exit', async () => !(await fetch(`http://127.0.0.1:${PORT}/json/list`).catch(() => null)));
+  execFileSync('taskkill', ['/IM', EXE], { stdio: 'ignore' });
+  await until('the old manager to exit', async () => !running() && !(await fetch(`http://127.0.0.1:${PORT}/json/list`).catch(() => null)));
 
   const page = await install(newSetup, 'Update', 'new');
   assert.equal((await page.invoke('check_manager_update')).current, version);
@@ -119,6 +126,7 @@ try {
   const digest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
   assert.equal(digest(join(registry('InstallLocation').replace(/^"|"$/g, ''), EXE)), digest(newSetup));
 
+  assert.ok(await setupDone(page), 'The new manager asks for first-run setup again.');
   await until('the new manager', async () => (await page.run('document.querySelectorAll("nav button").length')) > 2);
   const after = await page.invoke('get_preferences');
   for (const [key, value] of Object.entries(before)) assert.deepEqual(after[key], value, `preference ${key}`);
@@ -132,7 +140,11 @@ try {
     await page.shot(`new-3-page-${index + 1}`);
   }
   page.close();
-  console.log(`Upgraded ${current} to ${version}, kept the preferences and opened every page.`);
+  console.log(`Upgraded ${previous} to ${version}, kept the preferences and opened every page.`);
+} catch (error) {
+  await current?.shot('failure').catch(() => {});
+  console.error(await current?.text().catch(() => 'The window is gone.'));
+  throw error;
 } finally {
   stop();
 }
