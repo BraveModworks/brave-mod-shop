@@ -190,7 +190,7 @@
                 {/each}
               </div>
             </Row>
-            <PrefSelect k="motion" id="motion" label={tr('appearance.motion')} hint={tr('appearance.motionHint')} options={{ system: tr('appearance.followWindows'), always: tr('appearance.always'), never: tr('appearance.never') }} width="w-44" flash={flash === 'motion'} />
+            <PrefSelect k="motion" id="motion" label={tr('appearance.motion')} hint={tr('appearance.motionHint')} options={{ system: tr('appearance.followSystem'), always: tr('appearance.always'), never: tr('appearance.never') }} width="w-44" flash={flash === 'motion'} />
             <PrefSwitch k="autoCollapse" id="autocol" label={tr('appearance.autoCollapse')} hint={tr('appearance.autoCollapseHint')} flash={flash === 'autocol'} />
           {/snippet}
           {@render card(tr('appearance.layout'), layoutBody)}
@@ -224,7 +224,7 @@
               <Button size="sm" variant="outline" onclick={rescan} disabled={scanning}>{scanning ? tr('settings.scanning') : tr('settings.scanAgain')}</Button>
             </div>
             {#each app.brave ?? [] as b (b.channel)}
-              <Row id="ch-{b.channel}" label={`Brave ${b.channel}${b.build ? ` ${braveShort(b.build)}` : ` · ${tr('settings.notFound')}`}`} hint={b.path ? `${b.path} · ${b.build}` : tr('settings.notInstalled')} />
+              <Row id="ch-{b.channel}" label={`Brave ${b.channel}${b.build ? ` ${braveShort(b.build)}` : ` · ${tr(b.path ? 'setup.unknownVersion' : 'settings.notFound')}`}`} hint={b.path ? [b.path, b.build].filter(Boolean).join(' · ') : tr('settings.notInstalled')} />
             {:else}
               <p class="px-4 py-3 text-text-3">{app.brave ? tr('settings.noBrave') : tr('settings.lookingBrave')}</p>
             {/each}

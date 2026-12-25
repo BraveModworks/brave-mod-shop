@@ -5,8 +5,17 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 pub(super) const SDK_PREVIEW_ASSET: &str = "BraveModworks-SDK-Native-Development-Preview-setup.exe";
-pub(super) const MANAGER_ASSET: &str = "BraveModworks-setup.exe";
-pub(super) const MAX_INSTALLER: usize = 96 * 1024 * 1024;
+pub(super) const MANAGER_ASSET: &str = if cfg!(target_os = "linux") {
+    "BraveModworks-x86_64.AppImage"
+} else {
+    "BraveModworks-setup.exe"
+};
+/// An AppImage carries its own web engine, so it is several times larger.
+pub(super) const MAX_INSTALLER: usize = if cfg!(target_os = "linux") {
+    192 * 1024 * 1024
+} else {
+    96 * 1024 * 1024
+};
 pub(super) const RELEASES: &str =
     "https://api.github.com/repos/BraveModworks/brave-mod-shop/releases?per_page=100";
 
@@ -68,6 +77,7 @@ pub(crate) struct VerifiedAsset {
 }
 
 impl Release {
+    #[cfg(windows)]
     pub(crate) fn optional_asset(&self, name: &str, limit: usize) -> Res<Option<VerifiedAsset>> {
         self.assets
             .iter()
@@ -109,6 +119,7 @@ impl Release {
 }
 
 impl VerifiedAsset {
+    #[cfg(windows)]
     pub(crate) fn matches(&self, bytes: &[u8]) -> bool {
         bytes.len() == self.size && format!("{:x}", Sha256::digest(bytes)) == self.sha256
     }
@@ -118,6 +129,7 @@ impl VerifiedAsset {
 pub(super) struct Update {
     pub version: String,
     pub url: String,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     asset: &'static str,
     size: usize,
     sha256: String,
@@ -150,7 +162,15 @@ fn candidate(channel: Channel, release: &Release, current: &Version) -> Option<V
     if current.pre.is_empty() && !version.pre.is_empty() {
         return None;
     }
-    (channel.accepts_release(release, &version) && version > *current).then_some(version)
+    // Releases before Linux support, or without it, are not updates on Linux.
+    // On Windows a release missing its installer stays an error.
+    let published = !cfg!(target_os = "linux")
+        || release
+            .assets
+            .iter()
+            .any(|asset| asset.name == channel.asset());
+    (published && channel.accepts_release(release, &version) && version > *current)
+        .then_some(version)
 }
 
 fn parse_asset(channel: Channel, release: &Release, version: Version) -> Res<Update> {
@@ -193,7 +213,25 @@ pub(super) fn select(current: &Version, releases: &[Release]) -> Res<Option<Upda
     select_for(Channel::SdkPreview, current, releases)
 }
 
+/// Windows programs start with `MZ`; an AppImage is an ELF file marked `AI\x02`.
+fn runnable(bytes: &[u8]) -> bool {
+    if cfg!(target_os = "linux") {
+        bytes.starts_with(b"\x7fELF") && bytes.get(8..11) == Some(b"AI\x02")
+    } else {
+        bytes.starts_with(b"MZ")
+    }
+}
+
 impl Update {
+    #[cfg(target_os = "linux")]
+    pub(super) fn page(&self) -> String {
+        format!(
+            "https://github.com/BraveModworks/brave-mod-shop/releases/tag/v{}",
+            self.version
+        )
+    }
+
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(super) fn asset_name(&self) -> &'static str {
         self.asset
     }
@@ -204,7 +242,7 @@ impl Update {
 
     pub(super) fn verify(&self, bytes: &[u8]) -> Res<()> {
         if bytes.len() == self.size
-            && bytes.starts_with(b"MZ")
+            && runnable(bytes)
             && format!("{:x}", Sha256::digest(bytes)) == self.sha256
         {
             Ok(())
@@ -231,7 +269,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const CONTENT: &[u8] = b"MZ synthetic installer";
+    const CONTENT: &[u8] = if cfg!(target_os = "linux") {
+        b"\x7fELF\x02\x01\x01\0AI\x02 synthetic AppImage"
+    } else {
+        b"MZ synthetic installer"
+    };
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()
@@ -300,7 +342,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(next.version, "0.3.1");
-        assert_eq!(next.asset_name(), "BraveModworks-setup.exe");
+        assert_eq!(next.asset_name(), MANAGER_ASSET);
     }
 
     #[test]
@@ -348,7 +390,30 @@ mod tests {
         assert!(select(&current, &[large]).is_err());
         let mut no_asset = release("0.2.0-sdk-preview.3");
         no_asset.assets.clear();
-        assert!(select(&current, &[release("0.2.0-sdk-preview.2"), no_asset]).is_err());
+        let incomplete = select(&current, &[release("0.2.0-sdk-preview.2"), no_asset]);
+        if cfg!(target_os = "linux") {
+            assert_eq!(incomplete.unwrap().unwrap().version, "0.2.0-sdk-preview.2");
+        } else {
+            assert!(incomplete.is_err());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_release_without_an_appimage_is_not_an_update() {
+        let windows_only = release_with("0.4.0", "BraveModworks-setup.exe", false);
+        let both = release_with("0.3.1", MANAGER_ASSET, false);
+        let current = v("0.3.0");
+        let next = |releases: &[Release]| {
+            select_for(Channel::BetaOrStable, &current, releases)
+                .unwrap()
+                .map(|update| update.page())
+        };
+        assert_eq!(
+            next(&[windows_only, both]).as_deref(),
+            Some("https://github.com/BraveModworks/brave-mod-shop/releases/tag/v0.3.1")
+        );
+        assert!(next(&[release_with("0.4.0", "BraveModworks-setup.exe", false)]).is_none());
     }
 
     #[test]
@@ -362,5 +427,6 @@ mod tests {
         tampered[3] ^= 1;
         assert!(update.verify(&tampered).is_err());
         assert!(update.verify(&CONTENT[..CONTENT.len() - 1]).is_err());
+        assert!(test_update(b"#!/bin/sh").verify(b"#!/bin/sh").is_err());
     }
 }
