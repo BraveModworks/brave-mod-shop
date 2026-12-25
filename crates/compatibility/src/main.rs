@@ -1,13 +1,40 @@
-use bms_compatibility::{inspect_file, recognize_reference, ReferenceStatus, REFERENCE_VERSION};
-use std::path::Path;
+use bms_compatibility::{
+    inspect_file, inspect_linux_file, recognize_reference, ReferenceStatus, REFERENCE_VERSION,
+};
 use std::process::ExitCode;
+use std::{fs::File, io::Read, path::Path};
 
 fn usage() {
-    eprintln!("Usage: bms-probe <chrome.dll>");
+    eprintln!("Usage: bms-probe <chrome.dll | Linux brave executable>");
     eprintln!("Read-only diagnostic. Never launches or modifies Brave.");
     eprintln!(
         "Exit 0 = inspected, 1 = invalid/unreadable, 2 = usage error. No exit grants activation."
     );
+}
+
+fn is_elf(path: &Path) -> bool {
+    let mut magic = [0; 4];
+    File::open(path).is_ok_and(|mut file| file.read_exact(&mut magic).is_ok())
+        && magic == *b"\x7fELF"
+}
+
+fn probe_linux(path: &Path) -> ExitCode {
+    match inspect_linux_file(path) {
+        Ok(image) => {
+            println!("platform=linux-{}", image.arch);
+            println!("build_id={}", image.build_id);
+            println!("brave={}", image.brave);
+            println!("chromium={}", image.chromium);
+            println!("activation=disabled");
+            println!("activation_reason=no-linux-adapter");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            eprintln!("activation=disabled");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -20,7 +47,11 @@ fn main() -> ExitCode {
         usage();
         return ExitCode::from(2);
     }
-    match inspect_file(Path::new(&args[0])) {
+    let path = Path::new(&args[0]);
+    if is_elf(path) {
+        return probe_linux(path);
+    }
+    match inspect_file(path) {
         Ok(image) => {
             let status = recognize_reference(&image);
             println!("machine={:#06x}", image.codeview.machine);

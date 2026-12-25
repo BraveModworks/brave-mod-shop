@@ -73,6 +73,17 @@ def listing():
 
 
 class ListingTests(unittest.TestCase):
+    def test_one_listing_may_name_windows_linux_or_both(self):
+        for platforms in (["windows-x64"], ["linux-x64"], ["windows-x64", "linux-x64"]):
+            value = listing()
+            value["compatibility"]["platforms"] = platforms
+            validate_listing(value)
+        for platforms in ([], ["macos-arm64"], ["linux-x64", "linux-x64"], "linux-x64"):
+            value = listing()
+            value["compatibility"]["platforms"] = platforms
+            with self.assertRaises(ValueError):
+                validate_listing(value)
+
     def test_valid_and_invalid_listing(self):
         validate_listing(listing())
         for field, value in [

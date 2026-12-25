@@ -206,7 +206,8 @@ def validate_listing(obj):
             and doc_path(obj["changelogPath"]), "Invalid repository or document path")
     compat = obj["compatibility"]
     exact(compat, {"platforms", "testedBraveBuilds"})
-    require(compat["platforms"] == ["windows-x64"]
+    require(compat["platforms"]
+            and unique_strings(compat["platforms"], 2, lambda s: s in ("windows-x64", "linux-x64"))
             and unique_strings(compat["testedBraveBuilds"], 32,
                                lambda s: match(s, r"[0-9]+(?:\.[0-9]+){2,3}", 40)),
             "Invalid claimed compatibility")
