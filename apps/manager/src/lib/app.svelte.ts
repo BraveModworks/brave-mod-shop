@@ -8,7 +8,7 @@ import {
   type ChangeSet, type Conflict, type Operation, type Progress, type Selection, type Step
 } from './braveChanges';
 import type { Startup } from './api';
-import { lastAppearance, rememberAppearance } from './appearance';
+import { lastAppearance } from './appearance';
 import {
   NATIVE_PREFS, PREF_DEFAULTS, changedPreference, isNativePref, loadBrowserPreferences,
   loadNativePreferences, saveBrowserPreferences, visiblePreferences, type PrefKey, type PrefValues
@@ -60,7 +60,7 @@ class App {
   storeError = $state<string | null>(null);
   storeNeedsMigration = $state(false);
   brave = $state<BraveInstall[] | null>(null);
-  prefs = $state<PrefValues>(inTauri() ? { ...PREF_DEFAULTS, ...lastAppearance() } : loadBrowserPreferences());
+  prefs = $state<PrefValues>(inTauri() ? { ...PREF_DEFAULTS } : loadBrowserPreferences());
   #prefSnapshot: PreferenceSnapshot | null = null;
   #prefWrites: Promise<unknown> = Promise.resolve();
   busy = $state(false);
@@ -81,6 +81,7 @@ class App {
       this.brave = [];
       return;
     }
+    Object.assign(this.prefs, lastAppearance());
     void this.#persistPreferences(async (current) => current);
     const startup = api.startup().catch(() => null);
     await Promise.all([
@@ -478,7 +479,6 @@ class App {
         const saved = await commit(current);
         this.#prefSnapshot = saved;
         Object.assign(this.prefs, visiblePreferences(saved.preferences));
-        rememberAppearance(this.prefs);
         return true;
       } catch (e) {
         this.#prefSnapshot = null;

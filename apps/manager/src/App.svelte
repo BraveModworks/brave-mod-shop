@@ -2,7 +2,7 @@
   import { app } from '$lib/app.svelte';
   import { onMount, untrack } from 'svelte';
   import { setLocale, tr } from '$lib/i18n.svelte';
-  import { applyAppearance } from '$lib/appearance';
+  import { applyAppearance, rememberAppearance } from '$lib/appearance';
   import { recoveryCopy, startsBrave } from '$lib/braveChanges';
   import TitleBar from '$lib/components/TitleBar.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
@@ -67,6 +67,7 @@
     void setLocale(app.prefs.lang).then((lang) => (document.documentElement.lang = lang)).catch(() => {});
   });
   $effect(() => applyAppearance(app.prefs, systemLight, systemReduce));
+  $effect(() => { if (desktop) rememberAppearance(app.prefs); });
   let shown = app.route;
   $effect(() => {
     // Setting it on the first draw as well would force one more full layout.
