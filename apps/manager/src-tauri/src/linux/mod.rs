@@ -6,7 +6,9 @@ pub(crate) mod instance;
 
 use crate::Res;
 use std::{
-    env, fs,
+    env,
+    ffi::{OsStr, OsString},
+    fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -49,31 +51,44 @@ fn classify(exe: PathBuf, image: Option<PathBuf>, mount: Option<PathBuf>) -> Ins
     }
 }
 
-/// A system program, without the library paths an AppImage sets for itself.
-pub(crate) fn system_command(program: &str) -> Command {
+/// Set by the AppImage runtime and its GTK start script for this process alone.
+const IMAGE_ONLY: [&str; 5] = ["APPDIR", "APPIMAGE", "ARGV0", "GTK_THEME", "OWD"];
+
+/// Another program, started without what an AppImage sets for itself.
+pub(crate) fn system_command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     if let Install::AppImage(_) = install() {
         let mount = env::var_os("APPDIR").map(PathBuf::from).unwrap_or_default();
         for (name, value) in env::vars_os() {
-            let kept: Vec<_> = env::split_paths(&value)
-                .filter(|part| !part.starts_with(&mount))
-                .collect();
-            if kept.len() == env::split_paths(&value).count() {
-                continue;
-            }
-            match env::join_paths(kept) {
-                Ok(rest) if !rest.is_empty() => command.env(name, rest),
-                _ => command.env_remove(name),
+            match outside_value(&name, &value, &mount) {
+                Some(rest) if rest == value => &mut command,
+                Some(rest) => command.env(name, rest),
+                None => command.env_remove(name),
             };
         }
+        // The start script moves into the image, which is gone once it exits.
+        command.current_dir("/");
     }
     command.stdin(Stdio::null()).stderr(Stdio::null());
     command
 }
 
+/// What a variable holds outside the image, or nothing if only the image set it.
+fn outside_value(name: &OsStr, value: &OsStr, mount: &Path) -> Option<OsString> {
+    if IMAGE_ONLY.iter().any(|own| name == *own) {
+        return None;
+    }
+    if !env::split_paths(value).any(|part| part.starts_with(mount)) {
+        return Some(value.into());
+    }
+    let rest = env::split_paths(value)
+        .filter(|part| !part.as_os_str().is_empty() && !part.starts_with(mount));
+    env::join_paths(rest).ok().filter(|rest| !rest.is_empty())
+}
+
 /// Opens a folder of the manager, or a page of its release, with the desktop's
 /// own handler. Callers pass only values the manager built itself.
-pub(crate) fn open(target: &std::ffi::OsStr) -> Res<()> {
+pub(crate) fn open(target: &OsStr) -> Res<()> {
     let mut child = system_command("xdg-open")
         .arg(target)
         .stdout(Stdio::null())
@@ -129,6 +144,27 @@ mod tests {
         let built = root.join("target/debug/bms-manager-app");
         assert_eq!(classify(built, None, None), Install::Development);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn other_programs_do_not_inherit_the_image() {
+        let mount = Path::new("/tmp/.mount_example");
+        let outside = |name: &str, value: &str| {
+            outside_value(name.as_ref(), value.as_ref(), mount)
+                .map(|value| value.into_string().unwrap())
+        };
+        assert_eq!(outside("GTK_THEME", "Adwaita:light"), None);
+        assert_eq!(outside("APPIMAGE", "/home/a/BraveModworks.AppImage"), None);
+        assert_eq!(outside("GTK_PATH", "/tmp/.mount_example//usr/lib"), None);
+        assert_eq!(
+            outside("LD_LIBRARY_PATH", "/tmp/.mount_example/usr/lib:"),
+            None
+        );
+        assert_eq!(
+            outside("PATH", "/tmp/.mount_example/usr/bin:/usr/bin:/bin").unwrap(),
+            "/usr/bin:/bin"
+        );
+        assert_eq!(outside("LANG", "pt_PT.UTF-8").unwrap(), "pt_PT.UTF-8");
     }
 
     #[test]

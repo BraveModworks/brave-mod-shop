@@ -7,7 +7,6 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
 
 const FAIL: &str = "appUpdate.failed";
@@ -59,13 +58,8 @@ impl Staged {
     pub(super) fn launch(self, update: &Update) -> Res<()> {
         self.replace(update)?;
         crate::linux::instance::release();
-        let mut command = Command::new(&self.image);
-        // The new image sets its own; these name this one's mount.
-        for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
-            command.env_remove(name);
-        }
-        command
-            .stdin(Stdio::null())
+        // The new image sets its own environment; this one's mount goes away.
+        crate::linux::system_command(&self.image)
             .spawn()
             .map(|_| ())
             .map_err(|_| FAIL.into())
