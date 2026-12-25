@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { compatibilitySidecar, signCompatibility } from './prepare-brave-runtime-assets.mjs';
+import {
+  compatibilitySidecar, compatibilitySidecarV2, signCompatibility, supportsStackPalette,
+} from './prepare-brave-runtime-assets.mjs';
 import { createDelta, fetchDeltaBases, runtimeFiles, sha256 } from './brave-runtime-delta.mjs';
 
 const expected = {
@@ -33,6 +35,23 @@ test('sidecar binds exact v1 bytes and records both valid native capability valu
       group_border,
     });
   }
+});
+
+test('v2 adds stack colors only when both built files can hand them over', () => {
+  const name = 'bmw-stack-palette-v1.rgb';
+  const controller = Buffer.from(`MZ ${name}`);
+  const adapter = Buffer.concat([Buffer.from('MZ '), Buffer.from(name, 'utf16le')]);
+  const other = Buffer.from('MZ');
+  assert.equal(supportsStackPalette([controller, other, adapter]), true);
+  assert.equal(supportsStackPalette([controller, other, other]), false);
+  assert.equal(supportsStackPalette([other, adapter, adapter]), false);
+  assert.equal(supportsStackPalette([adapter, other, controller]), false);
+
+  const v1 = compatibilitySidecar(manifest, { sha256: expected.chrome, group_border: true }, expected);
+  const { capabilities, ...rest } = JSON.parse(v1);
+  assert.deepEqual(JSON.parse(compatibilitySidecarV2(v1, true)),
+    { ...rest, schema_version: 2, capabilities: [...capabilities, 'ui.theme'] });
+  assert.deepEqual(JSON.parse(compatibilitySidecarV2(v1, false)), { ...rest, schema_version: 2, capabilities });
 });
 
 test('sidecar requires the verified image, explicit boolean, and valid revision', () => {
@@ -166,9 +185,17 @@ test('the publication command rechecks both staged bytes and bindings before sig
   await writeFile(join(assets, name), name);
   await assert.rejects(readFile(signature), { code: 'ENOENT' });
 
+  const v2 = join(assets, 'runtime-compat-v2.json');
+  const staged = await readFile(v2);
+  await writeFile(v2, compatibilitySidecarV2(staged, true));
+  assert.match(run('sign', pem).stderr, /metadata changed/);
+  await writeFile(v2, staged);
+
   assert.equal(run('sign', pem).status, 0);
-  const sidecar = await readFile(join(assets, 'runtime-compat.json'));
-  assert.ok(verify(null, Buffer.concat([Buffer.from('BMW-RUNTIME-COMPAT-V1\0'), sidecar]),
-    publicKey, await readFile(signature)));
+  for (const file of ['runtime-compat', 'runtime-compat-v2']) {
+    const sidecar = await readFile(join(assets, `${file}.json`));
+    assert.ok(verify(null, Buffer.concat([Buffer.from('BMW-RUNTIME-COMPAT-V1\0'), sidecar]),
+      publicKey, await readFile(join(assets, `${file}.sig`))));
+  }
   assert.match(run('sign').stderr, /Unexpected file/);
 });

@@ -54,7 +54,7 @@ The stable runtime workflow checks the latest official Windows x64 Brave release
 
 The daily Beta preflight records separate results for verified compatibility, a required ABI mismatch, and unavailable or unverifiable symbols. It opens or updates the Beta tracking issue for a confirmed required ABI mismatch and closes it after a compatible check. Manual Beta and Nightly checks report results in Actions.
 
-Runtime prereleases keep the v1 tag, `runtime.json`, and the three full runtime binaries. `runtime-compat.json` binds capabilities and the verified group-border status to the exact manifest SHA-256. A publication step can sign those compatibility bytes with a PKCS#8 PEM Ed25519 key from `BMS_RUNTIME_COMPAT_SIGNING_KEY`. The raw signature covers `BMW-RUNTIME-COMPAT-V1`, a zero byte, and the entire sidecar. A compact `runtime-delta.bin` may accompany the full assets when the previous runtime gives a smaller verified update.
+Runtime prereleases keep the v1 tag, `runtime.json`, and the three full runtime binaries. `runtime-compat.json` binds capabilities and the verified group-border status to the exact manifest SHA-256. A publication step can sign those compatibility bytes with a PKCS#8 PEM Ed25519 key from `BMS_RUNTIME_COMPAT_SIGNING_KEY`. The raw signature covers `BMW-RUNTIME-COMPAT-V1`, a zero byte, and the entire sidecar. `runtime-compat-v2.json` repeats that sidecar as schema 2 and adds `ui.theme` when both the built controller and adapter can exchange stack colors. Managers up to 0.3.0 refuse unknown capabilities in v1 and ignore the v2 file. A compact `runtime-delta.bin` may accompany the full assets when the previous runtime gives a smaller verified update.
 
 ## Distribution ownership
 
