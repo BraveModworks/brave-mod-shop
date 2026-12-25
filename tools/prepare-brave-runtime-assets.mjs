@@ -9,7 +9,11 @@ const maxBindings = 256 * 1024;
 const version = /^[1-9][0-9]{0,3}(?:\.(?:0|[1-9][0-9]{0,4})){3}$/;
 const sha = /^[0-9a-f]{64}$/;
 const domain = Buffer.from('BMW-RUNTIME-COMPAT-V1\0', 'ascii');
+// Managers up to 0.3.0 refuse a v1 sidecar that lists anything else.
 const capabilities = ['ui.layout.tabs', 'ui.layout.rows', 'ui.tab-groups', 'settings.local'];
+// The controller hands the approved stack colors to the adapter in this file.
+const stackPalette = 'bmw-stack-palette-v1.rgb';
+const sidecarFiles = ['runtime-compat', 'runtime-compat-v2'];
 
 class RuntimeValidationError extends Error {}
 
@@ -57,6 +61,21 @@ export function compatibilitySidecar(manifestBytes, bindings, expected) {
   }) + '\n');
 }
 
+/** Stack colors need both ends of the handover, so look for it in the built files. */
+export function supportsStackPalette([controller, , adapter]) {
+  return controller.includes(stackPalette) && adapter.includes(Buffer.from(stackPalette, 'utf16le'));
+}
+
+/** The v2 sidecar repeats v1 and can add stack colors. Older managers never read it. */
+export function compatibilitySidecarV2(sidecar, stackColors) {
+  const v1 = parseJson(sidecar);
+  return Buffer.from(JSON.stringify({
+    ...v1,
+    schema_version: 2,
+    capabilities: stackColors ? [...v1.capabilities, 'ui.theme'] : v1.capabilities,
+  }) + '\n');
+}
+
 export function signCompatibility(bytes, pem) {
   try {
     if (!pem.trim().startsWith('-----BEGIN PRIVATE KEY-----')) throw new Error();
@@ -81,7 +100,7 @@ async function verifyBundle(assets, bindingsPath, expected) {
     if (sha256(bytes) !== manifest[key]) throw new RuntimeValidationError('A runtime binary did not match the manifest.');
     return bytes;
   }));
-  return { sidecar, targets };
+  return { sidecars: [sidecar, compatibilitySidecarV2(sidecar, supportsStackPalette(targets))], targets };
 }
 
 async function main([command, assets, bindingsPath, baseMetadataPath]) {
@@ -90,7 +109,7 @@ async function main([command, assets, bindingsPath, baseMetadataPath]) {
   }
   const allowed = new Set(['runtime.json', ...runtimeFiles.map(([name]) => name)]);
   if (command === 'sign') {
-    allowed.add('runtime-compat.json');
+    for (const name of sidecarFiles) allowed.add(`${name}.json`);
     allowed.add('runtime-delta.bin');
   }
   for (const entry of await readdir(assets, { withFileTypes: true })) {
@@ -98,22 +117,29 @@ async function main([command, assets, bindingsPath, baseMetadataPath]) {
       throw new RuntimeValidationError('Unexpected file in runtime assets.');
     }
   }
-  const { sidecar, targets } = await verifyBundle(assets, bindingsPath, {
+  const { sidecars, targets } = await verifyBundle(assets, bindingsPath, {
     version: process.env.BRAVE_BUILD,
     revision: Number(process.env.NEXT_REVISION),
     brave: process.env.BRAVE_SHA256,
     chrome: process.env.CHROME_SHA256,
   });
-  const sidecarPath = join(assets, 'runtime-compat.json');
   if (command === 'sign') {
-    if (!(await readBounded(sidecarPath, maxManifest)).equals(sidecar)) {
-      throw new RuntimeValidationError('The staged compatibility metadata changed during verification.');
+    for (const [index, name] of sidecarFiles.entries()) {
+      if (!(await readBounded(join(assets, `${name}.json`), maxManifest)).equals(sidecars[index])) {
+        throw new RuntimeValidationError('The staged compatibility metadata changed during verification.');
+      }
     }
     const key = process.env.BMS_RUNTIME_COMPAT_SIGNING_KEY;
-    if (key) await writeFile(join(assets, 'runtime-compat.sig'), signCompatibility(sidecar, key), { flag: 'wx' });
+    if (key) {
+      for (const [index, name] of sidecarFiles.entries()) {
+        await writeFile(join(assets, `${name}.sig`), signCompatibility(sidecars[index], key), { flag: 'wx' });
+      }
+    }
     return;
   }
-  await writeFile(sidecarPath, sidecar, { flag: 'wx' });
+  for (const [index, name] of sidecarFiles.entries()) {
+    await writeFile(join(assets, `${name}.json`), sidecars[index], { flag: 'wx' });
+  }
   if (baseMetadataPath) {
     try {
       const base = parseJson(await readBounded(baseMetadataPath, 512 * 1024));

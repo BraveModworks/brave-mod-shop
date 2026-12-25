@@ -362,6 +362,7 @@ jobs:
             ${{ runner.temp }}/runtime-assets/runtime-launcher.exe
             ${{ runner.temp }}/runtime-assets/runtime-adapter.dll
             ${{ runner.temp }}/runtime-assets/runtime-compat.json
+            ${{ runner.temp }}/runtime-assets/runtime-compat-v2.json
             ${{ runner.temp }}/runtime-assets/runtime-delta.bin
           if-no-files-found: error
           retention-days: 7
@@ -455,8 +456,8 @@ jobs:
             printf -- '- Optional group border: %s\n' "$GROUP_BORDER"
           } > "$notes"
           files=("$assets/runtime.json" "$assets/runtime-controller.exe" "$assets/runtime-launcher.exe"
-            "$assets/runtime-adapter.dll" "$assets/runtime-compat.json")
-          for optional in runtime-compat.sig runtime-delta.bin; do
+            "$assets/runtime-adapter.dll" "$assets/runtime-compat.json" "$assets/runtime-compat-v2.json")
+          for optional in runtime-compat.sig runtime-compat-v2.sig runtime-delta.bin; do
             if [[ -f "$assets/$optional" ]]; then
               files+=("$assets/$optional")
             fi
