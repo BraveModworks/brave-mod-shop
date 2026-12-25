@@ -40,7 +40,7 @@
     return () => light.removeEventListener('change', on);
   });
   $effect(() => {
-    document.documentElement.lang = setLocale(lang);
+    void setLocale(lang).then((loaded) => (document.documentElement.lang = loaded)).catch(() => {});
     document.documentElement.classList.toggle('light', isLight);
   });
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -1,6 +1,7 @@
 //! Observe the supported install location without reading a browser profile.
 //! File metadata triggers revalidation. It never authorizes activation.
 use bms_supervisor::RuntimeTabPreview;
+use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     mem::size_of,
@@ -31,14 +32,16 @@ impl Installation {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct InstalledBuild {
     pub(super) version: String,
     exe: FileStamp,
     image: FileStamp,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 struct FileStamp {
     path: PathBuf,
     size: u64,

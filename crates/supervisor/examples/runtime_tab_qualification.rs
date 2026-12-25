@@ -177,13 +177,14 @@ mod qualification {
         }
 
         fn registry(&self, now: u64) -> io::Result<Vec<u8>> {
-            let image = bms_compatibility::inspect_file(
-                &self.application()?.join(&self.version).join("chrome.dll"),
-            )
-            .map_err(io::Error::other)?;
-            if image.sha256 != hex(&self.chrome_pin) {
-                return Err(io::Error::other("browser image differs from reviewed pin"));
-            }
+            // Only the reviewed pin enters the registry. Admission hashes the
+            // whole image against it, so hashing it here as well would only
+            // delay every activation.
+            let mut image =
+                fs::File::open(self.application()?.join(&self.version).join("chrome.dll"))?;
+            let size = image.metadata()?.len();
+            let codeview =
+                bms_compatibility::read_codeview(&mut image, size).map_err(io::Error::other)?;
             let adapter = checked_bytes(
                 &self.root.join("native-module.dll"),
                 64 * 1024 * 1024,
@@ -199,9 +200,9 @@ mod qualification {
                 "issued_at_unix": now, "expires_at_unix": now + self.lifetime().as_secs(),
                 "adapters": [{
                     "id": "runtime-tab-qualification", "abi": 1,
-                    "browser": { "machine": image.codeview.machine, "pdb": image.codeview.pdb,
-                        "guid": image.codeview.guid, "age": image.codeview.age,
-                        "size": image.size, "sha256": image.sha256 },
+                    "browser": { "machine": codeview.machine, "pdb": codeview.pdb,
+                        "guid": codeview.guid, "age": codeview.age,
+                        "size": size, "sha256": hex(&self.chrome_pin) },
                     "adapter_size": adapter.len(), "adapter_sha256": hex(&self.adapter_pin),
                     "supervised_preview": {
                         "launcher_sha256": hex(&self.launcher_pin),
@@ -296,7 +297,7 @@ mod qualification {
         if input.interactive {
             let control = Arc::new(InteractivePreviewControl::new());
             if input.regular_profile {
-                println!("Press Enter to disable the mod without terminating Brave. The local session has an eight-hour upper limit.");
+                println!("Press Enter to disable the mod without terminating Brave. The mod stays on until you do, or until Brave closes.");
             } else {
                 println!("Disposable browser fixture only. Press Enter to request authenticated Stop. The session stops before its 180-second deadline.");
             }
@@ -331,7 +332,11 @@ mod qualification {
                                 State::Stopped | State::Faulted => return,
                                 _ => {}
                             }
-                            std::thread::sleep(Duration::from_millis(100));
+                            std::thread::sleep(Duration::from_millis(if running {
+                                100
+                            } else {
+                                20
+                            }));
                         }
                     })?;
             }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, bundleSettingCount, errText, type Bundle, type ConfiguredSettings, type PreviewSettingEdit, type Status } from '$lib/api';
   import { getLocale, tr } from '$lib/i18n.svelte';
+  import { recoveryCopy } from '$lib/braveChanges';
   import { app } from '$lib/app.svelte';
   import { fromGrouped, fromSdk, same, type FieldDef } from '$lib/fields';
   import SchemaForm from './SchemaForm.svelte';
@@ -89,7 +90,7 @@
   {#if error}<p role="alert" class="mb-2 text-err">{error}</p>{/if}
   {#if snapshot}
     {#if app.regularBlocked}
-      <p role="status" class="mb-3 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-text-2">{tr(app.regular.phase === 'recovery' ? 'native.recovery' : 'native.busy')}</p>
+      <p role="status" class="mb-3 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-text-2">{tr(app.regular.phase === 'recovery' ? recoveryCopy(app.regular).text : 'native.busy')}</p>
     {/if}
     <p class="mb-3 text-[12.5px] text-text-2">{tr('mod.form.saved')}</p>
     {#if resourceFields.length}<p class="mb-3 text-[12.5px] text-text-2">{tr('modSettings.resourcePreviewOnly')}</p>{/if}

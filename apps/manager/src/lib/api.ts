@@ -47,7 +47,10 @@ export type RegularStatus = {
   runtimeRevision?: number | null;
   runtimeUpdateReady?: boolean;
   crashLogging?: boolean;
-  failure?: 'native.activationRecovery' | null;
+  failure?: 'native.activationRecovery' | 'native.activationClosed' | 'native.browserCrashed' | null;
+  /** Absent on older managers, which could only promise a restart. */
+  browserRunning?: boolean;
+  recoveryRestart?: boolean;
 };
 export type Startup = {
   available: boolean; enabled: boolean; openBrave: boolean; atSignIn: boolean; browserRunning: boolean;

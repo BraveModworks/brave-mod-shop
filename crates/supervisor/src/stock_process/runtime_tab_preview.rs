@@ -22,6 +22,8 @@ use fixture::validate_fixture;
 use interactive::RunMode;
 pub use interactive::{InteractivePreviewControl, InteractivePreviewState};
 use lease::{unix_now, Lease};
+#[cfg(feature = "regular-profile-preview")]
+pub use regular::RegularBuildDigests;
 
 /// All paths, pins, scope and the consented digest come from the trusted
 /// qualification controller. The package cannot choose any of them.

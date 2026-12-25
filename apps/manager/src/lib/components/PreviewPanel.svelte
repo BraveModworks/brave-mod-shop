@@ -68,11 +68,13 @@
         <p class="text-[12.5px] text-text-3">{tr('native.runtimeRevision', { revision: app.regular.runtimeRevision })}</p>
       {/if}
     </div>
-    <label class="flex items-center gap-3 text-[13px]">
+    <div class="flex items-center gap-2">
+    <label class="flex h-8 items-center gap-3 rounded-md border border-line bg-raised px-3 text-[13px]">
       <Switch bind:checked={() => wanted, toggle} disabled={nativeMode ? !app.canStage(b) : app.busy || (!active && (!!app.store?.safeMode || app.regularBlocked || !!app.pending))} aria-label={tr(nativeMode ? 'batch.toggle' : 'preview.toggleLabel', { name: b.name })} />
       {tr(nativeMode ? wanted !== active ? (wanted ? 'batch.enable' : 'batch.disable') : 'native.action' : 'preview.action')}
     </label>
     <Button variant="ghost" size="sm" disabled={app.busy || app.regularBlocked} onclick={() => (confirmRemove = true)}>{tr('mod.form.remove')}</Button>
+    </div>
   </header>
   {#if app.store?.safeMode}
     <p class="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-text-2">{tr('preview.safeMode')}</p>

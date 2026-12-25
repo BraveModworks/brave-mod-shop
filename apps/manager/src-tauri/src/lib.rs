@@ -49,6 +49,61 @@ struct Store {
 
 type Res<T> = Result<T, String>;
 
+impl Store {
+    fn unopened(data: Option<&Path>) -> Self {
+        Self {
+            manager: Mutex::new(Err(StoreProblem::unavailable(
+                "The store is still opening.",
+            ))),
+            regular: Mutex::new(regular_runtime::RegularRuntime::unopened()),
+            dir: data.map(|d| d.join("preview-store")).unwrap_or_default(),
+            plan: Mutex::new(None),
+        }
+    }
+
+    /// Verify and open everything while holding both locks. Call `locked` once
+    /// they are held: from then on, a command waits for the opened stores.
+    fn open(&self, data: Res<PathBuf>, locked: impl FnOnce()) {
+        let mut manager = self.manager.lock().unwrap_or_else(|e| e.into_inner());
+        let regular = self.regular.lock();
+        locked();
+        let Ok(mut regular) = regular else { return };
+        *manager = data
+            .as_ref()
+            .map_err(StoreProblem::unavailable)
+            .and_then(|_| open_store(&self.dir));
+        *regular = regular_runtime::RegularRuntime::new(
+            data.map(|d| d.join("regular-tab-runtime"))
+                .unwrap_or_default(),
+        );
+        #[cfg(all(windows, feature = "regular-profile-dev"))]
+        if manager.is_ok() {
+            regular.log_manager_start();
+        }
+    }
+}
+
+/// Opening the stores verifies every imported mod and the bundled runtime.
+/// Doing that in `setup` kept the window blank until it was done.
+fn open_in_background(app: tauri::AppHandle, data: Res<PathBuf>) -> std::io::Result<()> {
+    let (send, locked) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("open-stores".into())
+        .spawn(move || {
+            app.state::<Store>().open(data, || {
+                let _ = send.send(());
+            });
+            #[cfg(all(windows, feature = "regular-profile-dev"))]
+            {
+                regular_runtime::update::start(&app);
+                regular_runtime::prune_sessions(&app);
+            }
+        })?;
+    // Returns as soon as the thread holds the locks, or has ended.
+    let _ = locked.recv();
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StoreProblem {
@@ -540,7 +595,20 @@ async fn form_normalize(schema: String, key: String, value: Value) -> Res<Value>
 
 // ---- Preferences (bms_manager::preferences) -------------------------------------
 
-struct Prefs(Mutex<Result<PreferenceStore, String>>);
+/// Opened on first use, which is the webview asking for its appearance.
+struct Prefs {
+    data: Res<PathBuf>,
+    store: Mutex<Option<Res<PreferenceStore>>>,
+}
+
+impl Prefs {
+    fn new(data: Res<PathBuf>) -> Self {
+        Self {
+            data,
+            store: Mutex::new(None),
+        }
+    }
+}
 
 fn open_prefs(dir: &Path) -> Res<PreferenceStore> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -557,7 +625,13 @@ fn open_prefs(dir: &Path) -> Res<PreferenceStore> {
 }
 
 fn with_prefs<T>(p: &State<'_, Prefs>, f: impl FnOnce(&mut PreferenceStore) -> Res<T>) -> Res<T> {
-    match &mut *p.0.lock().unwrap_or_else(|e| e.into_inner()) {
+    let open = || open_prefs(&p.data.clone()?.join("preferences"));
+    match p
+        .store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(open)
+    {
         Ok(store) => f(store),
         Err(e) => Err(format!("Preferences couldn’t be opened: {e}")),
     }
@@ -566,6 +640,20 @@ fn with_prefs<T>(p: &State<'_, Prefs>, f: impl FnOnce(&mut PreferenceStore) -> R
 #[tauri::command]
 async fn get_preferences(p: State<'_, Prefs>) -> Res<PreferenceSnapshot> {
     with_prefs(&p, |s| s.snapshot().map_err(|e| e.to_string()))
+}
+
+/// `--bg` of the light theme in tokens.css.
+const LIGHT_BACKGROUND: tauri::window::Color = tauri::window::Color(247, 248, 250, 255);
+
+fn opens_light(prefs: &State<'_, Prefs>, system: Option<tauri::Theme>) -> bool {
+    use bms_manager::preferences::Theme;
+    with_prefs(prefs, |s| s.snapshot().map_err(|e| e.to_string())).is_ok_and(|saved| {
+        match saved.preferences.appearance.theme {
+            Theme::Light => true,
+            Theme::System => system == Some(tauri::Theme::Light),
+            Theme::Dark => false,
+        }
+    })
 }
 
 /// Revision-bound: a stale webview write is refused instead of overwriting a newer edit.
@@ -696,36 +784,18 @@ pub fn run() {
             let data = linux::data_dir(app.handle());
             #[cfg(not(target_os = "linux"))]
             let data = app.path().app_data_dir().map_err(|e| e.to_string());
-            let dir = data
-                .clone()
-                .map(|d| d.join("preview-store"))
-                .map_err(StoreProblem::unavailable);
-            let manager = dir.clone().and_then(|d| open_store(&d));
-            app.manage(Prefs(Mutex::new(
-                data.clone()
-                    .and_then(|d| open_prefs(&d.join("preferences"))),
-            )));
-            app.manage(Projects::new(data));
-            let regular = regular_runtime::RegularRuntime::new(
-                dir.as_ref()
-                    .ok()
-                    .and_then(|d| d.parent())
-                    .map(|d| d.join("regular-tab-runtime"))
-                    .unwrap_or_default(),
-            );
-            #[cfg(all(windows, feature = "regular-profile-dev"))]
-            if manager.is_ok() {
-                regular.log_manager_start();
-            }
-            app.manage(Store {
-                manager: Mutex::new(manager),
-                regular: Mutex::new(regular),
-                dir: dir.unwrap_or_default(),
-                plan: Mutex::new(None),
-            });
+            app.manage(Prefs::new(data.clone()));
+            app.manage(Projects::new(data.clone()));
             app.manage(prompt::Prompts::default());
-            #[cfg(all(windows, feature = "regular-profile-dev"))]
-            regular_runtime::update::start(app.handle());
+            app.manage(Store::unopened(data.as_deref().ok()));
+            open_in_background(app.handle().clone(), data)?;
+            if let Some(window) = app.get_webview_window("main") {
+                // The configured color is the dark one. Match a light theme before
+                // the page draws, so the window opens without a flash.
+                if opens_light(&app.state::<Prefs>(), window.theme().ok()) {
+                    let _ = window.set_background_color(Some(LIGHT_BACKGROUND));
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -813,6 +883,38 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn commands_wait_for_stores_that_open_in_the_background() {
+        let data = scratch("background-open");
+        let store = std::sync::Arc::new(Store::unopened(Some(&data)));
+        assert!(store.manager.lock().unwrap().is_err());
+        let (send, locked) = std::sync::mpsc::channel();
+        let opening = store.clone();
+        let root = data.clone();
+        let thread = std::thread::spawn(move || {
+            opening.open(Ok(root), || {
+                send.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            });
+        });
+        locked.recv().unwrap();
+        // The lock is held already, so this sees the opened store only.
+        assert_eq!(
+            store.manager.lock().unwrap().as_ref().unwrap().revision(),
+            1
+        );
+        assert!(store.regular.lock().is_ok());
+        assert!(store.dir.join("state.json").is_file());
+        thread.join().unwrap();
+
+        let missing = Store::unopened(None);
+        missing.open(Err("No data folder".into()), || {});
+        let problem = missing.manager.lock().unwrap();
+        assert_eq!(problem.as_ref().err().unwrap().message, "No data folder");
+        drop(store);
+        fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

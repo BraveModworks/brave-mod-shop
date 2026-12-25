@@ -273,28 +273,7 @@ fn failed_controller_exit_is_attributed_to_the_mod_after_reopening_the_manager()
         .unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(23));
 
-    runtime.session = Some(Session {
-        members: Vec::new(),
-        palette: None,
-        package: Package {
-            id: "org.example.tabs".into(),
-            version: "1.0.0".into(),
-        },
-        child,
-        control: None,
-        running: Arc::new(AtomicBool::new(true)),
-        scope_reported: true,
-        pins: assets::Pins {
-            version: "158.1.100.62".into(),
-            brave_sha256: String::new(),
-            chrome_sha256: String::new(),
-            controller_sha256: String::new(),
-            launcher_sha256: String::new(),
-            adapter_sha256: String::new(),
-        },
-        revision: 1,
-        group_border: None,
-    });
+    runtime.session = Some(launch::tests::session(child, &root.0.join("session-1-2")));
     fs::write(runtime.pending(), "session-1-2").unwrap();
     let consent = runtime.generation();
     assert_eq!(runtime.status().phase, "recovery");

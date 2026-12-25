@@ -81,6 +81,10 @@ pub(super) struct RegularStatus {
     pub crash_logging: bool,
     /// Fixed local diagnostic key; never browser or arbitrary runtime text.
     pub failure: Option<&'static str>,
+    /// Whether applying a change has to restart Brave or only start it.
+    pub browser_running: bool,
+    /// Recovery has to close an open Brave that may still hold changes.
+    pub recovery_restart: bool,
 }
 
 impl RegularStatus {
@@ -99,6 +103,8 @@ pub(crate) mod diagnostic;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod install;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
+mod measure;
+#[cfg(all(windows, feature = "regular-profile-dev"))]
 mod restart;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 mod session;
@@ -107,12 +113,31 @@ pub(super) mod update;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 pub(super) use session::RegularRuntime;
 
+/// Free the space of old sessions. Failing only leaves them for next time.
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+pub(super) fn prune_sessions(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let store = app.state::<super::Store>();
+    if super::lock_regular_owner(&store).is_err() {
+        return;
+    }
+    let root = match store.regular.lock() {
+        Ok(runtime) => runtime.root().to_owned(),
+        Err(_) => return,
+    };
+    let _ = session::recovery::prune_sessions(&root);
+}
+
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
 pub(super) struct RegularRuntime;
 
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
 impl RegularRuntime {
     pub fn new(_root: PathBuf) -> Self {
+        Self
+    }
+
+    pub fn unopened() -> Self {
         Self
     }
 
@@ -137,6 +162,8 @@ impl RegularRuntime {
             runtime_update_ready: false,
             crash_logging: false,
             failure: None,
+            browser_running: false,
+            recovery_restart: false,
         }
     }
 
@@ -159,7 +186,7 @@ impl RegularRuntime {
     pub fn start(
         &mut self,
         _activation: Activation,
-        _at_sign_in: bool,
+        _start_only: bool,
         _progress: Progress<'_>,
     ) -> Result<(), String> {
         Err(UNAVAILABLE.into())
@@ -179,7 +206,11 @@ impl RegularRuntime {
         Err(UNAVAILABLE.into())
     }
 
-    pub fn recover_and_restart(&mut self, _progress: Progress<'_>) -> Result<(), String> {
+    pub fn recover_and_restart(
+        &mut self,
+        _restart: bool,
+        _progress: Progress<'_>,
+    ) -> Result<(), String> {
         Err(UNAVAILABLE.into())
     }
 }

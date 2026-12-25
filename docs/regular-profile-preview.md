@@ -250,8 +250,9 @@ security switches. Only the newly owned process can receive an authenticated
 package grant; a normal singleton handoff cannot attach to an existing
 browser. Release image pins after mapped-image attestation.
 
-The local session requires explicit operator consent and has an eight-hour
-upper limit. The regular controller bounds admission and the authenticated
+The local session requires explicit operator consent. It lasts until the mods
+are turned off, Brave closes or the manager exits. Its signed lease ends after
+30 days, because a signed registry can't grant more than 31. The regular controller bounds admission and the authenticated
 activation exchange to 60 seconds. Confirmed activation starts a separate
 20-second scope-observation interval, still bounded by the signed lease and
 Stop reserve. A slow startup cannot consume that interval; absent scope or

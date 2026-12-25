@@ -154,6 +154,27 @@ export function rememberedMods(store: Status): Bundle[] | undefined {
   } catch { return undefined; }
 }
 
+/** Applying opens a closed Brave. Only an open one has to restart. */
+export const startsBrave = (status: RegularStatus) => status.browserRunning === false;
+
+/** What recovery asks for, and whether it has to close Brave at all. */
+export function recoveryCopy(status: RegularStatus) {
+  const restart = status.recoveryRestart !== false;
+  return {
+    restart,
+    text: status.failure === 'native.browserCrashed' || (restart && status.failure)
+      ? status.failure : restart ? 'native.recovery' : 'native.recoveryClosed',
+    action: restart ? 'native.recover' : 'native.clear'
+  } as const;
+}
+
+/** The last confirmed mods, when nothing but a closed session keeps them off. */
+export function resumable(store: Status | null, status: RegularStatus): Bundle[] | undefined {
+  if (!store || store.active || store.safeMode || !status.available || status.phase !== 'off') return;
+  const mods = rememberedMods(store);
+  return mods?.every(mod => eligible(mod, status)) ? mods : undefined;
+}
+
 const policy = 'bmw.conflicts';
 export function loadPolicy(): { keep: boolean; choices: Map<string, string> } {
   try {

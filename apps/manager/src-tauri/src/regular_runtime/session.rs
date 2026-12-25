@@ -4,21 +4,28 @@ use super::{
     assets,
     diagnostic::{self, Event, Operation},
     install::{self, Installation, InstalledBuild},
+    measure::{Measured, Measurements},
     plan::Member,
     restart, Activation, Package, Progress, RegularStatus, Step,
 };
+mod ended;
 mod launch;
 pub(super) mod recovery;
+use bms_supervisor::RuntimeTabPreview;
+use ended::{Browser, Watch};
 use recovery::{check_ancestors, completed_previous, remove_acknowledged_pending};
 use std::{
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    time::Duration,
 };
+
+const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct Session {
     package: Package,
@@ -31,6 +38,8 @@ struct Session {
     pins: assets::Pins,
     revision: u32,
     group_border: Option<bool>,
+    directory: PathBuf,
+    watch: Option<Watch>,
 }
 
 pub(crate) struct RegularRuntime {
@@ -40,6 +49,7 @@ pub(crate) struct RegularRuntime {
     failure: Option<&'static str>,
     generation: u64,
     installation: Installation,
+    measurements: Measurements,
     runtime_lookup: &'static str,
     embedded_runtime: Option<Arc<assets::Runtime>>,
     compatible: Option<Arc<assets::Runtime>>,
@@ -47,24 +57,38 @@ pub(crate) struct RegularRuntime {
     last_active: Option<(String, u32)>,
     rejected_update: Option<(String, u32)>,
     recovery_pins: Option<assets::Pins>,
+    /// The browser of a session whose controller was lost while it was open.
+    lost: Option<(Watch, PathBuf)>,
 }
 
 impl RegularRuntime {
     pub fn new(root: PathBuf) -> Self {
         Self {
+            measurements: Measurements::open(&root),
+            embedded_runtime: assets::embedded().ok().map(Arc::new),
             root,
+            ..Self::unopened()
+        }
+    }
+
+    /// Holds the place of a runtime that is still being opened.
+    pub fn unopened() -> Self {
+        Self {
+            measurements: Measurements::default(),
+            root: PathBuf::new(),
             session: None,
             fault: false,
             failure: None,
             generation: 0,
             installation: Installation::Checking,
             runtime_lookup: "waiting",
-            embedded_runtime: assets::embedded().ok().map(Arc::new),
+            embedded_runtime: None,
             compatible: None,
             next_runtime: None,
             last_active: None,
             rejected_update: None,
             recovery_pins: None,
+            lost: None,
         }
     }
 
@@ -78,14 +102,39 @@ impl RegularRuntime {
             Err(error) if error.kind() == io::ErrorKind::NotFound)
     }
 
+    /// Retire a marker whose session is known to be over. Native changes end
+    /// with the browser that held them, so closing it leaves nothing to undo.
     fn clear_completed(&mut self) {
-        if !self.fault
-            && self.session.is_none()
-            && completed_previous(&self.root)
-            && fs::remove_file(self.pending()).is_ok()
-        {
-            self.fault = false;
+        if self.session.is_some() {
+            return;
         }
+        match self.lost.as_ref().map(|(watch, _)| watch.browser()) {
+            Some(Browser::Closed) => {
+                self.lost = None;
+                if remove_acknowledged_pending(&self.pending()).is_ok()
+                    && self.advance_generation().is_ok()
+                {
+                    self.fault = false;
+                    self.failure = None;
+                    self.recovery_pins = None;
+                }
+            }
+            Some(Browser::Crashed) => {
+                if let Some((_, directory)) = self.lost.take() {
+                    self.crashed(&directory);
+                }
+            }
+            Some(Browser::Open) | None => {}
+        }
+        if !self.fault && (completed_previous(&self.root) || ended::previous_over(&self.root)) {
+            let _ = fs::remove_file(self.pending());
+        }
+    }
+
+    fn crashed(&mut self, directory: &Path) {
+        ended::record_crash(directory);
+        self.fault = true;
+        self.failure = Some("native.browserCrashed");
     }
 
     fn poll(&mut self) {
@@ -108,6 +157,12 @@ impl RegularRuntime {
             self.last_active = Some((session.pins.version.clone(), session.revision));
             let _ = diagnostic::record(&self.root, Some(&session.package), Event::ScopeReady);
         }
+        if session.watch.is_none() {
+            if let Ok(watch) = Watch::attach(session.child.id(), &session.directory) {
+                let _ = watch.record(&session.directory);
+                session.watch = Some(watch);
+            }
+        }
         match session.child.try_wait() {
             Ok(None) => {}
             Ok(Some(exit)) => {
@@ -115,17 +170,38 @@ impl RegularRuntime {
                 let pins = session.pins.clone();
                 let stop_requested = session.control.is_none();
                 let package = session.package.clone();
+                let directory = session.directory.clone();
+                let watch = session.watch.take();
                 self.session = None;
                 if self.advance_generation().is_err() {
                     self.fault = true;
                 }
                 let restoration_confirmed = completed_previous(&self.root);
+                let restored = exit.success() && restoration_confirmed;
+                // The controller cannot restore a browser that is gone. That
+                // is how every session ends when the user just closes Brave.
+                let browser = match &watch {
+                    _ if restored => None,
+                    Some(watch) => Some(watch.browser()),
+                    None => ended::previous_over(&self.root).then_some(Browser::Closed),
+                };
                 // Do not discard a previously observed fault even if a
                 // subsequent process observation succeeds.
                 self.fault = self.fault
-                    || !exit.success()
-                    || !restoration_confirmed
+                    || !(restored || browser == Some(Browser::Closed))
                     || fs::remove_file(self.pending()).is_err();
+                match browser {
+                    Some(Browser::Closed) => {
+                        self.failure = (!had_scope).then_some("native.activationClosed");
+                        self.record(Some(&package), Event::BrowserClosed);
+                    }
+                    Some(Browser::Crashed) => {
+                        self.crashed(&directory);
+                        self.record(Some(&package), Event::BrowserCrashed);
+                    }
+                    Some(Browser::Open) => self.lost = watch.map(|watch| (watch, directory)),
+                    None => {}
+                }
                 self.record(
                     Some(&package),
                     Event::ControllerExited {
@@ -140,7 +216,9 @@ impl RegularRuntime {
                     self.recovery_pins = Some(pins);
                 }
                 if self.fault && !had_scope {
-                    self.failure = Some("native.activationRecovery");
+                    if browser != Some(Browser::Crashed) {
+                        self.failure = Some("native.activationRecovery");
+                    }
                     self.reject_update(attempted);
                 }
             }
@@ -175,6 +253,8 @@ impl RegularRuntime {
             None if self.recovery_required() => ("recovery", None),
             None => ("off", None),
         };
+        // Unknown counts as running: never promise a plain start.
+        let browser_running = RuntimeTabPreview::regular_browser_running().unwrap_or(true);
         RegularStatus {
             cancelled: false,
             generation: self.generation,
@@ -236,6 +316,10 @@ impl RegularRuntime {
             }),
             crash_logging: diagnostic::enabled(&self.root),
             failure: self.failure,
+            browser_running,
+            recovery_restart: phase == "recovery"
+                && browser_running
+                && !ended::processes_gone(&self.root),
         }
     }
 
@@ -249,6 +333,11 @@ impl RegularRuntime {
             }
         }
         Ok(())
+    }
+
+    /// Where finished sessions can be pruned without holding the runtime lock.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
     }
 
     pub(crate) fn log_manager_start(&self) {
@@ -345,6 +434,11 @@ impl RegularRuntime {
             Installation::Missing => "missing",
             Installation::Updating(_) => "updating",
             Installation::Present(_) if self.compatible.is_some() => "compatible",
+            Installation::Present(installed)
+                if self.measurements.awaited(installed) && self.candidates().next().is_some() =>
+            {
+                "checking"
+            }
             Installation::Present(_) => "unsupported",
         }
     }
@@ -353,7 +447,24 @@ impl RegularRuntime {
         if self.embedded_runtime.is_none() {
             return Ok(());
         }
-        self.update_installation(install::observe(&self.installation))
+        self.update_installation(install::observe(&self.installation))?;
+        if self.measurements.poll(&self.root) {
+            self.select_compatible_runtime();
+        }
+        if self.candidates().next().is_some() {
+            if let Installation::Present(installed) = &self.installation {
+                self.measurements.request(installed);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn measured(&self, installed: &InstalledBuild) -> Option<Measured> {
+        self.measurements.known(installed).cloned()
+    }
+
+    pub(super) fn record_measurement(&mut self, measured: Measured) {
+        self.measurements.record(&self.root, measured);
     }
 
     fn update_installation(&mut self, next: Installation) -> Result<(), String> {
@@ -386,18 +497,29 @@ impl RegularRuntime {
     }
 
     fn select_compatible_runtime(&mut self) {
-        self.compatible = self.match_runtime(|pins| restart::validate_build(pins).is_ok());
+        self.compatible = self
+            .installed_build()
+            .and_then(|installed| self.measurements.known(installed).map(|m| (installed, m)))
+            .and_then(|(installed, measured)| {
+                self.match_runtime(|pins| measured.matches(installed, pins))
+            });
+    }
+
+    /// Runtimes for the installed version, newest first.
+    fn candidates(&self) -> impl Iterator<Item = &Arc<assets::Runtime>> {
+        let version = self.installed_build().map(|build| build.version.as_str());
+        self.next_runtime
+            .iter()
+            .chain(self.embedded_runtime.iter())
+            .filter(move |runtime| version == Some(runtime.pins.version.as_str()))
     }
 
     fn match_runtime(
         &self,
         verify: impl Fn(&assets::Pins) -> bool,
     ) -> Option<Arc<assets::Runtime>> {
-        let installed = self.installed_build()?;
-        self.next_runtime
-            .iter()
-            .chain(self.embedded_runtime.iter())
-            .find(|runtime| installed.version == runtime.pins.version && verify(&runtime.pins))
+        self.candidates()
+            .find(|runtime| verify(&runtime.pins))
             .cloned()
     }
 
@@ -451,7 +573,10 @@ impl RegularRuntime {
 
     fn compatible_runtime(&self) -> Result<Arc<assets::Runtime>, String> {
         let candidate = self.compatible.as_ref().ok_or("native.unsupportedBuild")?;
-        restart::validate_build(&candidate.pins)?;
+        // Its files must still be the ones that were measured.
+        if install::observe(&self.installation) != self.installation {
+            return Err("native.unsupportedBuild".into());
+        }
         Ok(Arc::clone(candidate))
     }
 
@@ -471,10 +596,11 @@ impl RegularRuntime {
 
     /// The exact package has been approved. Verify the supported browser
     /// before stopping an existing session or requesting normal closure.
+    /// `start_only` consent covers opening Brave, never closing one.
     pub fn start(
         &mut self,
         activation: Activation,
-        at_sign_in: bool,
+        start_only: bool,
         progress: Progress<'_>,
     ) -> Result<(), String> {
         self.preflight()?;
@@ -510,8 +636,8 @@ impl RegularRuntime {
         let prepared = launch::Prepared::new(&self.root, &preview.bytes, &runtime, &set)
             .map_err(|_| "native.startFailed")?;
         self.failure = None;
-        let was_running = if at_sign_in {
-            // Even if Brave opened during consent, sign-in has no Stop or close authority.
+        let was_running = if start_only {
+            // Even if Brave opened during consent, there is no Stop or close authority.
             self.allow_mutation()?;
             restart::require_idle(true)?;
             false
@@ -519,7 +645,7 @@ impl RegularRuntime {
             self.stop_cleanly(progress)?;
             restart::close(Some(pins), progress)?
         };
-        restart::require_idle(at_sign_in)?;
+        restart::require_idle(start_only)?;
         progress(Step::Launching);
         let result = prepared.spawn(
             &self.root,
@@ -570,7 +696,11 @@ impl RegularRuntime {
             progress(Step::Restoring);
         }
         self.stop();
-        if !restart::wait_until(|| !self.busy(), 60, || std::thread::sleep(restart::POLL)) {
+        if !restart::wait_until(
+            || !self.busy(),
+            restart::retries(STOP_TIMEOUT),
+            || std::thread::sleep(restart::POLL),
+        ) {
             return Err("native.stopTimeout".into());
         }
         // Never close Brave before an active session's authenticated Stop
@@ -596,12 +726,23 @@ impl RegularRuntime {
         restart::reopen(was_running, Some(&pins.pins), progress)
     }
 
-    pub fn recover_and_restart(&mut self, progress: Progress<'_>) -> Result<(), String> {
+    pub fn recover_and_restart(
+        &mut self,
+        restart_allowed: bool,
+        progress: Progress<'_>,
+    ) -> Result<(), String> {
         if self.busy() {
             return Err("native.busy".into());
         }
         if !self.recovery_required() {
             return Ok(());
+        }
+        // Any Brave that is open now was started later and holds no changes.
+        if ended::processes_gone(&self.root) {
+            return self.acknowledge();
+        }
+        if !restart_allowed {
+            return self.recover();
         }
         // An already-closed browser can still be recovered if its build
         // changed. A running unsupported image requires manual close.
@@ -623,8 +764,12 @@ impl RegularRuntime {
         if !self.recovery_required() {
             return Ok(());
         }
-        bms_supervisor::RuntimeTabPreview::require_regular_recovery_idle()
+        RuntimeTabPreview::require_regular_recovery_idle()
             .map_err(|_| "native.closeBrave".to_string())?;
+        self.acknowledge()
+    }
+
+    fn acknowledge(&mut self) -> Result<(), String> {
         check_ancestors(&self.root).map_err(|_| "native.recovery")?;
         // Retain prior session files and recovery evidence. Explicit native
         // consent and a closed browser are required before clearing the lock.
@@ -633,6 +778,7 @@ impl RegularRuntime {
         self.fault = false;
         self.failure = None;
         self.recovery_pins = None;
+        self.lost = None;
         Ok(())
     }
 }
