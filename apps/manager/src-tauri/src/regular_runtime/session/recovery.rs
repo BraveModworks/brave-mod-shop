@@ -15,10 +15,58 @@ pub(super) fn pending_session(root: &Path) -> Option<PathBuf> {
 
 /// `session-<pid>-<stamp>`. Nothing else in the runtime directory matches.
 pub(super) fn is_session_name(name: &str) -> bool {
+    session_stamp(name).is_some()
+}
+
+fn session_stamp(name: &str) -> Option<u128> {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    name.strip_prefix("session-")
-        .and_then(|suffix| suffix.split_once('-'))
-        .is_some_and(|(pid, stamp)| digits(pid) && digits(stamp))
+    let (pid, stamp) = name.strip_prefix("session-")?.split_once('-')?;
+    (digits(pid) && digits(stamp)).then(|| stamp.parse().ok())?
+}
+
+const EXPIRED: &str = "expired-";
+/// Enough to look into a problem that was noticed a few sessions later.
+const KEPT_SESSIONS: usize = 3;
+
+/// Remove old sessions, each of which holds its own copy of the runtime.
+/// The recovery marker's session and the newest few always stay.
+pub(in crate::regular_runtime) fn prune_sessions(root: &Path) -> io::Result<()> {
+    check_ancestors(root)?;
+    let marker = root.join("pending");
+    let pending = pending_session(root);
+    if pending.is_none() && fs::symlink_metadata(&marker).is_ok() {
+        return Err(io::Error::other("unreadable recovery marker"));
+    }
+    let mut sessions = Vec::new();
+    for entry in fs::read_dir(root)?.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        if name.strip_prefix(EXPIRED).is_some_and(is_session_name) {
+            // Left over from an earlier removal that was interrupted.
+            let _ = fs::remove_dir_all(entry.path());
+        } else if let Some(stamp) = session_stamp(name) {
+            sessions.push((stamp, entry.path()));
+        }
+    }
+    sessions.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, session) in sessions.into_iter().skip(KEPT_SESSIONS) {
+        let Some(name) = session.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if pending.as_ref() == Some(&session) {
+            continue;
+        }
+        // Windows refuses to rename a folder whose files are in use, so a
+        // session that is somehow still running keeps all of its files.
+        let expired = root.join(format!("{EXPIRED}{name}"));
+        if fs::rename(&session, &expired).is_ok() {
+            let _ = fs::remove_dir_all(expired);
+        }
+    }
+    Ok(())
 }
 
 // A successful authenticated Stop remains observable even if the
@@ -81,4 +129,76 @@ pub(in crate::regular_runtime) fn check_ancestors(path: &Path) -> io::Result<()>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    fn names(root: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn only_old_finished_sessions_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in [
+            "session-9-1",
+            "session-8-2",
+            "session-7-3",
+            "session-6-10",
+            "session-5-11",
+            "session-4-12",
+            "expired-session-1-0",
+            "updates",
+            "session-notes",
+        ] {
+            fs::create_dir_all(root.join(name).join("host")).unwrap();
+            fs::write(root.join(name).join("host").join("adapter.dll"), b"MZ").unwrap();
+        }
+        fs::write(root.join("measured-build.json"), b"{}").unwrap();
+        fs::write(root.join("session-1-1"), b"not a folder").unwrap();
+        fs::write(root.join("pending"), "session-9-1").unwrap();
+        let in_use = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(root.join("session-8-2").join("host").join("adapter.dll"))
+            .unwrap();
+
+        prune_sessions(root).unwrap();
+        let mut expected = vec![
+            "measured-build.json",
+            "pending",
+            "session-1-1",
+            "session-4-12",
+            "session-5-11",
+            "session-6-10",
+            "session-9-1",
+            "session-notes",
+            "updates",
+        ];
+        let mut left = names(root);
+        // Wine may rename a folder with open files. Windows never does.
+        left.retain(|name| !name.ends_with("session-8-2"));
+        assert_eq!(left, expected);
+        drop(in_use);
+
+        // A marker that can't be read may name any of them.
+        fs::write(root.join("pending"), "somewhere else").unwrap();
+        fs::create_dir(root.join("session-3-4")).unwrap();
+        assert!(prune_sessions(root).is_err());
+        assert!(root.join("session-3-4").is_dir());
+
+        fs::remove_file(root.join("pending")).unwrap();
+        prune_sessions(root).unwrap();
+        expected.retain(|name| !["pending", "session-9-1"].contains(name));
+        assert_eq!(names(root), expected);
+    }
 }

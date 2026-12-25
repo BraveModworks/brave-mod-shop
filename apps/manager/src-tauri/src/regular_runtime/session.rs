@@ -65,14 +65,24 @@ impl RegularRuntime {
     pub fn new(root: PathBuf) -> Self {
         Self {
             measurements: Measurements::open(&root),
+            embedded_runtime: assets::embedded().ok().map(Arc::new),
             root,
+            ..Self::unopened()
+        }
+    }
+
+    /// Holds the place of a runtime that is still being opened.
+    pub fn unopened() -> Self {
+        Self {
+            measurements: Measurements::default(),
+            root: PathBuf::new(),
             session: None,
             fault: false,
             failure: None,
             generation: 0,
             installation: Installation::Checking,
             runtime_lookup: "waiting",
-            embedded_runtime: assets::embedded().ok().map(Arc::new),
+            embedded_runtime: None,
             compatible: None,
             next_runtime: None,
             last_active: None,
@@ -322,6 +332,11 @@ impl RegularRuntime {
             }
         }
         Ok(())
+    }
+
+    /// Where finished sessions can be pruned without holding the runtime lock.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
     }
 
     pub(crate) fn log_manager_start(&self) {

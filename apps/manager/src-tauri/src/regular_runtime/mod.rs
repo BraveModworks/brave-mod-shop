@@ -96,12 +96,31 @@ pub(super) mod update;
 #[cfg(all(windows, feature = "regular-profile-dev"))]
 pub(super) use session::RegularRuntime;
 
+/// Free the space of old sessions. Failing only leaves them for next time.
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+pub(super) fn prune_sessions(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let store = app.state::<super::Store>();
+    if super::lock_regular_owner(&store).is_err() {
+        return;
+    }
+    let root = match store.regular.lock() {
+        Ok(runtime) => runtime.root().to_owned(),
+        Err(_) => return,
+    };
+    let _ = session::recovery::prune_sessions(&root);
+}
+
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
 pub(super) struct RegularRuntime;
 
 #[cfg(not(all(windows, feature = "regular-profile-dev")))]
 impl RegularRuntime {
     pub fn new(_root: PathBuf) -> Self {
+        Self
+    }
+
+    pub fn unopened() -> Self {
         Self
     }
 
