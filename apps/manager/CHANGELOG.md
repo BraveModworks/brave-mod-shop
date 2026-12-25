@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Start Brave with the mods you last used in one click. When Brave is closed, the manager says so and offers to start it instead of asking for a restart.
+- Discover shows listings as cards, with search beside the title and the safety notice above them. Listings and icons from the last visit appear at once and refresh in the background.
+- A page that fails to draw shows a message with **Try again**. The rest of the manager keeps working.
+
+### Performance
+
+- Draw the window outline and saved theme first, then load the current page and language. Other pages load while the manager is idle.
+- Open the mod store, the bundled runtime and preferences without holding up the window.
+- Measure each installed Brave build once instead of hashing its browser image on every check.
+- Stop redrawing the window while nothing changes, and stop checking for changes while it is minimized with mods off.
+
+### Fixes
+
+- Closing Brave with mods on is a normal end of the session. It no longer asks you to recover and restart. A real crash is reported as one, and clearing it leaves a closed Brave closed.
+- Agreeing to start Brave never closes a Brave window you opened in the meantime.
+- Remove the runtime copies that every activation left behind. The newest three sessions and any session that needs recovery are kept.
+- Load every bundled font in the packaged app. Its content policy blocked the smallest files.
+
 ## 0.3.0 - 2026-12-23
 
 ### Features

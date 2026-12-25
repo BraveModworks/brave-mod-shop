@@ -8,6 +8,7 @@ import {
   type ChangeSet, type Conflict, type Operation, type Progress, type Selection, type Step
 } from './braveChanges';
 import type { Startup } from './api';
+import { lastAppearance, rememberAppearance } from './appearance';
 import {
   NATIVE_PREFS, PREF_DEFAULTS, changedPreference, isNativePref, loadBrowserPreferences,
   loadNativePreferences, saveBrowserPreferences, visiblePreferences, type PrefKey, type PrefValues
@@ -59,7 +60,7 @@ class App {
   storeError = $state<string | null>(null);
   storeNeedsMigration = $state(false);
   brave = $state<BraveInstall[] | null>(null);
-  prefs = $state<PrefValues>(inTauri() ? { ...PREF_DEFAULTS } : loadBrowserPreferences());
+  prefs = $state<PrefValues>(inTauri() ? { ...PREF_DEFAULTS, ...lastAppearance() } : loadBrowserPreferences());
   #prefSnapshot: PreferenceSnapshot | null = null;
   #prefWrites: Promise<unknown> = Promise.resolve();
   busy = $state(false);
@@ -81,18 +82,21 @@ class App {
       return;
     }
     void this.#persistPreferences(async (current) => current);
-    try {
-      this.store = await api.status();
-      this.storeError = null;
-      this.storeNeedsMigration = false;
-    } catch (error) {
-      this.storeError = errText(error);
-      this.storeNeedsMigration = isStoreProblem(error) && error.requiresMigration;
-    }
-    try { this.brave = await api.detectBrave(); } catch { this.brave = []; }
-    await this.refreshRegular();
-    try { this.startup = await api.startup(); }
-    catch { this.startup = null; }
+    const startup = api.startup().catch(() => null);
+    await Promise.all([
+      api.status().then((store) => {
+        this.store = store;
+        this.storeError = null;
+        this.storeNeedsMigration = false;
+      }).catch((error) => {
+        this.storeError = errText(error);
+        this.storeNeedsMigration = isStoreProblem(error) && error.requiresMigration;
+      }),
+      api.detectBrave().catch(() => []).then((brave) => (this.brave = brave)),
+      this.refreshRegular()
+    ]);
+    // Last, because opening at sign-in acts on everything above.
+    this.startup = await startup;
   }
 
   async setStartup(enabled: boolean, openBrave: boolean) {
@@ -393,7 +397,8 @@ class App {
     try {
       const status = await api.regularStatus();
       if (epoch === this.#regularEpoch) {
-        this.regular = status;
+        // Most polls change nothing. Replacing the status would redraw every view that reads it.
+        if (JSON.stringify(status) !== JSON.stringify(this.regular)) this.regular = status;
         if (!this.regularChanging && this.#confirming) this.#finishRestart(status);
         if (status.runtimeLookup !== 'complete' || status.installedBuild !== this.#runtimeCheckedBuild) {
           this.#runtimeCheckedBuild = null;
@@ -473,6 +478,7 @@ class App {
         const saved = await commit(current);
         this.#prefSnapshot = saved;
         Object.assign(this.prefs, visiblePreferences(saved.preferences));
+        rememberAppearance(this.prefs);
         return true;
       } catch (e) {
         this.#prefSnapshot = null;

@@ -631,6 +631,20 @@ async fn get_preferences(p: State<'_, Prefs>) -> Res<PreferenceSnapshot> {
     with_prefs(&p, |s| s.snapshot().map_err(|e| e.to_string()))
 }
 
+/// `--bg` of the light theme in tokens.css.
+const LIGHT_BACKGROUND: tauri::window::Color = tauri::window::Color(247, 248, 250, 255);
+
+fn opens_light(prefs: &State<'_, Prefs>, system: Option<tauri::Theme>) -> bool {
+    use bms_manager::preferences::Theme;
+    with_prefs(prefs, |s| s.snapshot().map_err(|e| e.to_string())).is_ok_and(|saved| {
+        match saved.preferences.appearance.theme {
+            Theme::Light => true,
+            Theme::System => system == Some(tauri::Theme::Light),
+            Theme::Dark => false,
+        }
+    })
+}
+
 /// Revision-bound: a stale webview write is refused instead of overwriting a newer edit.
 #[tauri::command]
 async fn set_preferences(
@@ -752,6 +766,13 @@ pub fn run() {
             app.manage(prompt::Prompts::default());
             app.manage(Store::unopened(data.as_deref().ok()));
             open_in_background(app.handle().clone(), data)?;
+            if let Some(window) = app.get_webview_window("main") {
+                // The configured color is the dark one. Match a light theme before
+                // the page draws, so the window opens without a flash.
+                if opens_light(&app.state::<Prefs>(), window.theme().ok()) {
+                    let _ = window.set_background_color(Some(LIGHT_BACKGROUND));
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

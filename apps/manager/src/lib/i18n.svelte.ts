@@ -1,8 +1,5 @@
 import { IntlMessageFormat } from 'intl-messageformat';
 import en from './locales/en-US.json';
-import pt from './locales/pt-PT.json';
-import es from './locales/es.json';
-import de from './locales/de.json';
 
 export const LANGUAGE_NAMES = {
   'en-US': 'English (United States)',
@@ -12,13 +9,32 @@ export const LANGUAGE_NAMES = {
 } as const;
 export type Locale = keyof typeof LANGUAGE_NAMES;
 export type Message = keyof typeof en;
-const catalogs = { 'en-US': en, 'pt-PT': pt, es, de } satisfies Record<Locale, Record<Message, string>>;
+type Catalog = Record<Message, string>;
+
+/** English is built in as the fallback. Other languages load when they are chosen. */
+const catalogs: Partial<Record<Locale, Catalog>> = { 'en-US': en };
+const loaders: Partial<Record<Locale, () => Promise<{ default: Catalog }>>> = {
+  'pt-PT': () => import('./locales/pt-PT.json'),
+  es: () => import('./locales/es.json'),
+  de: () => import('./locales/de.json')
+};
 
 let locale = $state<Locale>('en-US');
+let wanted: Locale = 'en-US';
+/** Arguments, plurals and quoting. Without these a message is its own result. */
+const SYNTAX = /[{}']/;
+// The default compares each language with every locale of the system first. All of
+// the manager's languages are known to be supported.
+IntlMessageFormat.resolveLocale = (locales) => new Intl.Locale(typeof locales === 'string' ? locales : locales[0]);
 const formatters = new Map<string, IntlMessageFormat>();
 
-export function setLocale(value: string): Locale {
-  locale = Object.hasOwn(catalogs, value) ? value as Locale : 'en-US';
+/** Switches language once its catalog is there. The latest choice always wins. */
+export async function setLocale(value: string): Promise<Locale> {
+  const next: Locale = Object.hasOwn(LANGUAGE_NAMES, value) ? value as Locale : 'en-US';
+  wanted = next;
+  const load = loaders[next];
+  if (!catalogs[next] && load) catalogs[next] = (await load()).default;
+  if (wanted === next) locale = next;
   return locale;
 }
 
@@ -37,7 +53,10 @@ export function tr(key: Message, values: Readonly<Record<string, string | number
   const cacheKey = tag + ':' + key;
   let formatter = formatters.get(cacheKey);
   if (!formatter) {
-    formatter = new IntlMessageFormat(catalogs[tag][key], tag, undefined, { ignoreTag: true });
+    const message = (catalogs[tag] ?? en)[key];
+    // Most messages have no ICU syntax, and preparing a formatter is what costs time.
+    if (!SYNTAX.test(message)) return message;
+    formatter = new IntlMessageFormat(message, tag, undefined, { ignoreTag: true });
     formatters.set(cacheKey, formatter);
   }
   return String(formatter.format(values));
