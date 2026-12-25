@@ -19,18 +19,19 @@ struct Request {
     Member items[capacity]{};
 };
 struct Rect {
-    std::uint16_t x{}, y{}, width{}, height{};
+    std::uint16_t x, y, width, height;
 };
 struct Response {
-    std::uint32_t accepted{}, count{};
-    std::uint16_t height{}, primary_right{};
-    std::uint32_t reserved{};
-    Rect rects[capacity]{};
+    std::uint32_t accepted, count;
+    std::uint16_t height, primary_right;
+    std::uint32_t reserved;
+    Rect rects[capacity];
 };
 static_assert(sizeof(Member)==8 && sizeof(Rect)==8);
 static_assert(sizeof(Request)==272 && offsetof(Request, items)==16);
 static_assert(sizeof(Response)==272 && offsetof(Response, rects)==16);
 static_assert(std::is_trivially_copyable_v<Request> && std::is_standard_layout_v<Request>);
-static_assert(std::is_trivially_copyable_v<Response> && std::is_standard_layout_v<Response>);
+static_assert(std::is_trivial_v<Rect> && std::is_standard_layout_v<Rect>);
+static_assert(std::is_trivial_v<Response> && std::is_standard_layout_v<Response>);
 extern "C" Response bms_plan_visible_rows_v1(Request request);
 }

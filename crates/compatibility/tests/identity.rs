@@ -227,6 +227,19 @@ fn reference_identity_matches_only_all_fields() {
     assert_eq!(recognize_reference(&changed), ReferenceStatus::Unknown);
 }
 #[test]
+fn rejects_unbacked_and_virtual_size_exceeding_rvas() {
+    let mut zero_raw = fixture();
+    put32(&mut zero_raw, 412, 0);
+    assert!(parse(&zero_raw).is_err());
+
+    let mut short_virtual = fixture();
+    // Debug directory sits at RVA 0x1000..0x101c (28 bytes), RSDS at 0x1040.
+    // Limiting VirtualSize to 0x50 leaves the RSDS record outside mapped virtual bytes.
+    put32(&mut short_virtual, 400, 0x50);
+    assert!(parse(&short_virtual).is_err());
+}
+
+#[test]
 fn arbitrary_prefixes_and_corrupted_fields_do_not_panic() {
     let b = fixture();
     for n in 0..b.len() {

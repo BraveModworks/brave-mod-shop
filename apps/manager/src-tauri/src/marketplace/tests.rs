@@ -115,7 +115,7 @@ fn distribution_status_requires_both_flags_and_carries_no_authority() {
         let status = check_features(serde_json::from_value(flags).unwrap()).unwrap();
         assert_eq!(
             serde_json::to_value(status).unwrap(),
-            json!({"distributionAdvertised": advertised})
+            json!({"distributionAdvertised": advertised, "downloadsAdvertised": downloads})
         );
     }
 }
@@ -150,13 +150,66 @@ fn release_history_projects_only_version_and_plain_text() {
         json!([{"version": "1.0.0", "changelog": "First release"}])
     );
     let invalid = ReleaseNote {
+        id: None,
         version: "1.0.0".into(),
+        channel: None,
         changelog: Some("bad\0text".into()),
+        sha256: None,
+        byte_length: None,
+        capabilities: Vec::new(),
+        verified_builds: Vec::new(),
     };
     assert_eq!(
         project_releases(vec![invalid]).unwrap_err(),
         MarketplaceError::InvalidResponse
     );
+}
+
+#[test]
+fn release_metadata_icon_paths_and_install_prompt_validate() {
+    let sha = "a".repeat(64);
+    assert_eq!(
+        parse_icon_path(&format!("/media/{sha}.png")),
+        Some((sha.as_str(), "png"))
+    );
+    for bad in [
+        "/media/../escape.png",
+        "/media/short.png",
+        "/media/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.svg",
+    ] {
+        assert!(parse_icon_path(bad).is_none(), "{bad}");
+    }
+    assert!(valid_image_magic(b"\x89PNG\r\n\x1a\n...", "png"));
+    assert!(!valid_image_magic(b"not png", "png"));
+    assert_eq!(encode_base64(b"Man"), "TWFu");
+    assert_eq!(encode_base64(b"Ma"), "TWE=");
+    assert!(valid_uuid(&random_uuid_v4()));
+
+    let release = json!({
+        "id": "a5c6d4e0-7c4d-4f63-9c9a-31b5e9c01201",
+        "version": "0.2.0",
+        "channel": "beta",
+        "changelog": "Beta 1",
+        "sha256": sha,
+        "byte_length": 4679,
+        "capabilities": ["ui.layout.tabs", "ui.layout.rows"],
+        "verified_builds": [{"brave": "159.1.101.63", "platform": "windows-x64"}]
+    });
+    let parsed = project_releases(serde_json::from_value(json!([release])).unwrap()).unwrap();
+    assert_eq!(parsed[0].byte_length, Some(4679));
+    assert_eq!(parsed[0].verified_builds.len(), 1);
+
+    for updating in [false, true] {
+        let prompt = install_prompt(
+            "Stack Tabs",
+            "github.repository.r1477317975",
+            "0.2.0",
+            &sha,
+            &["ui.layout.tabs".into()],
+            updating,
+        );
+        crate::prompt::assert_keys_in_catalogs(&prompt);
+    }
 }
 
 #[test]

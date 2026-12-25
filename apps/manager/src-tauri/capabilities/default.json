@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "The main window: the manager's own commands plus the four window controls. No shell, filesystem or HTTP access.",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
@@ -11,6 +13,8 @@
     "allow-marketplace-page",
     "allow-marketplace-listing",
     "allow-marketplace-status",
+    "allow-marketplace-icon",
+    "allow-marketplace-install",
     "allow-store-status",
     "allow-migrate-preview-store",
     "allow-export-diagnostics",
@@ -20,6 +24,16 @@
     "allow-enable-preview",
     "allow-disable-preview",
     "allow-set-safe-mode",
+    "allow-get-startup",
+    "allow-set-startup",
+    "allow-launch-startup-brave",
+    "allow-regular-status",
+    "allow-check-runtime-update",
+    "allow-set-crash-logging",
+    "allow-plan-regular-previews",
+    "allow-enable-regular-preview",
+    "allow-disable-regular-preview",
+    "allow-recover-regular-preview",
     "allow-preview-settings",
     "allow-set-preview-setting",
     "allow-select-preview-image",
@@ -39,6 +53,8 @@
     "allow-preview-project",
     "allow-project-document",
     "allow-save-project-document",
-    "allow-export-project"
+    "allow-export-project",
+    "allow-check-manager-update",
+    "allow-install-manager-update"
   ]
 }

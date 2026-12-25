@@ -27,8 +27,28 @@ impl<'a> Lease<'a> {
         timeout: Duration,
         guard: Option<&'a dyn Fn() -> io::Result<()>>,
     ) -> io::Result<Self> {
-        if timeout.is_zero() || timeout > Duration::from_secs(300) {
-            return Err(io::Error::other("invalid isolated preview deadline"));
+        Self::bounded(floor, expiry, timeout, Duration::from_secs(300), guard)
+    }
+
+    #[cfg(feature = "regular-profile-preview")]
+    pub(super) fn new_regular(
+        floor: u64,
+        expiry: u64,
+        timeout: Duration,
+        guard: Option<&'a dyn Fn() -> io::Result<()>>,
+    ) -> io::Result<Self> {
+        Self::bounded(floor, expiry, timeout, crate::REGULAR_PROFILE_LIMIT, guard)
+    }
+
+    fn bounded(
+        floor: u64,
+        expiry: u64,
+        timeout: Duration,
+        maximum: Duration,
+        guard: Option<&'a dyn Fn() -> io::Result<()>>,
+    ) -> io::Result<Self> {
+        if timeout.is_zero() || timeout > maximum {
+            return Err(io::Error::other("invalid preview deadline"));
         }
         let wall = SystemTime::now()
             .duration_since(UNIX_EPOCH)

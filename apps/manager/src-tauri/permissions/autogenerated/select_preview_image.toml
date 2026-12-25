@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-select-preview-image"
+description = "Enables the select_preview_image command without any pre-configured scope."
+commands.allow = ["select_preview_image"]
+
+[[permission]]
+identifier = "deny-select-preview-image"
+description = "Denies the select_preview_image command without any pre-configured scope."
+commands.deny = ["select_preview_image"]

@@ -1,6 +1,7 @@
 // Typed wrappers for the manager's IPC commands (src-tauri/src/lib.rs).
 // bms-manager validates every request; the UI never sends file paths.
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import type { Plan, Selection, SessionRef, Step } from './braveChanges';
 import type { GroupedSchema } from './fields';
 import { tr, type Message } from './i18n.svelte';
 
@@ -14,6 +15,8 @@ export type SettingValue = boolean | number;
 export type Bundle = {
   id: string; name: string; version: string; sha256: string; size: number;
   capabilities: string[]; settings: Setting[]; groupedSettingCount: number;
+  nativeTabPolicy?: boolean;
+  nativeClaim?: 'layout' | 'theme' | 'surface' | 'accent' | null;
 };
 export const bundleSettingCount = (bundle: Bundle) => bundle.settings.length + bundle.groupedSettingCount;
 
@@ -27,6 +30,33 @@ export type PreviewSettingEdit =
   | { action: 'resetGrouped'; key: string }
   | { action: 'resetAll' };
 export type Status = { previews: Bundle[]; active: string | null; safeMode: boolean; revision: number };
+export type RegularStatus = {
+  generation: number;
+  members?: Selection[];
+  cancelled?: boolean;
+  available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
+  compatibility: 'unavailable' | 'checking' | 'missing' | 'updating' | 'unsupported' | 'compatible';
+  runtimeLookup?: 'disabled' | 'waiting' | 'checking' | 'complete' | 'failed';
+  installedBuild?: string | null;
+  sessionBuild?: string | null;
+  capabilities?: string[];
+  groupBorder?: boolean | null;
+  sessionGroupBorder?: boolean | null;
+  runtimeTrust?: 'embedded' | 'github' | 'signed' | null;
+  runtimeRevision?: number | null;
+  runtimeUpdateReady?: boolean;
+  crashLogging?: boolean;
+  failure?: 'native.activationRecovery' | null;
+};
+export type Startup = {
+  available: boolean; enabled: boolean; openBrave: boolean; atSignIn: boolean; browserRunning: boolean;
+};
+
+function progressChannel(report: (step: Step) => void) {
+  const channel = new Channel<Step>();
+  channel.onmessage = report;
+  return channel;
+}
 export type Usage = { path: string; bytes: number; files: number };
 export type PreviewEntry = { id: string; version: string; sha256: string; size: number };
 export type CleanupPlan = { objects: PreviewEntry[]; unusedImages: number; candidateBytes: number; retainedPending: number };
@@ -50,12 +80,26 @@ export const inTauri = () => '__TAURI_INTERNALS__' in window;
 export const api = {
   status: () => invoke<Status>('store_status'),
   migratePreviewStore: () => invoke<Status | null>('migrate_preview_store'),
-  exportDiagnostics: () => invoke<boolean>('export_diagnostics'),
+  exportDiagnostics: (modId?: string) => invoke<boolean>('export_diagnostics', { modId }),
+  setCrashLogging: (enabled: boolean) => invoke<RegularStatus>('set_crash_logging', { enabled }),
   importPreview: () => invoke<Status | null>('import_preview'),
   inspectBundle: () => invoke<Bundle | null>('inspect_bundle'),
   remove: (id: string) => invoke<Status>('remove_preview', { id }),
   enable: (id: string, sha256: string) => invoke<Status>('enable_preview', { id, sha256 }),
   disable: () => invoke<Status>('disable_preview'),
+  regularStatus: () => invoke<RegularStatus>('regular_status'),
+  checkRuntimeUpdate: () => invoke<RegularStatus>('check_runtime_update'),
+  planRegular: (requested: Selection[], revision: number, expected: SessionRef) =>
+    invoke<Plan>('plan_regular_previews', { requested, revision, expected }),
+  enableRegular: ({ id, sha256 }: Selection, companions: Selection[], revision: number, expected: SessionRef, report: (step: Step) => void, atSignIn = false) =>
+    invoke<RegularStatus>('enable_regular_preview', { id, sha256, companions, revision, expected, onProgress: progressChannel(report), atSignIn }),
+  disableRegular: (expected: SessionRef, report: (step: Step) => void) =>
+    invoke<RegularStatus>('disable_regular_preview', { expected, onProgress: progressChannel(report) }),
+  recoverRegular: (expected: SessionRef, report: (step: Step) => void) =>
+    invoke<RegularStatus>('recover_regular_preview', { expected, onProgress: progressChannel(report) }),
+  startup: () => invoke<Startup>('get_startup'),
+  setStartup: (enabled: boolean, openBrave: boolean) => invoke<Startup>('set_startup', { enabled, openBrave }),
+  launchStartupBrave: () => invoke<boolean>('launch_startup_brave'),
   setSafeMode: (on: boolean) => invoke<Status>('set_safe_mode', { on }),
   settings: (id: string, sha256: string) => invoke<ConfiguredSettings>('preview_settings', { id, sha256 }),
   setSetting: (id: string, sha256: string, expectedRevision: number, edit: PreviewSettingEdit) =>
@@ -90,7 +134,15 @@ export function isStoreProblem(reason: unknown): reason is { message: string; re
     'requiresMigration' in reason && typeof reason.requiresMigration === 'boolean';
 }
 
-export const errText = (e: unknown) => (typeof e === 'string' ? e : e instanceof Error || isStoreProblem(e) ? e.message : tr('common.unknownError'));
+const nativeErrors = ['native.runtimeUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
+  'native.startFailed', 'native.closeBrave', 'native.unsupportedBuild', 'native.stopTimeout',
+  'native.restartIncomplete', 'native.reopenFailed', 'native.missingCapabilities', 'native.runtimeVerificationFailed',
+  'startup.unavailable', 'startup.failed', 'startup.alreadyRunning'] as const;
+export const errText = (e: unknown) => {
+  const message = typeof e === 'string' ? e : e instanceof Error || isStoreProblem(e) ? e.message : tr('common.unknownError');
+  const key = nativeErrors.find((k) => k === message);
+  return key ? tr(key) : message;
+};
 
 /** Setting IDs are kebab-case; show them as words until the schema carries labels (#51). */
 export const humanize = (id: string) => id.charAt(0).toUpperCase() + id.slice(1).replace(/-/g, ' ');

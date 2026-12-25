@@ -1,6 +1,10 @@
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+use crate::regular_runtime::diagnostic::{build_number, Entry};
 use crate::{lock, Res, Store};
 use bms_manager::PreviewManager;
 use serde::Serialize;
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+use std::collections::BTreeMap;
 use std::{
     fs::OpenOptions,
     io::{self, Write},
@@ -15,6 +19,8 @@ struct Report<'a> {
     schema_version: u32,
     app_version: &'a str,
     preview_store: Option<PreviewStoreReport<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_runtime: Option<NativeReport>,
 }
 
 #[derive(Serialize)]
@@ -32,14 +38,98 @@ struct PreviewIdentity<'a> {
     version: &'a str,
 }
 
-fn report_bytes(version: &str, manager: Option<&PreviewManager>) -> Res<Vec<u8>> {
+#[cfg(not(all(windows, feature = "regular-profile-dev")))]
+type NativeReport = ();
+
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeReport {
+    architecture: &'static str,
+    windows_build: Option<u32>,
+    brave_build: Option<[u32; 4]>,
+    recovery_pending: bool,
+    log_readable: bool,
+    general: Vec<Entry>,
+    mods: BTreeMap<String, Vec<Entry>>,
+}
+
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+pub(crate) fn group_events(
+    history: Vec<Entry>,
+    mod_id: Option<&str>,
+) -> (Vec<Entry>, BTreeMap<String, Vec<Entry>>) {
+    let mut general = Vec::new();
+    let mut mods: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    for entry in history {
+        match &entry.package {
+            None => general.push(entry),
+            Some(package) if mod_id.is_none_or(|id| id == package.id) => {
+                mods.entry(package.id.clone()).or_default().push(entry);
+            }
+            Some(_) => {}
+        }
+    }
+    (general, mods)
+}
+
+#[cfg(all(windows, feature = "regular-profile-dev"))]
+async fn runtime_report(store: &State<'_, Store>, mod_id: Option<&str>) -> Option<NativeReport> {
+    let (history, recovery_pending, log_readable) = {
+        let owner = lock(store);
+        let mut runtime = store.regular.lock().ok()?;
+        if owner.is_ok() {
+            runtime.status();
+        }
+        runtime.crash_diagnostics()?
+    };
+    let (general, mods) = group_events(history, mod_id);
+    let brave_build = crate::detect_brave()
+        .await
+        .into_iter()
+        .find(|install| install.channel == "Release")
+        .and_then(|install| build_number(install.build.as_deref()?));
+    let windows_build = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .ok()
+        .and_then(|key| {
+            key.get_value::<String, _>("CurrentBuildNumber")
+                .ok()?
+                .parse()
+                .ok()
+        });
+    Some(NativeReport {
+        architecture: std::env::consts::ARCH,
+        windows_build,
+        brave_build,
+        recovery_pending,
+        log_readable,
+        general,
+        mods,
+    })
+}
+
+fn report_bytes(
+    version: &str,
+    manager: Option<&PreviewManager>,
+    mod_id: Option<&str>,
+    native_runtime: Option<NativeReport>,
+) -> Res<Vec<u8>> {
+    if let Some(id) = mod_id {
+        if !manager.is_some_and(|manager| manager.entries().iter().any(|entry| entry.id == id)) {
+            return Err("diagnostics.modUnavailable".into());
+        }
+    }
     let preview_store = manager.map(|manager| PreviewStoreReport {
         revision: manager.revision(),
         safe_mode: manager.safe_mode(),
-        active_preview: manager.active_preview(),
+        active_preview: manager
+            .active_preview()
+            .filter(|id| mod_id.is_none_or(|selected| selected == *id)),
         previews: manager
             .entries()
             .iter()
+            .filter(|entry| mod_id.is_none_or(|id| entry.id == id))
             .map(|entry| PreviewIdentity {
                 id: &entry.id,
                 version: &entry.version,
@@ -47,9 +137,10 @@ fn report_bytes(version: &str, manager: Option<&PreviewManager>) -> Res<Vec<u8>>
             .collect(),
     });
     serde_json::to_vec_pretty(&Report {
-        schema_version: 1,
+        schema_version: if native_runtime.is_some() { 2 } else { 1 },
         app_version: version,
         preview_store,
+        native_runtime,
     })
     .map_err(|_| "Couldn’t create the diagnostics report.".into())
 }
@@ -66,16 +157,27 @@ fn save_report(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub(crate) async fn export_diagnostics(
     app: tauri::AppHandle,
     store: State<'_, Store>,
+    mod_id: Option<String>,
 ) -> Res<bool> {
+    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    let native_runtime = runtime_report(&store, mod_id.as_deref()).await;
+    #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+    let native_runtime = None;
     let bytes = report_bytes(
         &app.package_info().version.to_string(),
         lock(&store).as_ref().ok(),
+        mod_id.as_deref(),
+        native_runtime,
     )?;
     let Some(file) = app
         .dialog()
         .file()
         .add_filter("JSON report", &["json"])
-        .set_file_name("bravemodworks-diagnostics.json")
+        .set_file_name(if mod_id.is_some() {
+            "bravemodworks-mod-diagnostics.json"
+        } else {
+            "bravemodworks-diagnostics.json"
+        })
         .blocking_save_file()
     else {
         return Ok(false);
@@ -111,7 +213,7 @@ mod tests {
         .unwrap();
         manager.import_preview(&package).unwrap();
         let entry = &manager.entries()[0];
-        let bytes = report_bytes("0.1.0", Some(&manager)).unwrap();
+        let bytes = report_bytes("0.1.0", Some(&manager), None, None).unwrap();
         let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             report,
@@ -124,11 +226,34 @@ mod tests {
             })
         );
         let unavailable: serde_json::Value =
-            serde_json::from_slice(&report_bytes("0.1.0", None).unwrap()).unwrap();
+            serde_json::from_slice(&report_bytes("0.1.0", None, None, None).unwrap()).unwrap();
         assert_eq!(
             unavailable,
             json!({"schemaVersion": 1, "appVersion": "0.1.0", "previewStore": null})
         );
+        drop(manager);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mod_report_omits_other_installed_preview_identities() {
+        let root = crate::tests::scratch("mod-diagnostics");
+        let store = root.join("store");
+        fs::create_dir(&store).unwrap();
+        let mut manager = PreviewManager::initialize(&store).unwrap();
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sdk/examples");
+        for name in ["compact-layout", "toolbar-spacing"] {
+            manager
+                .import_preview(&bms_sdk::pack_directory(&examples.join(name)).unwrap())
+                .unwrap();
+        }
+        let visible = &manager.entries()[0].id;
+        let excluded = &manager.entries()[1].id;
+        let bytes = report_bytes("0.1.0", Some(&manager), Some(visible), None).unwrap();
+        let report = String::from_utf8(bytes).unwrap();
+        assert!(report.contains(visible));
+        assert!(!report.contains(excluded));
+        assert!(report_bytes("0.1.0", Some(&manager), Some("org.example.missing"), None).is_err());
         drop(manager);
         fs::remove_dir_all(root).unwrap();
     }

@@ -1,6 +1,6 @@
 //! The real shortcuts, Apps entry and known folders for the current Windows user.
 
-use super::ops::{Entry, EntryValue, System};
+use super::ops::{Entry, EntryValue, Product, System};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -23,11 +23,11 @@ use winreg::{enums::HKEY_CURRENT_USER, RegKey, RegValue};
 /// Per-user entries here appear in Settings › Apps and Control Panel.
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
-fn io_error(e: windows::core::Error) -> io::Error {
+pub(super) fn io_error(e: windows::core::Error) -> io::Error {
     io::Error::other(e.message())
 }
 
-fn known_folder(id: &GUID) -> io::Result<PathBuf> {
+pub(super) fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     // SAFETY: the returned buffer is owned by us and freed once copied.
     unsafe {
         let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).map_err(io_error)?;
@@ -56,31 +56,51 @@ fn not_found(e: &io::Error) -> bool {
 
 pub struct Windows;
 
+pub(super) fn with_shell_link<T>(
+    action: impl FnOnce(IShellLinkW) -> windows::core::Result<T>,
+) -> io::Result<T> {
+    // SAFETY: the link is released before balancing COM initialization on this thread.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let result = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).and_then(action);
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        result.map_err(io_error)
+    }
+}
+
+pub(super) fn save_link(
+    link: &Path,
+    target: &Path,
+    description: &str,
+    arguments: &str,
+) -> io::Result<()> {
+    // SAFETY: the strings live through each synchronous shell call.
+    with_shell_link(|shell| unsafe {
+        shell.SetArguments(&HSTRING::from(arguments))?;
+        shell.SetPath(&HSTRING::from(target.as_os_str()))?;
+        if let Some(dir) = target.parent() {
+            shell.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+        }
+        shell.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
+        shell.SetDescription(&HSTRING::from(description))?;
+        shell
+            .cast::<IPersistFile>()?
+            .Save(&HSTRING::from(link.as_os_str()), true)
+    })
+}
+
 impl System for Windows {
     /// Every value of the entry as it was, or `None` when there was no entry.
     type Snapshot = Option<Vec<(String, RegValue<'static>)>>;
 
+    fn remove_startup(&self, product: &Product, target: &Path) -> io::Result<bool> {
+        super::startup::remove(product, target)
+    }
+
     fn shortcut(&self, link: &Path, target: &Path, description: &str) -> io::Result<()> {
-        // SAFETY: plain COM calls on interfaces this function creates and releases.
-        unsafe {
-            let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let result = (|| -> windows::core::Result<()> {
-                let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-                shell.SetPath(&HSTRING::from(target.as_os_str()))?;
-                if let Some(dir) = target.parent() {
-                    shell.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
-                }
-                shell.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
-                shell.SetDescription(&HSTRING::from(description))?;
-                shell
-                    .cast::<IPersistFile>()?
-                    .Save(&HSTRING::from(link.as_os_str()), true)
-            })();
-            if init.is_ok() {
-                CoUninitialize();
-            }
-            result.map_err(io_error)
-        }
+        save_link(link, target, description, "")
     }
 
     fn entry(&self, key: &str) -> io::Result<Option<Entry>> {
@@ -141,6 +161,36 @@ impl System for Windows {
     }
 }
 
+/// Resolves a Windows system executable under `%SystemRoot%` so `CreateProcess`
+/// never falls back to searching the current directory or untrusted PATH entries.
+pub fn system_exe(relative: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join(relative)
+}
+
+/// Attempts to restore and foreground an existing top-level window by title.
+pub fn focus_existing_window(title: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+    let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    // SAFETY: wide is NUL-terminated and lives across FindWindowW.
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+        if hwnd.is_null() {
+            return false;
+        }
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd);
+        true
+    }
+}
+
 /// A native message for problems found before the window can open.
 pub fn message(title: &str, text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
@@ -157,19 +207,20 @@ pub fn message(title: &str, text: &str) {
     }
 }
 
-/// Holds a named mutex so only one setup or uninstall window runs at a time.
+/// Holds a named mutex so only one setup/uninstall or manager window runs at a time.
 pub struct SingleInstance(windows_sys::Win32::Foundation::HANDLE);
 
 impl SingleInstance {
     pub fn acquire(identifier: &str) -> Option<Self> {
+        Self::acquire_named(&format!("Local\\{identifier}.setup"))
+    }
+
+    pub fn acquire_named(mutex_name: &str) -> Option<Self> {
         use windows_sys::Win32::{
             Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
             System::Threading::CreateMutexW,
         };
-        let name: Vec<u16> = format!("Local\\{identifier}.setup")
-            .encode_utf16()
-            .chain([0])
-            .collect();
+        let name: Vec<u16> = mutex_name.encode_utf16().chain([0]).collect();
         // SAFETY: the name is NUL-terminated; the handle is closed on drop or here.
         unsafe {
             let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());

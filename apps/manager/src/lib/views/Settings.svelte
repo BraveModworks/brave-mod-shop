@@ -1,5 +1,6 @@
 <script lang="ts">
   // App-wide settings only. Each mod's settings are on its own page, opened from Installed.
+  import { claim } from '$lib/braveChanges';
   import { app, PREF_DEFAULTS, type PrefKey } from '$lib/app.svelte';
   import { api, bytes, braveShort, errText, inTauri, type CleanupPlan, type Usage } from '$lib/api';
   import { LANGUAGE_NAMES, tr, type Message } from '$lib/i18n.svelte';
@@ -13,8 +14,9 @@
   import { Switch } from '$lib/components/ui/switch';
   import { tick, type Snippet } from 'svelte';
   import { appUpdate } from '$lib/appUpdate.svelte';
+  import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import { setup } from '$lib/setup.svelte';
-  import { ArrowLeft, Search, Palette, Monitor, RefreshCw, HardDrive, GitMerge, ShieldCheck, EyeOff, Stethoscope, Code, Info, ChevronUp, ChevronDown, CircleCheck, TriangleAlert, FolderOpen } from '@lucide/svelte';
+  import { ArrowLeft, Search, Palette, Monitor, RefreshCw, HardDrive, GitMerge, ShieldCheck, EyeOff, Stethoscope, Code, Info, CircleCheck, TriangleAlert, FolderOpen } from '@lucide/svelte';
   import wordDark from '../../assets/wordmark-on-dark.png';
   import wordLight from '../../assets/wordmark-on-light.png';
 
@@ -24,7 +26,7 @@
   let q = $state('');
   let flash = $state('');
   let search: HTMLInputElement;
-  const results = $derived(searchRows(q, inTauri()));
+  const results = $derived(searchRows(q, inTauri(), app.regular.available));
   const pageInfo = $derived(localizedPage(page));
 
   async function jump(p: string, row: string) {
@@ -39,8 +41,7 @@
 
   const PAGE_KEYS: Record<string, PrefKey[]> = {
     appearance: ['theme', 'density', 'motion', 'autoCollapse', 'sidebarCollapsed', 'lang', 'defaultSort'],
-    updates: inTauri() ? [] : ['updMode', 'pause', 'pre', 'freq'], storage: ['backup', 'keep'],
-    conflicts: ['newConflict']
+    updates: inTauri() ? [] : ['updMode', 'pause', 'pre', 'freq'], storage: ['backup', 'keep']
   };
   const modified = $derived((PAGE_KEYS[page] ?? []).some((k) => app.prefs[k] !== PREF_DEFAULTS[k]));
   const NAV: [Message, [string, typeof Palette][]][] = [
@@ -81,13 +82,7 @@
   async function rescan() { scanning = true; try { app.brave = await api.detectBrave(); } catch (e) { app.notify(errText(e), true); } scanning = false; }
   async function openFolder() { try { await api.openStoreFolder(); } catch (e) { app.notify(errText(e), true); } }
 
-  const conflict = $derived(!!app.sample['org.example.compact-toolbar'] && !!app.sample['org.example.downloads-shelf-classic']);
-  function move(i: number, d: number) {
-    const o = [...app.loadOrder];
-    [o[i], o[i + d]] = [o[i + d], o[i]];
-    app.loadOrder = o;
-    app.conflictReviewed = true;
-  }
+  const conflicts = $derived(app.pending?.plan?.conflicts.length ?? 0);
   const THEMES = $derived([['system', tr('appearance.system'), '#F7F8FA', '#16191D'], ['light', tr('appearance.light'), '#F7F8FA', '#F7F8FA'], ['dark', tr('appearance.dark'), '#16191D', '#16191D']] as const);
   let lightNow = $state(document.documentElement.classList.contains('light'));
   $effect(() => { void app.prefs.theme; queueMicrotask(() => (lightNow = document.documentElement.classList.contains('light'))); });
@@ -103,31 +98,31 @@
 {/snippet}
 
 <div class="flex h-full min-h-0">
-  <nav aria-label={tr('nav.settings')} class="flex w-[250px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-line bg-sunken p-2">
+  <nav aria-label={tr('nav.settings')} class="flex w-[250px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-line bg-sunken p-2 pb-3">
     <button onclick={() => app.go({ name: 'discover' })} class="mb-1 flex h-8 items-center gap-2 rounded-sm px-2 text-[13px] text-text-2 hover:bg-hover hover:text-text"><ArrowLeft class="size-4" aria-hidden="true" />{tr('settings.back')}</button>
-    <label class="mb-2 flex h-8 items-center gap-2 rounded-sm border border-line-2 bg-bg px-2 text-text-3 focus-within:border-accent-text">
+    <label class="mb-1.5 flex h-8 items-center gap-2 rounded-sm border border-line-2 bg-bg px-2 text-text-3 focus-within:border-accent-text">
       <Search class="size-3.5" aria-hidden="true" />
       <input bind:this={search} type="search" bind:value={q} placeholder={tr('settings.search')} aria-label={tr('settings.search')} class="min-w-0 flex-1 bg-transparent text-[13px] text-text outline-none placeholder:text-text-3" />
       <kbd class="mono rounded-xs border border-line-2 px-1 text-[10.5px]">Ctrl F</kbd>
     </label>
     {#each NAV as [group, items] (group)}
-      <p class="px-2 pt-2 pb-1 text-[11.5px] font-medium text-text-3">{tr(group)}</p>
+      <p class="px-2 pt-2 pb-0.5 text-[11px] font-medium text-text-3">{tr(group)}</p>
       {#each items as [id, Icon] (id)}
         {@const label = localizedPage(id)[1]}
-        {@const badge = id === 'brave' ? (app.releaseBrave?.short ?? '') : id === 'storage' && usage ? bytes(usage.bytes) : id === 'conflicts' && conflict && !app.conflictReviewed ? '1' : ''}
+        {@const badge = id === 'brave' ? (app.releaseBrave?.short ?? '') : id === 'storage' && usage ? bytes(usage.bytes) : id === 'conflicts' && conflicts ? String(conflicts) : ''}
         <button onclick={() => app.go({ name: 'settings', page: id })} aria-current={page === id && !q ? 'page' : undefined} title={label}
-          class="flex min-h-8 w-full items-center gap-2.5 rounded-sm px-2 py-1 text-left text-[13px] {page === id && !q ? 'bg-active text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
-          <Icon class="size-4 shrink-0" aria-hidden="true" /><span class="min-w-0 flex-1">{label}</span>
+          class="flex min-h-7 w-full items-center gap-2.5 rounded-sm px-2 py-1 text-left text-[13px] transition-colors duration-[var(--dur-fast)] {page === id && !q ? 'bg-active font-medium text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
+          <Icon class="size-4 shrink-0" aria-hidden="true" /><span class="min-w-0 flex-1 truncate">{label}</span>
           {#if badge}<span class="mono rounded-xs px-1 text-[11px] {id === 'conflicts' ? 'bg-warn-soft text-warn' : 'text-text-3'}">{badge}</span>{/if}
         </button>
       {/each}
     {/each}
-    <div class="pt-2"></div>
+    <div class="pt-1.5"></div>
     <button onclick={() => app.go({ name: 'settings', page: 'about' })} aria-current={page === 'about' && !q ? 'page' : undefined}
-      class="flex h-8 w-full items-center gap-2.5 rounded-sm px-2 text-left text-[13px] {page === 'about' && !q ? 'bg-active text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
-      <Info class="size-4 shrink-0" aria-hidden="true" /><span class="flex-1">{tr('settings.about')}</span><span class="mono text-[11px] text-text-3">0.1.0</span>
+      class="flex min-h-7 w-full items-center gap-2.5 rounded-sm px-2 py-1 text-left text-[13px] transition-colors duration-[var(--dur-fast)] {page === 'about' && !q ? 'bg-active font-medium text-text' : 'text-text-2 hover:bg-hover hover:text-text'}">
+      <Info class="size-4 shrink-0" aria-hidden="true" /><span class="flex-1">{tr('settings.about')}</span><span class="mono text-[11px] text-text-3">{desktopUpdate.current}</span>
     </button>
-    <p class="mt-auto px-2 pt-4 text-[11.5px] text-text-3">{tr('settings.modSettingsHint')}</p>
+    <p class="mt-auto px-2 pt-3 text-[11.5px] leading-4 text-text-3">{tr('settings.modSettingsHint')}</p>
   </nav>
 
   <section class="min-w-0 flex-1 overflow-auto">
@@ -153,7 +148,7 @@
             <h1 class="text-[20px] leading-7 font-semibold">{pageInfo[1]}</h1>
             <p class="text-text-2">{pageInfo[2]}</p>
           </div>
-          {#if modified}<Button variant="ghost" size="sm" onclick={() => app.resetPrefs(PAGE_KEYS[page])}>{tr('settings.resetPage')}</Button>{/if}
+          {#if modified}<Button variant="outline" size="sm" onclick={() => app.resetPrefs(PAGE_KEYS[page])}>{tr('settings.resetPage')}</Button>{/if}
           {#if PAGE_KEYS[page]}<span class="text-[12px] text-text-3">{page === 'appearance' || page === 'updates' ? tr('settings.savedManager') : tr('settings.savedLocal')}</span>{/if}
         </header>
 
@@ -163,9 +158,24 @@
               <p class="text-[12px] text-text-3">{app.prefs.theme === 'system' ? tr('appearance.followTheme') : tr('appearance.thisPC')}</p>
               <div id="row-theme" role="radiogroup" aria-label={tr('appearance.theme')} class="grid grid-cols-3 gap-3 rounded-md transition-colors duration-500 {flash === 'theme' ? 'bg-accent-soft' : ''}">
                 {#each THEMES as [v, l, a, b] (v)}
-                  <button role="radio" aria-checked={app.prefs.theme === v} onclick={() => app.setPref('theme', v)} class="flex flex-col gap-2 rounded-md border-2 p-2 text-left {app.prefs.theme === v ? 'border-accent-text' : 'border-line hover:border-line-2'}">
-                    <span class="flex h-14 overflow-hidden rounded-sm border border-line" aria-hidden="true"><span class="flex-1" style="background: {a}"></span><span class="flex-1" style="background: {b}"></span></span>
-                    <span class="text-[12.5px]">{l}</span>
+                  {@const selected = app.prefs.theme === v}
+                  <button role="radio" aria-checked={selected} onclick={() => app.setPref('theme', v)} class="flex flex-col gap-2 rounded-md border-2 p-2 text-left transition-colors duration-[var(--dur-fast)] {selected ? 'border-accent-text bg-accent-soft/20' : 'border-line hover:border-line-2'}">
+                    <span class="relative flex h-16 overflow-hidden rounded-sm border border-line" aria-hidden="true">
+                      <span class="relative flex-1 overflow-hidden p-1.5" style="background: {a}">
+                        <span class="block h-1.5 w-3/4 rounded-full" style="background: {a === '#F7F8FA' ? '#CBD0D7' : '#2D323A'}"></span>
+                        <span class="mt-1.5 block h-5 rounded-[3px] border" style="background: {a === '#F7F8FA' ? '#FFFFFF' : '#1F2329'}; border-color: {a === '#F7F8FA' ? '#E1E4E9' : '#2A2E35'}"></span>
+                        <span class="mt-1.5 block h-1.5 w-1/2 rounded-full bg-[var(--accent)]"></span>
+                      </span>
+                      <span class="relative flex-1 overflow-hidden border-l p-1.5" style="background: {b}; border-color: {v === 'system' ? 'rgba(128,128,128,0.25)' : 'transparent'}">
+                        <span class="block h-1.5 w-2/3 rounded-full" style="background: {b === '#F7F8FA' ? '#CBD0D7' : '#2D323A'}"></span>
+                        <span class="mt-1.5 block h-5 rounded-[3px] border" style="background: {b === '#F7F8FA' ? '#FFFFFF' : '#1F2329'}; border-color: {b === '#F7F8FA' ? '#E1E4E9' : '#2A2E35'}"></span>
+                        <span class="mt-1.5 block h-1.5 w-2/5 rounded-full" style="background: {b === '#F7F8FA' ? '#E1E4E9' : '#3A3F48'}"></span>
+                      </span>
+                    </span>
+                    <span class="flex items-center justify-between text-[12.5px] {selected ? 'font-medium text-text' : 'text-text-2'}">
+                      <span>{l}</span>
+                      {#if selected}<CircleCheck class="size-3.5 text-accent-text" aria-hidden="true" />{/if}
+                    </span>
                   </button>
                 {/each}
               </div>
@@ -174,9 +184,9 @@
           {@render card(tr('appearance.theme'), themeBody)}
           {#snippet layoutBody()}
             <Row id="density" label={tr('appearance.density')} hint={tr('appearance.densityHint')} flash={flash === 'density'}>
-              <div role="radiogroup" aria-label={tr('appearance.density')} class="flex rounded-sm bg-sunken p-0.5">
+              <div role="radiogroup" aria-label={tr('appearance.density')} class="flex rounded-sm border border-line bg-sunken p-0.5">
                 {#each [['compact', tr('appearance.compact')], ['comfortable', tr('appearance.comfortable')]] as [v, l] (v)}
-                  <button role="radio" aria-checked={app.prefs.density === v} onclick={() => app.setPref('density', v)} class="h-7 rounded-xs px-3 text-[12.5px] {app.prefs.density === v ? 'bg-active font-medium text-text ring-1 ring-line-2' : 'text-text-2 hover:text-text'}">{l}</button>
+                  <button role="radio" aria-checked={app.prefs.density === v} onclick={() => app.setPref('density', v)} class="h-7 rounded-xs px-3 text-[12.5px] transition-colors duration-[var(--dur-fast)] {app.prefs.density === v ? 'bg-raised font-medium text-text shadow-xs ring-1 ring-line-2' : 'text-text-2 hover:text-text'}">{l}</button>
                 {/each}
               </div>
             </Row>
@@ -195,6 +205,19 @@
           {@render card(tr('nav.discover'), discoverBody)}
 
         {:else if page === 'brave'}
+          {#if inTauri()}
+            {#snippet startupBody()}
+              <Row id="startup" forId="startup-switch" label={tr('startup.manager')} hint={tr(app.startup?.available ? 'startup.managerHint' : 'startup.unavailable')} flash={flash === 'startup'}>
+                <Switch id="startup-switch" bind:checked={() => !!app.startup?.enabled, enabled => void app.setStartup(enabled, false)} disabled={!app.startup?.available || app.savingStartup || app.busy} />
+              </Row>
+              {#if app.regular.available}
+                <Row id="open-brave" forId="open-brave-switch" label={tr('startup.browser')} hint={tr('startup.browserHint')} flash={flash === 'open-brave'}>
+                  <Switch id="open-brave-switch" bind:checked={() => !!app.startup?.openBrave, checked => void app.setStartup(true, checked)} disabled={!app.startup?.available || !app.startup.enabled || app.savingStartup || app.busy} />
+                </Row>
+              {/if}
+            {/snippet}
+            {@render card(tr('startup.title'), startupBody)}
+          {/if}
           {#snippet installBody()}
             <div id="row-installs" class="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 transition-colors duration-500 {flash === 'installs' ? 'bg-accent-soft' : ''}">
               <p class="flex-1 text-[12px] text-text-3">{tr('settings.braveDetect')}</p>
@@ -210,8 +233,8 @@
         {:else if page === 'updates'}
           {#snippet updBody()}
             {#if inTauri()}
-              <Row id="marketplace-updates" label={tr('nav.updates')} hint={tr('marketplace.signedUpdatesRequired')} flash={flash === 'marketplace-updates'}>
-                <Button size="sm" variant="outline" onclick={() => app.go({ name: 'updates' })}>{tr('marketplace.serviceStatus')}</Button>
+              <Row id="marketplace-updates" label={tr('nav.updates')} hint={tr('setup.betaUpdatesHint')} flash={flash === 'marketplace-updates'}>
+                <Button size="sm" variant="outline" onclick={() => app.go({ name: 'updates' })}>{tr('marketplace.checkMods')}</Button>
               </Row>
             {:else}
             <PrefSelect k="updMode" id="updmode" label={tr('settings.updateMode')} hint={tr('settings.updateModeHint')} options={{ installCompatible: tr('settings.installCompatible'), downloadThenAsk: tr('settings.downloadAsk'), notifyOnly: tr('settings.notifyOnly'), disabled: tr('settings.noCheck') }} pending="updates" flash={flash === 'updmode'} />
@@ -230,7 +253,7 @@
             </Row>
             <Row id="space" label={`${tr('settings.spaceUsed')} ${usage ? bytes(usage.bytes) : ''}`} hint={usage ? tr('settings.storeFiles', { count: usage.files }) : ''} flash={flash === 'space'} />
             <Row id="cleanup" label={tr('settings.cleanup')} hint={tr('settings.cleanupHint')} flash={flash === 'cleanup'}>
-              <Button size="sm" variant="outline" onclick={reviewCleanup} disabled={!!app.store?.active}>{tr('settings.review')}</Button>
+              <Button size="sm" variant="outline" onclick={reviewCleanup} disabled={!!app.activePreviewId}>{tr('settings.review')}</Button>
             </Row>
             {#if plan}
               <div class="border-b border-line bg-sunken px-4 py-3 text-[12.5px]">
@@ -256,35 +279,48 @@
           {@render card(tr('settings.backups'), backupBody)}
 
         {:else if page === 'conflicts'}
-          {#snippet orderBody()}
-            {#if conflict}
-              <p class="px-4 pt-3 text-[12.5px] text-text-2">{tr('settings.conflictExample')} <Pending issue="lifecycle" /></p>
-              <ol id="row-order" aria-label={tr('settings.loadOrder')} class="m-4 overflow-hidden rounded-md border border-line {flash === 'order' ? 'bg-accent-soft' : ''}">
-                {#each app.loadOrder as mid, i (mid)}
-                  <li class="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
-                    <span class="mono w-4 text-text-3">{i + 1}</span><span class="flex-1">{app.mod(mid)?.name}</span>
-                    {#if i === app.loadOrder.length - 1}<span class="rounded-xs bg-ok-soft px-1.5 text-[11px] text-ok">{tr('settings.wins')}</span>{/if}
-                    <Button size="icon-sm" variant="ghost" disabled={i === 0} onclick={() => move(i, -1)} aria-label={tr('settings.moveUp', { name: app.mod(mid)?.name ?? mid })}><ChevronUp aria-hidden="true" /></Button>
-                    <Button size="icon-sm" variant="ghost" disabled={i === app.loadOrder.length - 1} onclick={() => move(i, 1)} aria-label={tr('settings.moveDown', { name: app.mod(mid)?.name ?? mid })}><ChevronDown aria-hidden="true" /></Button>
-                  </li>
-                {/each}
-              </ol>
-              {#if !app.conflictReviewed}
-                <div class="flex items-center gap-3 px-4 pb-3"><p class="flex-1 text-[12.5px] text-warn">{tr('settings.unreviewedConflict')}</p><Button size="sm" onclick={() => (app.conflictReviewed = true)}>{tr('settings.keepOrder')}</Button></div>
-              {/if}
-            {:else}
-              <p id="row-order" class="px-4 py-3 text-text-2">{tr('settings.noConflicts')}</p>
-            {/if}
+          {#snippet selectionBody()}
+            <div id="row-order" class="divide-y divide-line {flash === 'order' ? 'bg-accent-soft' : ''}">
+              {#each app.store?.previews ?? [] as mod (mod.id)}
+                {@const role = claim(mod)}
+                {@const issue = app.issue(mod)}
+                <button class="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-hover"
+                  onclick={() => app.go({ name: 'installed', id: mod.id })}>
+                  <span class="min-w-0 flex-[1_1_10rem] break-words">
+                    <span class="block font-medium">{mod.name}</span>
+                    <span class="text-[12px] text-text-3">{role ? tr(`planner.${role}`) : tr('settings.devPreviews')} · {mod.version}</span>
+                  </span>
+                  <span class="text-[12px] {issue ? 'text-warn' : app.selected(mod) ? 'text-accent-text' : 'text-text-3'}">
+                    {tr(issue ?? (app.selected(mod) !== app.isActive(mod) && role
+                      ? app.selected(mod) ? 'batch.enable' : 'batch.disable'
+                      : app.isActive(mod) ? 'common.active' : 'common.off'))}
+                  </span>
+                </button>
+              {:else}
+                <p class="px-4 py-3 text-text-2">{app.storeError ?? tr('installed.empty')}</p>
+              {/each}
+            </div>
           {/snippet}
-          {@render card(tr('settings.toolbarLayout'), orderBody)}
+          {@render card(tr('planner.selection'), selectionBody)}
           {#snippet newBody()}
-            <PrefSelect k="newConflict" id="newconflict" label={tr('settings.newConflict')} hint={tr('settings.newConflictHint')} options={{ ask: tr('settings.askMe'), newest: tr('settings.newestWins'), keep: tr('settings.keepWinner') }} pending="lifecycle" flash={flash === 'newconflict'} />
+            <Row id="newconflict" forId="keep-active" label={tr('settings.keepWinner')} hint={tr('settings.newConflictHint')} flash={flash === 'newconflict'}>
+              <Switch id="keep-active" bind:checked={() => app.keepActive, value => app.setPolicy(value)} />
+            </Row>
+            {#if app.hasChoices}
+              <div class="px-4 py-3">
+                <Button size="sm" variant="outline" onclick={() => app.setPolicy(app.keepActive, new Map())}>{tr('planner.forget')}</Button>
+              </div>
+            {/if}
           {/snippet}
           {@render card(tr('settings.newConflicts'), newBody)}
 
         {:else if page === 'security'}
           {#snippet pkgBody()}
-            <Row id="catalog" label={tr('settings.catalogIndex')} hint={tr('settings.catalogIndexHint')} pending="catalog" flash={flash === 'catalog'}><span class="text-[12.5px] text-text-3">{tr('settings.notAvailable')}</span></Row>
+            {#if inTauri()}
+              <Row id="catalog" label={tr('settings.catalogIndex')} hint={tr('marketplace.installHelp')} flash={flash === 'catalog'}><span class="flex items-center gap-1 text-[12.5px] text-ok"><CircleCheck class="size-3.5" aria-hidden="true" />{tr('settings.betaCatalogStatus')}</span></Row>
+            {:else}
+              <Row id="catalog" label={tr('settings.catalogIndex')} hint={tr('settings.catalogIndexHint')} pending="catalog" flash={flash === 'catalog'}><span class="text-[12.5px] text-text-3">{tr('settings.notAvailable')}</span></Row>
+            {/if}
             <Row id="previews" label={tr('settings.devPreviews')} hint={tr('settings.devPreviewsHint')}><span class="flex items-center gap-1 text-[12.5px] text-ok"><CircleCheck class="size-3.5" aria-hidden="true" />{tr('settings.enforced')}</span></Row>
           {/snippet}
           {@render card(tr('settings.packages'), pkgBody)}
@@ -292,7 +328,11 @@
           {#snippet netBody()}
             <div id="row-network" class="flex flex-col gap-3 p-4 text-[12.5px] {flash === 'network' ? 'bg-accent-soft' : ''}">
               <p class="flex gap-2"><CircleCheck class="mt-0.5 size-4 shrink-0 text-ok" aria-hidden="true" /><span>{tr('settings.webviewPrivacy')}</span></p>
-              <div><p class="font-medium">{tr('settings.catalogSync')} <Pending issue="catalog" kind="off" /></p><p class="text-text-3">{tr('settings.catalogSyncHint')}</p></div>
+              {#if inTauri()}
+                <div><p class="font-medium">{tr('settings.catalogSync')}</p><p class="text-text-3">{tr('settings.betaCatalogSyncHint')}</p></div>
+              {:else}
+                <div><p class="font-medium">{tr('settings.catalogSync')} <Pending issue="catalog" kind="off" /></p><p class="text-text-3">{tr('settings.catalogSyncHint')}</p></div>
+              {/if}
               <div><p class="font-medium">{tr('settings.usageData')}</p><p class="text-text-3">{tr('settings.noTelemetry')}</p></div>
               <div><p class="font-medium">{tr('settings.installedMods')}</p><p class="text-text-3">{tr('settings.noModNetwork')}</p></div>
             </div>
@@ -301,13 +341,20 @@
 
         {:else if page === 'diagnostics'}
           {#snippet diagnosticsBody()}
-            <Row id="store" label={tr('settings.previewStore')} hint={app.storeError ?? (app.store ? tr('settings.storeStatus', { revision: app.store.revision, count: app.store.previews.length }) : tr('settings.checking'))} flash={flash === 'store'}>
+            <Row id="store" label={tr('settings.previewStore')} hint={app.storeError ?? (!inTauri() ? tr('settings.notAvailable') : app.store ? tr('settings.storeStatus', { revision: app.store.revision, count: app.store.previews.length }) : tr('settings.checking'))} flash={flash === 'store'}>
               {#if app.storeError}
                 <span class="flex items-center gap-1 text-[12.5px] text-err"><TriangleAlert class="size-3.5" aria-hidden="true" />{tr('settings.unavailable')}</span>
+              {:else if !inTauri()}
+                <span class="text-[12.5px] text-text-3">{tr('settings.notAvailable')}</span>
               {:else if app.store}
                 <span class="flex items-center gap-1 text-[12.5px] text-ok"><CircleCheck class="size-3.5" aria-hidden="true" />OK</span>
               {/if}
             </Row>
+            {#if app.regular.available}
+              <Row id="crash-logging" label={tr('settings.crashLogging')} hint={tr('settings.crashLoggingHint')} forId="crash-logging-switch" flash={flash === 'crash-logging'}>
+                <Switch id="crash-logging-switch" checked={!!app.regular.crashLogging} disabled={app.busy} onCheckedChange={(enabled: boolean) => app.runRegular(() => api.setCrashLogging(enabled))} />
+              </Row>
+            {/if}
             <Row id="bundle" label={tr('settings.diagnosticsReport')} hint={tr('settings.diagnosticsHint')} flash={flash === 'bundle'}>
               <Button size="sm" variant="outline" onclick={exportDiagnostics} disabled={exportingDiagnostics || !inTauri()}>
                 {exportingDiagnostics ? tr('settings.saving') : tr('settings.saveReport')}
@@ -332,14 +379,14 @@
         {:else}
           <div id="row-version" class="flex flex-col gap-3 rounded-lg border border-line bg-raised p-4">
             <img src={lightNow ? wordLight : wordDark} alt="BraveModworks" class="h-10 w-fit" />
-            <p class="font-medium">{tr('settings.prototype')}</p>
+            <p class="font-medium">{inTauri() ? tr('settings.betaAbout', { version: desktopUpdate.current }) : tr('settings.prototype')}</p>
             <p class="flex flex-wrap items-center gap-2 text-[12.5px] text-text-3">
-              {#if inTauri()}{tr('appUpdate.desktopUnavailable')}
+              {#if inTauri()}{desktopUpdate.status?.current ?? ''} {desktopUpdate.text}
               {:else}{tr('settings.sampleRelease')} <Pending issue="service" />{/if}
             </p>
             <div class="flex flex-wrap gap-2">
-              {#if !inTauri()}<Button size="sm" variant="outline" onclick={() => appUpdate.check()}><RefreshCw aria-hidden="true" />{tr('settings.checkUpdates')}</Button>{/if}
-              <Button size="sm" variant="ghost" onclick={() => setup.restart()}>{tr('settings.runSetup')}</Button>
+              <Button size="sm" variant="outline" disabled={inTauri() && desktopUpdate.busy} onclick={() => inTauri() ? desktopUpdate.check() : appUpdate.check()}><RefreshCw aria-hidden="true" />{tr('settings.checkUpdates')}</Button>
+              <Button size="sm" variant="outline" onclick={() => setup.restart()}>{tr('settings.runSetup')}</Button>
             </div>
             <p class="text-text-2">{tr('settings.independent')}</p>
             <dl class="grid grid-cols-[120px_1fr] gap-y-1 text-[12.5px]">

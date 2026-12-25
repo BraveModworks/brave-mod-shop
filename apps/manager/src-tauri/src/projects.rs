@@ -202,7 +202,11 @@ pub(super) async fn export_project(
         return Ok(false);
     };
     let output = output.into_path().map_err(|e| e.to_string())?;
-    if output.extension().and_then(|part| part.to_str()) != Some("bmsdev") {
+    if !output
+        .extension()
+        .and_then(|part| part.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bmsdev"))
+    {
         return Err("Choose a .bmsdev filename".into());
     }
     p.with(|registry| {

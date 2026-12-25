@@ -118,7 +118,7 @@
         </dl>
         <div class="mt-auto flex flex-wrap gap-2 pt-2">
           <InstallButton mod={featured} size="default" />
-          <Button variant="ghost" onclick={() => open(featured)}>{tr('catalog.viewDetails')}</Button>
+          <Button variant="outline" onclick={() => open(featured)}>{tr('catalog.viewDetails')}</Button>
         </div>
       </div>
     </section>
@@ -143,8 +143,8 @@
     {:else}
       <ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {#each grid as m (m.id)}
-          <li class="flex flex-col overflow-hidden rounded-lg border border-line bg-raised">
-            <button onclick={() => open(m)} class="flex flex-1 flex-col gap-1.5 p-3 text-left hover:bg-hover" aria-label={tr('catalog.openDetails', { name: m.name, author: m.authors[0].name })}>
+          <li class="flex flex-col overflow-hidden rounded-lg border border-line bg-raised transition-colors duration-[var(--dur-fast)] hover:border-line-2">
+            <button onclick={() => open(m)} class="flex flex-1 flex-col gap-1.5 p-3 text-left transition-colors duration-[var(--dur-fast)] hover:bg-hover/70" aria-label={tr('catalog.openDetails', { name: m.name, author: m.authors[0].name })}>
               <ModThumb region={m.region} tint={m.tint} height={96} />
               <span class="mt-1 font-semibold">{m.name}</span>
               <span class="text-[12px] text-text-3">{m.authors[0].name} · {categoryLabel(m.category)}</span>
@@ -152,9 +152,9 @@
             </button>
             <div class="flex items-center justify-between gap-2 border-t border-line px-3 py-2 text-[12px]">
               {#if compatible(m)}
-                <span class="flex items-center gap-1 text-ok"><CircleCheck class="size-3.5" aria-hidden="true" />{SAMPLE_BRAVE.short}</span>
+                <span class="flex items-center gap-1 text-ok"><CircleCheck class="size-3.5 shrink-0" aria-hidden="true" />{SAMPLE_BRAVE.short}</span>
               {:else}
-                <span class="flex items-center gap-1 text-warn"><TriangleAlert class="size-3.5" aria-hidden="true" />{m.needsBrave ? tr('install.needs', { version: m.needsBrave }) : tr('catalog.upTo', { version: m.brave[1] })}</span>
+                <span class="flex items-center gap-1 text-warn"><TriangleAlert class="size-3.5 shrink-0" aria-hidden="true" />{m.needsBrave ? `${m.needsBrave}+` : tr('catalog.upTo', { version: m.brave[1] })}</span>
               {/if}
               <InstallButton mod={m} />
             </div>

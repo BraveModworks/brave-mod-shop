@@ -21,11 +21,23 @@ enum Trial {
 }
 
 struct ChildGuard(Child);
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
+impl ChildGuard {
+    fn terminate_and_wait(&mut self) {
         if !matches!(self.0.try_wait(), Ok(Some(_))) {
             let _ = self.0.kill();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(2) {
+                if matches!(self.0.try_wait(), Ok(Some(_))) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
         }
+    }
+}
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        self.terminate_and_wait();
     }
 }
 
@@ -121,16 +133,26 @@ fn run_trial(exe: &Path, pinned: &PinnedFile, trial: Trial) -> io::Result<()> {
     let worker = thread::spawn(move || {
         let _ = tx.send(exchange(input, output, trial));
     });
-    let result = rx.recv_timeout(DEADLINE).map_err(|_| {
-        io::Error::new(io::ErrorKind::TimedOut, "native fixture exchange timed out")
-    })?;
-    result?;
+    let exchange_result = match rx.recv_timeout(DEADLINE) {
+        Ok(result) => result,
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "native fixture exchange timed out",
+        )),
+    };
+    if let Err(error) = exchange_result {
+        child.terminate_and_wait();
+        let _ = worker.join();
+        return Err(error);
+    }
     let start = Instant::now();
     let status = loop {
         if let Some(status) = child.0.try_wait()? {
             break status;
         }
         if start.elapsed() >= DEADLINE {
+            child.terminate_and_wait();
+            let _ = worker.join();
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "native fixture exit timed out",

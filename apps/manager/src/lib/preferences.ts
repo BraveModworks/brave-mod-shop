@@ -7,7 +7,7 @@ export const PREF_DEFAULTS = {
   sidebarCollapsed: 'false', lang: 'en-US', defaultSort: 'updated',
   updMode: 'notifyOnly', freq: 'onOpen',
   // Sample lifecycle and update controls are scoped to this session.
-  pause: 'true', pre: 'false', backup: 'true', keep: '3', newConflict: 'ask'
+  pause: 'true', pre: 'false', backup: 'true', keep: '3'
 };
 export type PrefKey = keyof typeof PREF_DEFAULTS;
 export type PrefValues = Record<PrefKey, string>;

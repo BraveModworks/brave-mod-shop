@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) fn validate_fixture(root: &Path, version: &str) -> io::Result<PathBuf> {
+pub(super) fn validate_version(version: &str) -> io::Result<()> {
     if version.is_empty()
         || version.len() > 32
         || version.split('.').count() != 4
@@ -17,6 +17,11 @@ pub(super) fn validate_fixture(root: &Path, version: &str) -> io::Result<PathBuf
     {
         return Err(io::Error::other("expected an exact dotted Brave version"));
     }
+    Ok(())
+}
+
+pub(super) fn validate_fixture(root: &Path, version: &str) -> io::Result<PathBuf> {
+    validate_version(version)?;
     checked_directory(root).map_err(io::Error::other)?;
     let profile = root.join("brave-stack-tabs-lab");
     checked_directory(&profile).map_err(io::Error::other)?;

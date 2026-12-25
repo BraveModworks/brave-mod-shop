@@ -76,6 +76,50 @@ fn collects_only_canonical_metadata_and_policy_without_the_index() {
     );
 }
 
+#[test]
+fn refuses_missing_required_revocation_policy() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let source =
+        MarketplacePackages::with_origin(Url::parse(&format!("http://{address}/")).unwrap())
+            .unwrap();
+    let policy = br#"{"schema_version":1,"revoked_sha256":[]}"#.to_vec();
+    let index = b"{}";
+    let top = metadata(json!({"_type": "targets", "version": 1, "targets": {
+        "policy/revocations.json": metadata_binding(&policy),
+        "catalog/index.json": metadata_binding(index),
+    }}));
+    let snapshot = metadata(json!({"_type": "snapshot", "version": 1,
+        "meta": {"targets.json": metadata_binding(&top)}}));
+    let timestamp = metadata(json!({"_type": "timestamp", "version": 1,
+        "meta": {"snapshot.json": metadata_binding(&snapshot)}}));
+    let root = metadata(json!({"_type": "root", "version": 1,
+        "consistent_snapshot": true, "keys": {}}));
+    let policy_path = format!("targets/policy/{}.revocations.json", digest(&policy));
+    let response = |path: &str, status, bytes| {
+        (
+            format!("GET /v1/catalog/{path}"),
+            status,
+            "application/json",
+            bytes,
+        )
+    };
+    let responses = vec![
+        response("metadata/2.root.json", "404 Not Found", vec![]),
+        response("metadata/timestamp.json", "200 OK", timestamp),
+        response("metadata/1.snapshot.json", "200 OK", snapshot),
+        response("metadata/1.targets.json", "200 OK", top),
+        response(&policy_path, "404 Not Found", vec![]),
+    ];
+    let server = thread::spawn(move || serve(listener, responses));
+    assert!(runtime.block_on(source.catalog_files(&root)).is_err());
+    server.join().unwrap();
+}
+
 fn selection() -> Selected {
     let preview: Preview = serde_json::from_value(json!({
         "schemaVersion": 1,

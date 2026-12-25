@@ -55,10 +55,10 @@
       <div class="flex flex-wrap items-center gap-2">
         {#if local && !local.update && !busy}
           <Button variant="outline" onclick={() => app.go({ name: 'installed', id })}>{tr('mod.configure')}</Button>
-          <Button variant="ghost" onclick={() => (confirm = true)}>{tr('sample.uninstall')}</Button>
+          <Button variant="outline" class="text-err hover:border-err/40 hover:bg-err-soft hover:text-err" onclick={() => (confirm = true)}>{tr('sample.uninstall')}</Button>
         {:else}
           <InstallButton mod={m} size="default" />
-          {#if local && !busy}<Button variant="ghost" onclick={() => (confirm = true)}>{tr('sample.uninstall')}</Button>{/if}
+          {#if local && !busy}<Button variant="outline" class="text-err hover:border-err/40 hover:bg-err-soft hover:text-err" onclick={() => (confirm = true)}>{tr('sample.uninstall')}</Button>{/if}
         {/if}
       </div>
     </header>
@@ -69,7 +69,7 @@
           <p id="un-h" class="font-medium">{tr('mod.uninstallQuestion', { name: m.name })}</p>
           <p id="un-d" class="text-[12.5px] text-text-2">{tr('mod.uninstallHelp', { region: regionLabel(m.region) })}</p>
         </div>
-        <Button variant="ghost" onclick={() => (confirm = false)}>{tr('sample.keep')}</Button>
+        <Button variant="outline" onclick={() => (confirm = false)}>{tr('sample.keep')}</Button>
         <Button variant="destructive" onclick={() => { confirm = false; app.sampleUninstall(id); }}>{tr('sample.uninstall')}</Button>
       </div>
     {/if}
@@ -163,7 +163,7 @@
           {#if compatible(m)}<p class="flex gap-2"><CircleCheck class="mt-0.5 size-4 shrink-0 text-ok" aria-hidden="true" />{tr('catalog.works', { build: SAMPLE_BRAVE.build })}</p>
           {:else}<p class="flex gap-2 text-warn"><TriangleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{m.needsBrave ? tr('mod.needsBrave', { build: m.needsBrave }) : tr('sample.untested', { build: SAMPLE_BRAVE.short })}</p>{/if}
           <p class="mt-1 text-[12.5px] text-text-2">{tr('mod.supportedRange', { min: m.brave[0], max: m.brave[1] })}</p>
-          <div class="mt-2 flex flex-wrap gap-1" aria-label={tr('mod.braveVersions')}>
+          <div class="mt-2 flex flex-wrap items-start gap-1" aria-label={tr('mod.braveVersions')}>
             {#each SCALE as v (v)}
               <span class="flex flex-col items-center rounded-xs border px-1.5 py-0.5 text-[11px] {inRange(v) ? 'border-ok bg-ok-soft text-ok' : 'border-line text-text-3'}">
                 {v}{#if v === SAMPLE_BRAVE.short}<span class="text-[10px] text-text">▲ {tr('mod.you')}</span>{/if}

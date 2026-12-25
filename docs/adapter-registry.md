@@ -1,7 +1,7 @@
 # Adapter registry and supervisor foundation
 
-**Development-only control plane.** No production trust or daily-profile
-support is enabled. The opt-in [isolated tab qualification controller](native-tab-session.md)
+**Development-only control plane.** No production trust or default daily-profile
+activation is enabled. The opt-in [isolated tab qualification controller](native-tab-session.md)
 adds a bounded Windows fixture launch and peer measurement path; it does not
 approve a browser build. A simulated Running state is not a real browser session.
 See [persistent host lifecycle](host-lifecycle.md) for the stock-only controller.
@@ -22,9 +22,11 @@ Each signed entry approves one exact browser image and has its own ID. A first-p
 
 The optional `supervised_preview` object contains
 `launcher_sha256` and `supervisor_sha256` (both 64 uppercase hexadecimal
-digits) and an optional boolean `interactive` (default false). The signed
-interactive mode is only for operator-controlled disposable fixtures;
-automated and interactive bindings cannot be used interchangeably.
+digits) and optional booleans `interactive` and `regular_profile` (both
+default false). Regular-profile bindings require interactive mode and the
+separately compiled [regular-profile development candidate](regular-profile-preview.md).
+Automated, interactive disposable and regular-profile bindings cannot be
+used interchangeably.
 Isolated supervised launch requires this signed binding as well as
 the exact browser and adapter identity. Older entries without the binding
 remain valid metadata but cannot authorize supervised preview. The controller
@@ -37,7 +39,7 @@ This is a small prototype protocol, not a complete signed update framework. Pers
 
 ## Lifecycle
 
-- Idle -> prepare a user-selected stock or isolated-preview plan. Daily profiles are always rejected; stock-only is a decision, not a launched process.
+- Idle -> prepare a user-selected stock or isolated-preview plan. Daily profiles are rejected unless the separate regular-profile feature and registry binding are present; stock-only is a decision, not a launched process.
 - Prepared -> simulated starting only after rechecking fresh host-supplied image identity, adapter bytes and registry validity. Starting -> simulated running only while registry remains valid.
 - Changed or rejected registry or expired metadata invalidates a prepared plan. For an in-progress or simulated active preview, require stop, latch recovery, and do not automatically restart. New registry metadata omitting an adapter cannot keep a stale session plan alive.
 - User stop -> stop required -> simulated stop confirmation -> idle. Runtime fault or security invalidation -> stop required -> recovery required. Explicit acknowledgment can clear the latch only after stop confirmation.

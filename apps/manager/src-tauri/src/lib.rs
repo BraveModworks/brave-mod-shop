@@ -7,12 +7,15 @@ mod font_inventory;
 mod image_picker;
 #[cfg(windows)]
 mod installer;
+mod manager_updates;
 mod marketplace;
 mod preview_settings;
 mod projects;
 mod prompt;
+mod regular_runtime;
 #[cfg(feature = "signed-test-qualification")]
 mod signed_qualification;
+mod startup;
 
 use projects::Projects;
 
@@ -36,6 +39,7 @@ const MAX_BUNDLE: u64 = 512 * 1024;
 
 struct Store {
     manager: Mutex<Result<PreviewManager, StoreProblem>>,
+    regular: Mutex<regular_runtime::RegularRuntime>,
     dir: PathBuf,
     /// The cleanup plan the user is reviewing; only this exact plan can be run.
     plan: Mutex<Option<CleanupPlan>>,
@@ -63,8 +67,32 @@ fn lock<'a>(s: &'a State<'_, Store>) -> MutexGuard<'a, Result<PreviewManager, St
     s.manager.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+// Runtime polling and recovery can write durable state. Only the instance
+// holding the preview store's writer lock may perform those operations.
+fn lock_regular_owner<'a>(
+    s: &'a State<'_, Store>,
+) -> Res<MutexGuard<'a, Result<PreviewManager, StoreProblem>>> {
+    let guard = lock(s);
+    guard.as_ref().map_err(|_| "native.selectionChanged")?;
+    Ok(guard)
+}
+
 fn with<T>(s: &State<'_, Store>, f: impl FnOnce(&mut PreviewManager) -> Res<T>) -> Res<T> {
-    match &mut *lock(s) {
+    let mut guard = lock(s);
+    with_open(&mut guard, |manager| {
+        s.regular
+            .lock()
+            .map_err(|_| "native.recovery")?
+            .allow_mutation()?;
+        f(manager)
+    })
+}
+
+fn with_open<T>(
+    store: &mut Result<PreviewManager, StoreProblem>,
+    f: impl FnOnce(&mut PreviewManager) -> Res<T>,
+) -> Res<T> {
+    match store {
         Ok(manager) => f(manager),
         Err(e) => Err(format!(
             "The preview store couldn’t be opened: {}",
@@ -102,6 +130,8 @@ struct Bundle {
     capabilities: Vec<String>,
     settings: Vec<Setting>,
     grouped_setting_count: usize,
+    native_tab_policy: bool,
+    native_claim: Option<regular_runtime::plan::Claim>,
 }
 
 fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
@@ -116,6 +146,8 @@ fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
         grouped_setting_count: package
             .form_settings()
             .map_or(0, |schema| schema.field_count()),
+        native_tab_policy: bms_manager::supports_native_tab_policy(package),
+        native_claim: regular_runtime::plan::claim(package),
     }
 }
 
@@ -238,7 +270,9 @@ async fn enable_preview(s: State<'_, Store>, id: String, sha256: String) -> Res<
 
 #[tauri::command]
 async fn disable_preview(s: State<'_, Store>) -> Res<Status> {
-    with(&s, |m| {
+    let mut guard = lock_regular_owner(&s)?;
+    s.regular.lock().map_err(|_| "native.recovery")?.stop();
+    with_open(&mut guard, |m| {
         m.disable_preview();
         status(m)
     })
@@ -246,7 +280,14 @@ async fn disable_preview(s: State<'_, Store>) -> Res<Status> {
 
 #[tauri::command]
 async fn set_safe_mode(s: State<'_, Store>, on: bool) -> Res<Status> {
-    with(&s, |m| {
+    let mut guard = lock_regular_owner(&s)?;
+    let mut regular = s.regular.lock().map_err(|_| "native.recovery")?;
+    if on {
+        regular.stop();
+    } else {
+        regular.allow_mutation()?;
+    }
+    with_open(&mut guard, |m| {
         m.set_safe_mode(on).map_err(|e| e.to_string())?;
         status(m)
     })
@@ -292,7 +333,10 @@ async fn storage_usage(s: State<'_, Store>) -> Res<Usage> {
 async fn open_store_folder(s: State<'_, Store>) -> Res<()> {
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer.exe")
+        if s.dir.as_os_str().is_empty() || !s.dir.is_dir() {
+            return Err("The preview store folder is not available yet.".into());
+        }
+        std::process::Command::new(installer::win::system_exe("explorer.exe"))
             .arg(&s.dir)
             .spawn()
             .map(|_| ())
@@ -385,14 +429,41 @@ fn latest_build(app_dir: &Path) -> Option<String> {
         .map(|(_, n)| n)
 }
 
-/// Read-only detection from standard install folders. Never launches Brave or opens a profile.
-#[tauri::command]
-async fn detect_brave() -> Vec<BraveInstall> {
-    let roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .collect();
+fn brave_search_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for var in [
+        "ProgramW6432",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "LOCALAPPDATA",
+    ] {
+        let Some(raw) = std::env::var_os(var) else {
+            continue;
+        };
+        let path = PathBuf::from(raw);
+        if path.as_os_str().is_empty() {
+            continue;
+        }
+        let seen = roots.iter().any(|existing: &PathBuf| {
+            #[cfg(windows)]
+            {
+                existing
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&path.to_string_lossy())
+            }
+            #[cfg(not(windows))]
+            {
+                existing == &path
+            }
+        });
+        if !seen {
+            roots.push(path);
+        }
+    }
+    roots
+}
+
+fn detect_brave_in(roots: &[PathBuf]) -> Vec<BraveInstall> {
     [
         ("Release", "Brave-Browser"),
         ("Beta", "Brave-Browser-Beta"),
@@ -402,6 +473,9 @@ async fn detect_brave() -> Vec<BraveInstall> {
     .map(|(channel, folder)| {
         let found = roots.iter().find_map(|r| {
             let dir = r.join("BraveSoftware").join(folder).join("Application");
+            if !dir.join("brave.exe").is_file() {
+                return None;
+            }
             latest_build(&dir).map(|b| (dir, b))
         });
         BraveInstall {
@@ -411,6 +485,12 @@ async fn detect_brave() -> Vec<BraveInstall> {
         }
     })
     .collect()
+}
+
+/// Read-only detection from standard install folders. Never launches Brave or opens a profile.
+#[tauri::command]
+async fn detect_brave() -> Vec<BraveInstall> {
+    detect_brave_in(&brave_search_roots())
 }
 
 #[derive(Serialize)]
@@ -544,9 +624,54 @@ pub fn run() {
     if let Some(mode) = installer::mode() {
         return installer::run(mode, context);
     }
-    tauri::Builder::default()
+    #[cfg(windows)]
+    let _instance = {
+        let title = context
+            .config()
+            .app
+            .windows
+            .first()
+            .map(|w| w.title.as_str())
+            .unwrap_or("BraveModworks");
+        let mutex_name = format!("Local\\{}.manager", context.config().identifier);
+        match installer::win::SingleInstance::acquire_named(&mutex_name) {
+            Some(guard) => guard,
+            None => {
+                if !installer::win::focus_existing_window(title) {
+                    installer::win::message(title, "BraveModworks Manager is already running.");
+                }
+                return;
+            }
+        }
+    };
+    #[cfg(windows)]
+    if tauri::webview_version().is_err() {
+        installer::win::message(
+            "BraveModworks",
+            "BraveModworks Manager needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes.\n\n\
+             Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and open the manager again.",
+        );
+        return;
+    }
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(startup::SignIn::new(&args))
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(Some(monitor)) = window.current_monitor() {
+                    let scale = monitor.scale_factor();
+                    let work = monitor.work_area().size;
+                    let max_w = ((work.width as f64 / scale) - 24.0).max(800.0);
+                    let max_h = ((work.height as f64 / scale) - 24.0).max(480.0);
+                    if max_w < 1280.0 || max_h < 820.0 {
+                        let _ = window.set_size(tauri::LogicalSize::new(
+                            1280.0_f64.min(max_w),
+                            820.0_f64.min(max_h),
+                        ));
+                        let _ = window.center();
+                    }
+                }
+            }
             let dir = app
                 .path()
                 .app_data_dir()
@@ -559,12 +684,26 @@ pub fn run() {
                     .and_then(|d| open_prefs(&d.join("preferences"))),
             )));
             app.manage(Projects::new(data));
+            let regular = regular_runtime::RegularRuntime::new(
+                dir.as_ref()
+                    .ok()
+                    .and_then(|d| d.parent())
+                    .map(|d| d.join("regular-tab-runtime"))
+                    .unwrap_or_default(),
+            );
+            #[cfg(all(windows, feature = "regular-profile-dev"))]
+            if manager.is_ok() {
+                regular.log_manager_start();
+            }
             app.manage(Store {
                 manager: Mutex::new(manager),
+                regular: Mutex::new(regular),
                 dir: dir.unwrap_or_default(),
                 plan: Mutex::new(None),
             });
             app.manage(prompt::Prompts::default());
+            #[cfg(all(windows, feature = "regular-profile-dev"))]
+            regular_runtime::update::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -581,6 +720,8 @@ pub fn run() {
             marketplace::marketplace_page,
             marketplace::marketplace_listing,
             marketplace::marketplace_status,
+            marketplace::marketplace_icon,
+            marketplace::marketplace_install,
             store_status,
             migrate_preview_store,
             diagnostics::export_diagnostics,
@@ -590,6 +731,18 @@ pub fn run() {
             enable_preview,
             disable_preview,
             set_safe_mode,
+            manager_updates::check_manager_update,
+            manager_updates::install_manager_update,
+            startup::get_startup,
+            startup::set_startup,
+            startup::launch_startup_brave,
+            regular_runtime::commands::regular_status,
+            regular_runtime::commands::check_runtime_update,
+            regular_runtime::commands::set_crash_logging,
+            regular_runtime::commands::plan_regular_previews,
+            regular_runtime::commands::enable_regular_preview,
+            regular_runtime::commands::disable_regular_preview,
+            regular_runtime::commands::recover_regular_preview,
             preview_settings::preview_settings,
             preview_settings::set_preview_setting,
             image_picker::select_preview_image,
@@ -613,8 +766,16 @@ pub fn run() {
             prompt::prompt_ready,
             prompt::prompt_answer,
         ])
-        .run(context)
-        .expect("error while running the BraveModworks manager");
+        .run(context);
+    if let Err(error) = result {
+        #[cfg(windows)]
+        installer::win::message(
+            "BraveModworks",
+            &format!("BraveModworks Manager couldn't start.\n\n{error}"),
+        );
+        #[cfg(not(windows))]
+        eprintln!("error while running the BraveModworks manager: {error}");
+    }
 }
 
 #[cfg(test)]
@@ -744,5 +905,35 @@ mod tests {
         assert_eq!(latest_build(&dir).as_deref(), Some("158.1.100.59"));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(latest_build(&dir), None);
+    }
+
+    #[test]
+    fn detect_brave_requires_brave_exe_and_falls_back_to_next_root() {
+        let root = scratch("detect-brave");
+        let ghost = root.join("program-files");
+        let ghost_app = ghost
+            .join("BraveSoftware")
+            .join("Brave-Browser")
+            .join("Application");
+        fs::create_dir_all(ghost_app.join("159.1.101.0")).unwrap();
+        // Leftover folder with no brave.exe must not shadow the real per-user install.
+        let local = root.join("local-app-data");
+        let real_app = local
+            .join("BraveSoftware")
+            .join("Brave-Browser")
+            .join("Application");
+        fs::create_dir_all(real_app.join("158.1.100.59")).unwrap();
+        fs::write(real_app.join("brave.exe"), b"MZ").unwrap();
+
+        let found = detect_brave_in(&[ghost, local]);
+        let release = found.iter().find(|i| i.channel == "Release").unwrap();
+        assert_eq!(release.build.as_deref(), Some("158.1.100.59"));
+        assert_eq!(
+            release.path.as_deref(),
+            Some(real_app.display().to_string().as_str())
+        );
+        let beta = found.iter().find(|i| i.channel == "Beta").unwrap();
+        assert!(beta.build.is_none() && beta.path.is_none());
+        fs::remove_dir_all(&root).unwrap();
     }
 }

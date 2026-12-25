@@ -322,7 +322,7 @@ impl Child {
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         startup.StartupInfo.hStdInput = handles[0];
         startup.StartupInfo.hStdOutput = handles[1];
-        startup.StartupInfo.hStdError = handles[1];
+        startup.StartupInfo.hStdError = null_mut();
         startup.lpAttributeList = attrs.ptr();
         let exe = scratch.exe.to_str().ok_or("non-Unicode fixture path")?;
         let dir = scratch
@@ -432,6 +432,25 @@ impl Child {
             }
             if available == 0 {
                 if let Some(code) = self.wait(0)? {
+                    // Re-check once after exit: the child may have written its
+                    // final bytes and exited between PeekNamedPipe and wait(0).
+                    let mut trailing = 0;
+                    let re_ok = unsafe {
+                        PeekNamedPipe(
+                            self.output.as_raw_handle(),
+                            null_mut(),
+                            0,
+                            null_mut(),
+                            &mut trailing,
+                            null_mut(),
+                        )
+                    };
+                    if re_ok != 0 && trailing > 0 {
+                        let n = (bytes.len() - offset).min(trailing as usize);
+                        self.output.read_exact(&mut bytes[offset..offset + n])?;
+                        offset += n;
+                        continue;
+                    }
                     return Err(
                         format!("child exited before sending message (0x{code:08x})").into(),
                     );

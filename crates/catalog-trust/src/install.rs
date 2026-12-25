@@ -196,7 +196,8 @@ impl OfflineInstallStore {
         if !request.confirmed {
             return Err(refuse("explicit offline installation consent required"));
         }
-        let metadata = marketplace.catalog_files(&self.verifier.pin).await?;
+        let root = self.verifier.current_root_bytes()?;
+        let metadata = marketplace.catalog_files(&root).await?;
         self.install_from_marketplace(metadata, request, marketplace)
             .await
     }
@@ -238,7 +239,19 @@ impl OfflineInstallStore {
         &mut self,
         marketplace: &MarketplacePackages,
     ) -> Result<OfflineCatalogView> {
-        match marketplace.catalog_files(&self.verifier.pin).await {
+        let root = match self.verifier.current_root_bytes() {
+            Ok(root) => root,
+            Err(error) => {
+                self.verifier.catalog_problem = Some(error.clone());
+                let view = self.catalog_view();
+                return if view.snapshot.is_some() {
+                    Ok(view)
+                } else {
+                    Err(error)
+                };
+            }
+        };
+        match marketplace.catalog_files(&root).await {
             Ok(files) => self.refresh_catalog(files).await,
             Err(error) => {
                 self.verifier.catalog_problem = Some(error.clone());

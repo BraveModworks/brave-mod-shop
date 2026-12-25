@@ -165,6 +165,16 @@ impl OfflineVerifier {
         self.cache.binding().map_err(manager_error)
     }
 
+    /// Return the currently verified root metadata bytes so future refreshes
+    /// continue from the rotated root rather than the shipped bootstrap pin.
+    pub(crate) fn current_root_bytes(&self) -> Result<Vec<u8>> {
+        Ok(self
+            .cache
+            .cached_root_bytes()
+            .map_err(manager_error)?
+            .unwrap_or_else(|| self.pin.clone()))
+    }
+
     /// Read and authenticate an immutable offline fixture using upstream TUF.
     /// A failed metadata/policy refresh remains blocked for explicit recovery.
     /// Once policy is authenticated, remember it even if the index is absent

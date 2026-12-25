@@ -85,12 +85,39 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
-/* In the base layer, so border-color utilities (border-accent-text, border-err…) still win. */
-@layer base { *, *::before, *::after { border-color: var(--line); } }
-:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+/* In the base layer, so utility overrides (border-accent-text, outline-none…) still win. */
+@layer base {
+  *, *::before, *::after { border-color: var(--line); }
+  :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  ::selection { background: var(--accent-soft); color: var(--text); }
+  input, textarea { caret-color: var(--accent-text); }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-2) transparent;
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: var(--line-2) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text-3) padding-box; }
+}
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .sr-only-x { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 button { cursor: default; }
+
+/* Both the transparent confirmation window and in-app dialogs stay at full size. */
+.dialog-dim {
+  background: rgb(8 10 12 / 0.55);
+  animation: dialog-fade var(--dur-fast) var(--ease-out) both;
+}
+html.light .dialog-dim { background: rgb(31 35 41 / 0.32); }
+.dialog-dim[data-state="closed"] { animation-name: dialog-dismiss; }
+@keyframes dialog-fade { from { opacity: 0; } }
+@keyframes dialog-dismiss { to { opacity: 0; } }
 
 /* Settings › Appearance: Comfortable adds 4 px to every list and settings row. */
 html.comfortable [data-row] { padding-top: 14px; padding-bottom: 14px; }

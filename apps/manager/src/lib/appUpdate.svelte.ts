@@ -5,10 +5,11 @@ import { app } from './app.svelte';
 import { tr, type Message } from './i18n.svelte';
 import { copy, type UiCopy } from './ui-copy';
 
-export const CURRENT_VERSION = '0.1.0';
+import { version } from '../../package.json';
+export const CURRENT_VERSION = version;
 /** Placeholder release, shown only as a sample. */
 export const SAMPLE_APP_RELEASE = {
-  version: '0.2.0', size: '8.4 MB',
+  version: '0.3.0', size: '8.4 MB',
   notes: ['appUpdate.notePerformance', 'appUpdate.notePaused', 'appUpdate.noteSearch'] as const
 };
 

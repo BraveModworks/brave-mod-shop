@@ -37,13 +37,15 @@ impl MarketplacePackages {
             }
         }
         let top = top.ok_or_else(|| refuse("missing top-level catalog metadata"))?;
+        // Policy revocations are mandatory; refuse a missing or mismatched policy
+        // before the verifier touches the protected trust cache.
         download
-            .target(&top, targets::POLICY, targets::MAX_POLICY)
+            .target(&top, targets::POLICY, targets::MAX_POLICY, true)
             .await?;
         // Even when the index cannot be downloaded, pass any fetched policy to
         // the verifier so it can retain independently authenticated revocations.
         let _ = download
-            .target(&top, targets::INDEX, targets::MAX_INDEX)
+            .target(&top, targets::INDEX, targets::MAX_INDEX, false)
             .await;
         Ok(download.files)
     }
@@ -108,7 +110,7 @@ impl Download<'_> {
         Ok(bytes)
     }
 
-    async fn target(&mut self, top: &Value, name: &str, max: usize) -> Result<()> {
+    async fn target(&mut self, top: &Value, name: &str, max: usize, required: bool) -> Result<()> {
         let target = &top["targets"][name];
         let length = target["length"]
             .as_u64()
@@ -120,7 +122,16 @@ impl Download<'_> {
             .ok_or_else(|| refuse("catalog target digest required"))?;
         let path = mirror::fixture_target_path(&format!("targets/{sha256}.{name}"))
             .ok_or_else(|| refuse("unexpected catalog target"))?;
-        self.get(&path, length as usize).await?;
+        let bytes = if required {
+            Some(self.required(&path, length as usize).await?)
+        } else {
+            self.get(&path, length as usize).await?
+        };
+        if let Some(bytes) = bytes {
+            if bytes.len() as u64 != length || crate::digest(&bytes) != sha256 {
+                return Err(refuse("catalog target differs from signed binding"));
+            }
+        }
         Ok(())
     }
 }

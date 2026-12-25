@@ -81,17 +81,76 @@ fn key_digest(key: &[u8; 32]) -> [u8; 32] {
         .expect("SHA-256 length")
 }
 
-fn is_redirect(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        // FILE_ATTRIBUTE_REPARSE_POINT includes junctions and symlinks.
-        meta.file_attributes() & 0x400 != 0
+#[cfg(windows)]
+fn is_redirect_path(path: &Path, meta: &fs::Metadata) -> bool {
+    use std::{
+        mem::size_of,
+        os::windows::{ffi::OsStrExt, fs::MetadataExt},
+        ptr::{null, null_mut},
+    };
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{
+            CreateFileW, FileAttributeTagInfo, GetFileInformationByHandleEx,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            OPEN_EXISTING,
+        },
+    };
+    const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
+    const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
+
+    if meta.file_type().is_symlink() {
+        return true;
     }
-    #[cfg(not(windows))]
-    {
-        meta.file_type().is_symlink()
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        return false;
     }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: NUL-terminated path; zero desired access only queries metadata.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return true;
+    }
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    // SAFETY: valid handle and initialized output buffer.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    // SAFETY: handle came from CreateFileW and is closed once.
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok == 0 {
+        return true;
+    }
+    // Fail closed on unknown zero tags, name-surrogate redirects (symlinks,
+    // junctions, mount points, WSL links), and app execution aliases, while
+    // allowing non-surrogate Windows filters (OneDrive Cloud Files, Compact OS
+    // WOF compression, NTFS deduplication).
+    info.ReparseTag == 0
+        || (info.ReparseTag & REPARSE_TAG_NAME_SURROGATE) != 0
+        || info.ReparseTag == IO_REPARSE_TAG_APPEXECLINK
+}
+
+#[cfg(not(windows))]
+fn is_redirect_path(_path: &Path, meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
 }
 
 /// Reject redirects in all existing ancestors. The caller must supply a trusted
@@ -106,13 +165,19 @@ pub(crate) fn checked_directory(path: &Path) -> Result<PathBuf, StateError> {
         return Err(StateError::UnsafePath);
     }
     #[cfg(windows)]
-    if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
-    {
+    if !matches!(
+        path.components().next(),
+        Some(Component::Prefix(p))
+            if matches!(
+                p.kind(),
+                std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+            )
+    ) {
         return Err(StateError::UnsafePath);
     }
     for parent in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         let meta = fs::symlink_metadata(parent)?;
-        if !meta.is_dir() || is_redirect(&meta) {
+        if !meta.is_dir() || is_redirect_path(parent, &meta) {
             return Err(StateError::UnsafePath);
         }
     }
@@ -121,7 +186,7 @@ pub(crate) fn checked_directory(path: &Path) -> Result<PathBuf, StateError> {
 
 pub(crate) fn checked_regular_file(path: &Path) -> Result<(), StateError> {
     let meta = fs::symlink_metadata(path)?;
-    if !meta.is_file() || is_redirect(&meta) {
+    if !meta.is_file() || is_redirect_path(path, &meta) {
         return Err(StateError::UnsafePath);
     }
     Ok(())
@@ -177,6 +242,37 @@ fn load(dir: &Path, key: &[u8; 32]) -> Result<Snapshot, StateError> {
     Ok(state)
 }
 
+#[cfg(windows)]
+fn persist_replace(mut temp: tempfile::NamedTempFile, path: &Path) -> Result<File, StateError> {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const DELAYS_MS: [u64; 10] = [10, 20, 40, 80, 100, 150, 200, 300, 400, 600];
+
+    let mut result = temp.persist(path);
+    for delay in DELAYS_MS {
+        let err = match result {
+            Ok(file) => return Ok(file),
+            Err(err) => err,
+        };
+        if !matches!(
+            err.error.raw_os_error(),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        ) {
+            return Err(err.error.into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        checked_regular_file(path)?;
+        temp = err.file;
+        result = temp.persist(path);
+    }
+    result.map_err(|error| error.error.into())
+}
+
+#[cfg(not(windows))]
+fn persist_replace(temp: tempfile::NamedTempFile, path: &Path) -> Result<File, StateError> {
+    temp.persist(path).map_err(|error| error.error.into())
+}
+
 fn write_snapshot(dir: &Path, state: &Snapshot, initial: bool) -> Result<(), StateError> {
     let path = dir.join(STATE_FILE);
     if !initial {
@@ -190,11 +286,10 @@ fn write_snapshot(dir: &Path, state: &Snapshot, initial: bool) -> Result<(), Sta
     temp.write_all(&bytes)?;
     temp.as_file().sync_all()?;
     let installed = if initial {
-        temp.persist_noclobber(&path)
+        temp.persist_noclobber(&path).map_err(|error| error.error)?
     } else {
-        temp.persist(&path)
-    }
-    .map_err(|error| error.error)?;
+        persist_replace(temp, &path)?
+    };
     installed.sync_all()?;
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
@@ -228,23 +323,32 @@ impl HostStore {
         let parent = dir.parent().ok_or(StateError::UnsafePath)?;
         checked_directory(parent)?;
         fs::create_dir(dir)?;
-        let dir = checked_directory(dir)?;
-        let lock = lock_file(&dir, true)?;
-        let snapshot = Snapshot {
-            schema_version: 1,
-            key_sha256: key_digest(&key),
-            checkpoint: None,
-            last_seen_unix: 0,
-            recovery_latched: false,
-        };
-        write_snapshot(&dir, &snapshot, true)?;
-        Ok(Self {
-            dir,
-            _lock: lock,
-            key,
-            snapshot,
-            poisoned: false,
-        })
+        let provisioned = (|| -> Result<Self, StateError> {
+            let dir = checked_directory(dir)?;
+            let lock = lock_file(&dir, true)?;
+            let snapshot = Snapshot {
+                schema_version: 1,
+                key_sha256: key_digest(&key),
+                checkpoint: None,
+                last_seen_unix: 0,
+                recovery_latched: false,
+            };
+            write_snapshot(&dir, &snapshot, true)?;
+            Ok(Self {
+                dir,
+                _lock: lock,
+                key,
+                snapshot,
+                poisoned: false,
+            })
+        })();
+        if provisioned.is_err() {
+            // Only clean up the directory and lock we just created on a failed
+            // first-run provisioning; never remove pre-existing state.
+            let _ = fs::remove_file(dir.join(LOCK_FILE));
+            let _ = fs::remove_dir(dir);
+        }
+        provisioned
     }
 
     pub fn open_existing(dir: &Path, key: [u8; 32]) -> Result<Self, StateError> {

@@ -31,10 +31,10 @@ use windows_sys::Win32::{
         },
         Threading::{
             CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess, GetProcessId,
-            InitializeProcThreadAttributeList, ResumeThread, UpdateProcThreadAttribute,
-            WaitForSingleObject, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
-            LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-            STARTUPINFOEXW,
+            InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
+            UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED,
+            EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+            PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTUPINFOEXW,
         },
     },
     UI::WindowsAndMessaging::{
@@ -206,9 +206,35 @@ fn command_line(exe: &Path, args: &[&OsStr]) -> io::Result<Vec<u16>> {
 struct OwnedJob {
     job: Handle,
     process: Handle,
+    disposable: bool,
 }
 impl OwnedJob {
+    #[cfg(any(test, feature = "isolated-tab-preview"))]
     fn spawn(exe: &Path, args: &[&OsStr], cwd: &Path) -> io::Result<Self> {
+        Self::spawn_with_policy(exe, args, cwd, true, |_| Ok(()))
+    }
+
+    fn spawn_verified(
+        exe: &Path,
+        args: &[&OsStr],
+        cwd: &Path,
+        before_resume: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        Self::spawn_with_policy(exe, args, cwd, true, before_resume)
+    }
+
+    #[cfg(feature = "regular-profile-preview")]
+    fn spawn_retained(exe: &Path, args: &[&OsStr], cwd: &Path) -> io::Result<Self> {
+        Self::spawn_with_policy(exe, args, cwd, false, |_| Ok(()))
+    }
+
+    fn spawn_with_policy(
+        exe: &Path,
+        args: &[&OsStr],
+        cwd: &Path,
+        disposable: bool,
+        before_resume: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
         let application = wide(exe.as_os_str())?;
         let working = wide(cwd.as_os_str())?;
         let mut command = command_line(exe, args)?;
@@ -219,7 +245,9 @@ impl OwnedJob {
         }
         let job = Handle(job);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if disposable {
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        }
         // SAFETY: Valid job handle and fully initialized structure.
         if unsafe {
             SetInformationJobObject(
@@ -277,18 +305,41 @@ impl OwnedJob {
         let owned = Self {
             job,
             process: Handle(process.hProcess),
+            disposable,
         };
         // Confirm kernel ownership and the reported executable before running.
         // On failure, dropping the private job also terminates the suspended child.
-        owned.verify_owned()?;
-        if fs::canonicalize(process_image_path(owned.process.0)?)? != fs::canonicalize(exe)? {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unexpected root executable",
-            ));
+        let checked = (|| {
+            owned.verify_owned()?;
+            let observed = process_image_path(owned.process.0)?;
+            if fs::canonicalize(&observed)? != fs::canonicalize(exe)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected root executable",
+                ));
+            }
+            before_resume(&observed)?;
+            Ok(())
+        })();
+        if let Err(error) = checked {
+            // This process is still suspended: no browser has been launched.
+            if !disposable {
+                // SAFETY: terminate only our never-resumed launcher child.
+                unsafe {
+                    TerminateProcess(owned.process.0, 1);
+                }
+            }
+            return Err(error);
         }
         // SAFETY: owned primary thread of the suspended process.
-        if unsafe { ResumeThread(thread.0) } != 1 {
+        let resumed = unsafe { ResumeThread(thread.0) };
+        if resumed != 1 {
+            if !disposable && resumed > 1 {
+                // SAFETY: the owned primary thread has not started running.
+                unsafe {
+                    TerminateProcess(owned.process.0, 1);
+                }
+            }
             return Err(io::Error::other("unexpected root thread resume result"));
         }
         Ok(owned)
@@ -496,6 +547,9 @@ impl OwnedJob {
     }
 
     fn stop(&self, timeout: Duration) -> io::Result<()> {
+        if !self.disposable {
+            return Err(io::Error::other("regular browser job cannot be terminated"));
+        }
         if self.active_processes()? != 0 {
             // SAFETY: This terminates only the private job, never a PID/name search.
             if unsafe { TerminateJobObject(self.job.0, 1) } == 0 {
@@ -503,8 +557,13 @@ impl OwnedJob {
             }
         }
         let start = Instant::now();
-        // Job accounting can reach zero before the root process handle signals.
+        // Job accounting can reach zero before the root process handle signals,
+        // and an in-flight child spawn can land right after the first terminate.
         while self.active_processes()? != 0 || self.exit_code()?.is_none() {
+            if self.active_processes()? != 0 {
+                // SAFETY: terminates only this private job object.
+                let _ = unsafe { TerminateJobObject(self.job.0, 1) };
+            }
             if start.elapsed() >= timeout {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -515,6 +574,18 @@ impl OwnedJob {
         }
         Ok(())
     }
+}
+
+/// Chromium rejects `\\?\` verbatim prefixes in `--user-data-dir=` for normal
+/// paths; strip it whenever the standard Win32 path fits below `MAX_PATH`.
+fn strip_verbatim_for_chromium(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(stripped) = text.strip_prefix(r"\\?\") {
+        if !stripped.starts_with("UNC\\") && stripped.len() < 248 {
+            return PathBuf::from(stripped);
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Stock-only smoke session. The host selects an audited copied executable
@@ -548,7 +619,12 @@ impl StockSession {
         Self::launch(exe, profile_root, StockRunMode::Observe)
     }
 
-    fn launch(exe: &Path, profile_root: &Path, mode: StockRunMode) -> io::Result<Self> {
+    fn launch_with_check(
+        exe: &Path,
+        profile_root: &Path,
+        mode: StockRunMode,
+        before_resume: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
         let invalid = |e: crate::StateError| io::Error::new(io::ErrorKind::InvalidInput, e);
         let parent = exe.parent().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "missing application directory")
@@ -571,8 +647,9 @@ impl StockSession {
             .prefix("bms-stock-")
             .tempdir_in(profile_root)?
             .keep();
+        let profile_for_flag = strip_verbatim_for_chromium(&profile);
         let mut profile_arg = std::ffi::OsString::from("--user-data-dir=");
-        profile_arg.push(&profile);
+        profile_arg.push(&profile_for_flag);
         let mut args = vec![
             &profile_arg,
             OsStr::new("--no-first-run"),
@@ -588,8 +665,12 @@ impl StockSession {
             }
             args.push(OsStr::new("about:blank"));
         }
-        let job = OwnedJob::spawn(exe, &args, parent)?;
+        let job = OwnedJob::spawn_verified(exe, &args, parent, before_resume)?;
         Ok(Self { job, profile })
+    }
+
+    fn launch(exe: &Path, profile_root: &Path, mode: StockRunMode) -> io::Result<Self> {
+        Self::launch_with_check(exe, profile_root, mode, |_| Ok(()))
     }
 
     pub fn profile(&self) -> &Path {
@@ -627,10 +708,11 @@ impl<'a> CheckedStockSession<'a> {
         mode: StockRunMode,
     ) -> io::Result<Self> {
         images.verify_exe(exe)?;
-        let session = StockSession::launch(exe, profile_root, mode)?;
-        // A one-shot process may exit before this post-launch check; fail closed.
-        session.job.verify_owned()?;
-        images.verify_exe(&process_image_path(session.job.process.0)?)?;
+        // Verify the suspended root's pinned file identity before ResumeThread so
+        // fast-exiting one-shot modes (e.g., Complete) cannot race post-resume checks.
+        let session = StockSession::launch_with_check(exe, profile_root, mode, |observed| {
+            images.verify_exe(observed)
+        })?;
         Ok(Self {
             session,
             images,
@@ -751,7 +833,7 @@ mod tests {
         let second = OwnedJob::spawn(&exe, &args, exe.parent().unwrap()).unwrap();
         assert_eq!(first.exit_code().unwrap(), None);
         assert_eq!(second.exit_code().unwrap(), None);
-        let OwnedJob { job, process } = first;
+        let OwnedJob { job, process, .. } = first;
         // Closing the last job handle uses the same kernel kill-on-close
         // mechanism as a host exit. Keep only the child handle to observe it.
         drop(job);
@@ -767,6 +849,40 @@ mod tests {
     #[test]
     #[ignore = "only invoked as a child by the natural exit test"]
     fn completing_child_fixture() {}
+
+    #[cfg(feature = "regular-profile-preview")]
+    #[test]
+    #[ignore = "only invoked by the retained job regression"]
+    fn retained_child_fixture() {
+        thread::sleep(Duration::from_millis(250));
+        fs::write("regular-job-complete.pending", b"complete").unwrap();
+        fs::rename("regular-job-complete.pending", "regular-job-complete").unwrap();
+    }
+
+    #[cfg(feature = "regular-profile-preview")]
+    #[test]
+    fn retained_job_refuses_termination_and_survives_controller_drop() {
+        let directory = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let job = OwnedJob::spawn_retained(
+            &exe,
+            &[
+                OsStr::new("--ignored"),
+                OsStr::new("--exact"),
+                OsStr::new("stock_process::tests::retained_child_fixture"),
+            ],
+            directory.path(),
+        )
+        .unwrap();
+        assert!(job.stop(Duration::from_secs(1)).is_err());
+        drop(job);
+        let marker = directory.path().join("regular-job-complete");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !marker.is_file() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(fs::read(marker).unwrap(), b"complete");
+    }
 
     #[test]
     fn distinguishes_natural_completion_and_timeout_fallback() {
