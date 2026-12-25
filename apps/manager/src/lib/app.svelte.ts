@@ -60,6 +60,8 @@ class App {
   storeNeedsMigration = $state(false);
   brave = $state<BraveInstall[] | null>(null);
   prefs = $state<PrefValues>(inTauri() ? { ...PREF_DEFAULTS } : loadBrowserPreferences());
+  /** False until the saved choices are known, so nothing acts on a default the user changed. */
+  prefsLoaded = $state(!inTauri());
   #prefSnapshot: PreferenceSnapshot | null = null;
   #prefWrites: Promise<unknown> = Promise.resolve();
   busy = $state(false);
@@ -460,6 +462,7 @@ class App {
         const saved = await commit(current);
         this.#prefSnapshot = saved;
         Object.assign(this.prefs, visiblePreferences(saved.preferences));
+        this.prefsLoaded = true;
         return true;
       } catch (e) {
         this.#prefSnapshot = null;

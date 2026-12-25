@@ -9,6 +9,8 @@
   import PrefSwitch from '$lib/components/settings/PrefSwitch.svelte';
   import PrefSelect from '$lib/components/settings/PrefSelect.svelte';
   import ResetPreferences from '$lib/components/settings/ResetPreferences.svelte';
+  import ModList from '$lib/components/settings/ModList.svelte';
+  import { desktopUpdateMode } from '$lib/preferences';
   import Pending from '$lib/components/Pending.svelte';
   import { Button } from '$lib/components/ui/button';
   import { Switch } from '$lib/components/ui/switch';
@@ -41,7 +43,7 @@
 
   const PAGE_KEYS: Record<string, PrefKey[]> = {
     appearance: ['theme', 'density', 'motion', 'autoCollapse', 'sidebarCollapsed', 'lang', 'defaultSort'],
-    updates: inTauri() ? [] : ['updMode', 'pause', 'pre', 'freq'], storage: ['backup', 'keep']
+    ...(inTauri() ? { updates: ['updMode', 'freq'] } : { updates: ['updMode', 'pause', 'pre', 'freq'], storage: ['backup', 'keep'] })
   };
   const modified = $derived((PAGE_KEYS[page] ?? []).some((k) => app.prefs[k] !== PREF_DEFAULTS[k]));
   const NAV: [Message, [string, typeof Palette][]][] = [
@@ -233,6 +235,8 @@
         {:else if page === 'updates'}
           {#snippet updBody()}
             {#if inTauri()}
+              <PrefSelect k="updMode" id="updmode" label={tr('settings.updateMode')} hint={tr('modUpdates.modeHint')} options={{ notifyOnly: tr('settings.notifyOnly'), disabled: tr('settings.noCheck') }} value={desktopUpdateMode(app.prefs.updMode)} flash={flash === 'updmode'} />
+              <PrefSelect k="freq" id="freq" label={tr('settings.checkUpdates')} hint={tr('modUpdates.checkHint')} options={{ daily: tr('settings.daily'), sixHours: tr('settings.sixHours'), onOpen: tr('settings.onOpen') }} disabled={app.prefs.updMode === 'disabled'} flash={flash === 'freq'} />
               <Row id="marketplace-updates" label={tr('nav.updates')} hint={tr('setup.betaUpdatesHint')} flash={flash === 'marketplace-updates'}>
                 <Button size="sm" variant="outline" onclick={() => app.go({ name: 'updates' })}>{tr('marketplace.checkMods')}</Button>
               </Row>
@@ -270,13 +274,15 @@
           {/snippet}
           {@render card(tr('settings.locationSpace'), locBody)}
           {#snippet backupBody()}
+            {#if inTauri()}<ModList flash={flash === 'export'} />{:else}
             <PrefSwitch k="backup" id="backup" label={tr('settings.backupBefore')} hint={tr('settings.backupBeforeHint')} pending="lifecycle" flash={flash === 'backup'} />
             <PrefSelect k="keep" id="keep" label={tr('settings.keep')} hint={tr('settings.previousVersions')} options={{ '1': tr('settings.versions', { count: 1 }), '3': tr('settings.versions', { count: 3 }), '5': tr('settings.versions', { count: 5 }), '10': tr('settings.versions', { count: 10 }) }} width="w-36" pending="lifecycle" />
             <Row id="export" label={tr('settings.modList')} hint={tr('settings.modListHint')} pending="lifecycle" flash={flash === 'export'}>
               <Button size="sm" variant="outline" disabled>{tr('settings.restore')}</Button><Button size="sm" variant="outline" disabled>{tr('settings.export')}</Button>
             </Row>
+            {/if}
           {/snippet}
-          {@render card(tr('settings.backups'), backupBody)}
+          {@render card(inTauri() ? tr('palette.mods') : tr('settings.backups'), backupBody)}
 
         {:else if page === 'conflicts'}
           {#snippet selectionBody()}

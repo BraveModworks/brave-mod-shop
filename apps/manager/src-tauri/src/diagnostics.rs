@@ -145,7 +145,8 @@ fn report_bytes(
     .map_err(|_| "Couldn’t create the diagnostics report.".into())
 }
 
-fn save_report(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Writes a new file and never replaces an existing one.
+pub(crate) fn save_report(path: &Path, bytes: &[u8]) -> io::Result<()> {
     OpenOptions::new()
         .write(true)
         .create_new(true)

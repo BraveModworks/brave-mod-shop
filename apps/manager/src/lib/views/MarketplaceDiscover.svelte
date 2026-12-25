@@ -5,6 +5,7 @@
   import {
     appendListings,
     compareSemver,
+    latestRelease,
     marketplaceError,
     marketplaceInstall,
     marketplaceListing,
@@ -47,18 +48,7 @@
         if (status) downloadsAdvertised = status.downloadsAdvertised;
         listings = offset === 0 ? page.listings : appendListings(listings, page.listings);
         nextOffset = page.nextOffset;
-        if (status?.downloadsAdvertised) {
-          for (const item of page.listings) {
-            if (!latestVersions[item.id]) {
-              void marketplaceListing(item.id).then((d) => {
-                const top = d.releases?.find((r) => !!r.id);
-                if (!disposed && top?.id) {
-                  latestVersions = { ...latestVersions, [item.id]: { id: top.id, version: top.version } };
-                }
-              }).catch(() => {});
-            }
-          }
-        }
+        if (downloadsAdvertised) void loadVersions(page.listings);
       }
     } catch (reason) {
       if (!disposed) {
@@ -70,15 +60,28 @@
     }
   }
 
+  /** Fills in each card's version, one listing at a time and only while Discover is open. */
+  async function loadVersions(items: MarketplaceListing[]) {
+    for (const { id } of items) {
+      if (disposed) return;
+      if (latestVersions[id]) continue;
+      try {
+        const latest = latestRelease((await marketplaceListing(id)).releases);
+        if (latest) latestVersions[id] = { id: latest.id, version: latest.version };
+      } catch (reason) {
+        if (marketplaceError(reason) === 'marketplace.unavailable') return;
+      }
+    }
+  }
+
   async function installFromCard(listing: MarketplaceListing) {
     if (installingId || app.busy || app.regularBlocked) return;
     installingId = listing.id;
     try {
       let release = latestVersions[listing.id];
       if (!release) {
-        const details = await marketplaceListing(listing.id);
-        const top = details.releases?.find((r) => !!r.id);
-        if (top?.id) release = { id: top.id, version: top.version };
+        const latest = latestRelease((await marketplaceListing(listing.id)).releases);
+        if (latest) release = { id: latest.id, version: latest.version };
       }
       if (!release) {
         app.notify(tr('marketplace.noReleases'), true);

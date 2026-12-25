@@ -34,6 +34,8 @@ const COMMANDS: &[&str] = &[
     "open_store_folder",
     "plan_cleanup",
     "run_cleanup",
+    "export_mod_list",
+    "read_mod_list",
     "detect_brave",
     "form_schema_check",
     "form_normalize",

@@ -65,18 +65,27 @@ export function knownIconFor(id: string): { path: string; alt: string | null } |
   return knownIcons.get(id) ?? null;
 }
 
+// The manager runs one request per command and refuses the others as busy. Views
+// overlap, so calls wait their turn here instead of losing their answer.
+const turns = new Map<string, Promise<unknown>>();
+function inTurn<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const call = (turns.get(command) ?? Promise.resolve()).then(() => invoke<T>(command, args));
+  turns.set(command, call.catch(() => {}));
+  return call;
+}
+
 // Service responses are display metadata, availability signals, and reviewed downloads.
 export const marketplacePage = async (offset: number) => {
-  const page = await invoke<MarketplacePage>('marketplace_page', { offset });
+  const page = await inTurn<MarketplacePage>('marketplace_page', { offset });
   rememberListingIcons(page.listings);
   return page;
 };
 export const marketplaceListing = async (id: string) => {
-  const details = await invoke<MarketplaceDetails>('marketplace_listing', { id });
+  const details = await inTurn<MarketplaceDetails>('marketplace_listing', { id });
   rememberListingIcons([details.listing]);
   return details;
 };
-export const marketplaceStatus = () => invoke<MarketplaceStatus>('marketplace_status');
+export const marketplaceStatus = () => inTurn<MarketplaceStatus>('marketplace_status');
 export const marketplaceInstall = (id: string, versionId: string) =>
   invoke<Status | null>('marketplace_install', { id, versionId });
 
@@ -128,6 +137,16 @@ export function compareSemver(a: string, b: string): number {
     else if (xi !== yi) return xi.localeCompare(yi);
   }
   return 0;
+}
+
+export type InstallableRelease = MarketplaceRelease & { id: string };
+
+/** The highest version that can be installed, whatever order the service lists them in. */
+export function latestRelease(releases: MarketplaceRelease[] | null): InstallableRelease | null {
+  return (releases ?? [])
+    .filter((release): release is InstallableRelease => !!release.id)
+    .reduce<InstallableRelease | null>((best, release) =>
+      best && compareSemver(best.version, release.version) >= 0 ? best : release, null);
 }
 
 export function marketplaceError(reason: unknown) {

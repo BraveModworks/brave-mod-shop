@@ -8,6 +8,7 @@
   import { tr, type Message } from '$lib/i18n.svelte';
   import {
     compareSemver,
+    latestRelease as newestRelease,
     marketplaceError,
     marketplaceInstall,
     marketplaceListing,
@@ -25,7 +26,7 @@
   let heading: HTMLHeadingElement;
 
   const installed = $derived(app.preview(id));
-  const latestRelease = $derived(details?.releases?.find((r) => !!r.id) ?? details?.releases?.[0] ?? null);
+  const latestRelease = $derived(newestRelease(details?.releases ?? null) ?? details?.releases?.[0] ?? null);
   const updateAvailable = $derived(
     !!installed && !!latestRelease && compareSemver(latestRelease.version, installed.version) > 0
   );

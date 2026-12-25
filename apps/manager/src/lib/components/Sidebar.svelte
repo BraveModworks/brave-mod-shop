@@ -2,6 +2,7 @@
   import { inTauri } from '$lib/api';
   import { app, type Route } from '$lib/app.svelte';
   import { desktopUpdate } from '$lib/desktopUpdate.svelte';
+  import { modUpdates } from '$lib/modUpdates.svelte';
   import { tr } from '$lib/i18n.svelte';
   import { Compass, Package, RefreshCw, Code, Settings, PanelLeftClose, PanelLeftOpen, ShieldAlert } from '@lucide/svelte';
 
@@ -9,7 +10,7 @@
   const desktop = inTauri();
   const updateCount = $derived(
     desktop
-      ? (desktopUpdate.status?.version ? 1 : 0) + (app.regular.runtimeUpdateReady ? 1 : 0)
+      ? modUpdates.items.length + (desktopUpdate.status?.version ? 1 : 0) + (app.regular.runtimeUpdateReady ? 1 : 0)
       : app.updatesCount
   );
   const items = $derived([
