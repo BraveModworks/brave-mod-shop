@@ -17,9 +17,39 @@ pub(super) fn for_schema(schema: &Value) -> Vec<String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(super) fn installed() -> FontInventory {
     FontInventory::default()
+}
+
+/// Families known to fontconfig, which Brave also uses. `fc-list` belongs to
+/// fontconfig itself, so it is present wherever GTK is.
+#[cfg(target_os = "linux")]
+pub(super) fn installed() -> FontInventory {
+    use std::{io::Read, process::Stdio};
+    const MAX_LIST: u64 = 4 * 1024 * 1024;
+    let Ok(mut child) = crate::linux::system_command("fc-list")
+        .args(["--format", "%{family[0]}\n"])
+        .stdout(Stdio::piped())
+        .spawn()
+    else {
+        return FontInventory::default();
+    };
+    let mut list = Vec::new();
+    if let Some(output) = child.stdout.take() {
+        let _ = output.take(MAX_LIST).read_to_end(&mut list);
+    }
+    // A list cut off at the limit leaves the program writing; end it.
+    let _ = child.kill();
+    let _ = child.wait();
+    families(&String::from_utf8_lossy(&list))
+}
+
+#[cfg(target_os = "linux")]
+fn families(list: &str) -> FontInventory {
+    use bms_sdk::form_settings::MAX_FONT_FAMILIES;
+    let names: std::collections::BTreeSet<_> = list.lines().map(str::to_owned).collect();
+    FontInventory::from_host(names.into_iter().take(MAX_FONT_FAMILIES))
 }
 
 #[cfg(windows)]
@@ -128,6 +158,28 @@ mod tests {
     #[test]
     fn no_inventory_for_a_form_without_font_fields() {
         assert!(for_schema(&json!({"groups":[{"fields":[{"type":"text"}]}]})).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lists_each_family_once_and_caps_large_libraries() {
+        let inventory = families("Noto Sans\nDejaVu Sans\nNoto Sans\n\n/not/a family\n");
+        assert_eq!(
+            inventory.names().collect::<Vec<_>>(),
+            ["DejaVu Sans", "Noto Sans"]
+        );
+        let many: String = (0..5000).map(|i| format!("Font {i:04}\n")).collect();
+        assert_eq!(
+            families(&many).names().count(),
+            bms_sdk::form_settings::MAX_FONT_FAMILIES
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires fontconfig with installed fonts"]
+    fn linux_inventory_has_names() {
+        assert!(installed().names().next().is_some());
     }
 
     #[cfg(windows)]

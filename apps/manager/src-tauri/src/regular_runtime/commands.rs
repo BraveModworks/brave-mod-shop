@@ -57,7 +57,7 @@ pub(crate) async fn check_runtime_update(
     #[cfg(not(all(windows, feature = "regular-profile-dev")))]
     {
         let _ = (app, s);
-        Err("native.runtimeUnavailable".into())
+        Err(super::UNAVAILABLE.into())
     }
 }
 
@@ -73,7 +73,7 @@ pub(crate) async fn set_crash_logging(s: State<'_, Store>, enabled: bool) -> Res
     #[cfg(not(all(windows, feature = "regular-profile-dev")))]
     {
         let _ = (s, enabled);
-        Err("native.runtimeUnavailable".into())
+        Err(super::UNAVAILABLE.into())
     }
 }
 

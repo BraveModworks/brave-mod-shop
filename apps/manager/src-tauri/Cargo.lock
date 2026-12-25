@@ -271,6 +271,7 @@ name = "bms-manager-app"
 version = "0.3.0"
 dependencies = [
  "bms-catalog-trust",
+ "bms-compatibility",
  "bms-manager",
  "bms-sdk",
  "bms-supervisor",

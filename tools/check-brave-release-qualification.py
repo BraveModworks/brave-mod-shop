@@ -56,7 +56,9 @@ def official_release(get=github):
     published = datetime.fromisoformat(release["published_at"])
     require(published.tzinfo is not None, "Missing release publication timezone")
     name = release["name"]
-    chromium = CHROMIUM.search(name.strip()) if isinstance(name, str) else None
+    title = name.strip() if isinstance(name, str) else ""
+    require(title.startswith(f"Release {tag} "), "Expected an official stable release title")
+    chromium = CHROMIUM.search(title)
     require(chromium, "Release title does not identify a Chromium build")
 
     ref = get(f"git/ref/tags/{tag}")
