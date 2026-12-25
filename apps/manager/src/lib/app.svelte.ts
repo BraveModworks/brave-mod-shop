@@ -4,7 +4,7 @@ import { countFields } from './fields';
 import { getLocale, tr, type Message } from './i18n.svelte';
 import {
   activeMembers, canApply, claim, current, decisionKey, eligible, exactBundles, includesMod,
-  loadPolicy, planChange, recordStep, rememberMods, rememberedMods, review, sameSet, savePolicy,
+  loadPolicy, planChange, recordStep, recoveryCopy, rememberMods, rememberedMods, resumable, review, sameSet, savePolicy,
   type ChangeSet, type Conflict, type Operation, type Progress, type Selection, type Step
 } from './braveChanges';
 import type { Startup } from './api';
@@ -229,6 +229,16 @@ class App {
     const mods = exactBundles(changes.selected, this.store);
     if (mods) await this.#enable(mods, changes.revision, changes.before, atSignIn);
   }
+  get resumable() {
+    return this.pending || this.progress ? undefined : resumable(this.store, this.regular);
+  }
+  /** Turn the last confirmed mods back on after Brave was closed. */
+  async resume() {
+    const mods = this.resumable;
+    if (!mods || this.busy) return;
+    const planned = await this.#plan(mods, false);
+    if (planned && sameSet(planned.selected, mods)) await this.applyChanges();
+  }
   #enable(mods: Bundle[], revision: number, before: ChangeSet['before'], atSignIn = false) {
     const [layout, ...companions] = mods;
     return this.restart('enable', report =>
@@ -240,7 +250,10 @@ class App {
   }
   async recoverRegular() {
     const { id, generation } = this.regular;
-    await this.restart('recover', report => api.recoverRegular({ id, generation }, report));
+    const recover = (report: (step: Step) => void) => api.recoverRegular({ id, generation }, report);
+    // Clearing a session that is already over changes nothing in Brave.
+    if (!recoveryCopy(this.regular).restart) return this.runRegular(() => recover(() => {}));
+    await this.restart('recover', recover);
   }
 
   #finishRestart(status: RegularStatus) {

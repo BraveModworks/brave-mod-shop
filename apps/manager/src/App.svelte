@@ -2,6 +2,7 @@
   import { app } from '$lib/app.svelte';
   import { untrack } from 'svelte';
   import { setLocale, tr } from '$lib/i18n.svelte';
+  import { recoveryCopy, startsBrave } from '$lib/braveChanges';
   import TitleBar from '$lib/components/TitleBar.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import CommandPalette from '$lib/components/CommandPalette.svelte';
@@ -57,6 +58,7 @@
     if (mainEl) mainEl.scrollTop = 0;
   });
   const collapsed = $derived(app.sidebarCollapsed);
+  const recovery = $derived(recoveryCopy(app.regular));
 
   function onKey(e: KeyboardEvent) {
     if (!e.ctrlKey || setup.open || app.progress) return;
@@ -86,8 +88,8 @@
   {#if desktop && app.regular.phase === 'recovery'}
     <div role="alert" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-warn/40 bg-warn-soft px-4 py-2.5 text-[13px]">
       <CircleAlert class="size-4 shrink-0 text-warn" aria-hidden="true" />
-      <p class="flex-1">{tr(app.regular.failure ?? 'native.recovery')}</p>
-      <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.recoverRegular()}>{tr('native.recover')}</Button>
+      <p class="flex-1">{tr(recovery.text)}</p>
+      <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.recoverRegular()}>{tr(recovery.action)}</Button>
     </div>
   {:else if desktop && app.regular.available && app.regular.compatibility !== 'compatible'}
     <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
@@ -99,6 +101,12 @@
       {#if app.regular.id && app.regular.phase !== 'stopping'}
         <Button variant="outline" size="sm" disabled={app.busy} onclick={() => app.stopRegular()}>{tr('native.stopForStock')}</Button>
       {/if}
+    </div>
+  {:else if desktop && app.resumable}
+    {@const closed = startsBrave(app.regular)}
+    <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">
+      <p class="flex-1">{tr(closed ? 'resume.closed' : 'resume.open', { names: app.resumable.map((mod) => mod.name).join(' · ') })}</p>
+      <Button size="sm" disabled={app.busy} onclick={() => app.resume()}>{tr(closed ? 'resume.start' : 'resume.restart')}</Button>
     </div>
   {:else if desktop && !app.pending && app.runtimeStaged && app.route.name !== 'installed' && app.route.name !== 'updates'}
     <div role="status" class="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2.5 text-[13px]">

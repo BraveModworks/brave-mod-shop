@@ -2,34 +2,33 @@ use std::{
     fs,
     io::{self, Read},
     os::windows::fs::MetadataExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 const REPARSE: u32 = 0x400;
 
+/// The session directory named by the recovery marker.
+pub(super) fn pending_session(root: &Path) -> Option<PathBuf> {
+    let name = bounded_text(&root.join("pending"), 128).ok()?;
+    is_session_name(&name).then(|| root.join(name))
+}
+
+/// `session-<pid>-<stamp>`. Nothing else in the runtime directory matches.
+pub(super) fn is_session_name(name: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix("session-")
+        .and_then(|suffix| suffix.split_once('-'))
+        .is_some_and(|(pid, stamp)| digits(pid) && digits(stamp))
+}
+
 // A successful authenticated Stop remains observable even if the
 // manager closed before it could reap the controller.
 pub(super) fn completed_previous(root: &Path) -> bool {
-    let Ok(name) = bounded_text(&root.join("pending"), 128) else {
-        return false;
-    };
-    let Some(suffix) = name.strip_prefix("session-") else {
-        return false;
-    };
-    let Some((pid, stamp)) = suffix.split_once('-') else {
-        return false;
-    };
-    if pid.is_empty()
-        || stamp.is_empty()
-        || !pid.bytes().all(|b| b.is_ascii_digit())
-        || !stamp.bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    let session = root.join(name);
-    check_ancestors(&session).is_ok()
-        && bounded_text(&session.join("runtime-complete"), 128)
-            .is_ok_and(|text| text == "authenticated-stock-restoration-v1")
+    pending_session(root).is_some_and(|session| {
+        check_ancestors(&session).is_ok()
+            && bounded_text(&session.join("runtime-complete"), 128)
+                .is_ok_and(|text| text == "authenticated-stock-restoration-v1")
+    })
 }
 
 // Explicit recovery is permitted only after the caller has verified the
@@ -43,7 +42,7 @@ pub(super) fn remove_acknowledged_pending(path: &Path) -> io::Result<()> {
     }
 }
 
-fn bounded_text(path: &Path, max: u64) -> io::Result<String> {
+pub(super) fn bounded_text(path: &Path, max: u64) -> io::Result<String> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.file_attributes() & REPARSE != 0 || meta.len() > max {
         return Err(io::Error::other("invalid runtime state marker"));

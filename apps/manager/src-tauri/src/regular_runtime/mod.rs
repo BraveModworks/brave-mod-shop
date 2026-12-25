@@ -64,6 +64,10 @@ pub(super) struct RegularStatus {
     pub crash_logging: bool,
     /// Fixed local diagnostic key; never browser or arbitrary runtime text.
     pub failure: Option<&'static str>,
+    /// Whether applying a change has to restart Brave or only start it.
+    pub browser_running: bool,
+    /// Recovery has to close an open Brave that may still hold changes.
+    pub recovery_restart: bool,
 }
 
 impl RegularStatus {
@@ -119,6 +123,8 @@ impl RegularRuntime {
             runtime_update_ready: false,
             crash_logging: false,
             failure: None,
+            browser_running: false,
+            recovery_restart: false,
         }
     }
 
@@ -141,7 +147,7 @@ impl RegularRuntime {
     pub fn start(
         &mut self,
         _activation: Activation,
-        _at_sign_in: bool,
+        _start_only: bool,
         _progress: Progress<'_>,
     ) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
@@ -161,7 +167,11 @@ impl RegularRuntime {
         Err("native.runtimeUnavailable".into())
     }
 
-    pub fn recover_and_restart(&mut self, _progress: Progress<'_>) -> Result<(), String> {
+    pub fn recover_and_restart(
+        &mut self,
+        _restart: bool,
+        _progress: Progress<'_>,
+    ) -> Result<(), String> {
         Err("native.runtimeUnavailable".into())
     }
 }

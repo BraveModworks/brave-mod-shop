@@ -129,6 +129,8 @@ struct Selection {
     generation: u64,
     brave_build: String,
     degraded: bool,
+    /// Consent to restart Brave, or only to start it.
+    restart: bool,
 }
 
 fn selection(
@@ -179,6 +181,7 @@ fn selection(
         generation: status.generation,
         brave_build: status.installed_build.ok_or("native.unsupportedBuild")?,
         degraded,
+        restart: status.browser_running,
     })
 }
 
@@ -244,13 +247,22 @@ async fn apply(
 fn consent(id: &str, sha256: &str, selection: &Selection) -> Prompt {
     let mut prompt = Prompt {
         tone: Tone::Warning,
-        title: if selection.degraded {
-            "native.degradedConsentTitle"
-        } else {
-            "native.consentTitle"
+        title: match (selection.restart, selection.degraded) {
+            (true, true) => "native.degradedConsentTitle",
+            (true, false) => "native.consentTitle",
+            (false, true) => "native.degradedStartTitle",
+            (false, false) => "native.startTitle",
         },
-        body: "native.consentBody",
-        confirm: "native.restartConfirm",
+        body: if selection.restart {
+            "native.consentBody"
+        } else {
+            "native.startBody"
+        },
+        confirm: if selection.restart {
+            "native.restartConfirm"
+        } else {
+            "native.startConfirm"
+        },
         facts: vec![
             Fact {
                 label: "common.package",
@@ -327,12 +339,21 @@ fn disable(id: &str, restart_allowed: bool) -> Prompt {
 }
 
 /// Asks the person to acknowledge recovery after an unclean session.
-fn recovery() -> Prompt {
+fn recovery(restart: bool) -> Prompt {
+    let (title, body, confirm) = if restart {
+        (
+            "native.recoverTitle",
+            "native.recoverBody",
+            "native.recover",
+        )
+    } else {
+        ("native.clearTitle", "native.clearBody", "native.clear")
+    };
     Prompt {
         tone: Tone::Warning,
-        title: "native.recoverTitle",
-        body: "native.recoverBody",
-        confirm: "native.recover",
+        title,
+        body,
+        confirm,
         facts: Vec::new(),
         tags: None,
     }
@@ -356,7 +377,7 @@ pub(crate) async fn enable_regular_preview(
     let at_sign_in = at_sign_in.unwrap_or(false);
     let check_app = app.clone();
     let (check_id, check_digest) = (id.clone(), sha256.clone());
-    let selected = tauri::async_runtime::spawn_blocking(move || {
+    let mut selected = tauri::async_runtime::spawn_blocking(move || {
         if at_sign_in {
             crate::startup::claim(&check_app)?;
         }
@@ -371,6 +392,7 @@ pub(crate) async fn enable_regular_preview(
     })
     .await
     .map_err(|_| "native.runtimeUnavailable")??;
+    selected.restart &= !at_sign_in;
     let approved = prompt::confirm(&app, &consent(&id, &sha256, &selected))
         .await
         .map_err(|_| "native.startFailed")?;
@@ -408,7 +430,7 @@ pub(crate) async fn enable_regular_preview(
                     preview,
                     required: selected.capabilities,
                 },
-                at_sign_in,
+                at_sign_in || !selected.restart,
                 progress,
             )
         },
@@ -473,7 +495,8 @@ pub(crate) async fn recover_regular_preview(
     if status.phase != "recovery" {
         return Ok(status);
     }
-    let approved = prompt::confirm(&app, &recovery())
+    let restart_allowed = status.recovery_restart;
+    let approved = prompt::confirm(&app, &recovery(restart_allowed))
         .await
         .map_err(|_| "native.startFailed")?;
     if !approved {
@@ -485,11 +508,11 @@ pub(crate) async fn recover_regular_preview(
         Operation::Recover,
         None,
         on_progress,
-        |_, runtime, progress| {
+        move |_, runtime, progress| {
             if runtime.status().phase != "recovery" {
                 return Err("native.selectionChanged".into());
             }
-            runtime.recover_and_restart(progress)
+            runtime.recover_and_restart(restart_allowed, progress)
         },
     )
     .await
@@ -511,6 +534,7 @@ mod tests {
             generation: 1,
             brave_build: "159.1.101.63".into(),
             degraded,
+            restart: true,
         }
     }
 
@@ -631,6 +655,30 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_brave_is_started_and_never_described_as_a_restart() {
+        for degraded in [false, true] {
+            let mut selected = fixture(Vec::new(), degraded);
+            selected.restart = false;
+            let prompt = consent("id", "00", &selected);
+            assert_eq!(
+                (prompt.body, prompt.confirm),
+                ("native.startBody", "native.startConfirm")
+            );
+            assert_eq!(
+                prompt.title,
+                if degraded {
+                    "native.degradedStartTitle"
+                } else {
+                    "native.startTitle"
+                }
+            );
+            prompt::assert_keys_in_catalogs(&prompt);
+        }
+        assert_eq!(recovery(false).confirm, "native.clear");
+        assert_eq!(recovery(true).confirm, "native.recover");
+    }
+
+    #[test]
     fn regular_prompt_keys_are_in_every_catalog() {
         let caps = CAPABILITIES.map(str::to_owned).to_vec();
         for prompt in [
@@ -638,7 +686,8 @@ mod tests {
             consent("id", "00", &fixture(caps, true)),
             disable("id", true),
             disable("id", false),
-            recovery(),
+            recovery(true),
+            recovery(false),
         ] {
             prompt::assert_keys_in_catalogs(&prompt);
         }

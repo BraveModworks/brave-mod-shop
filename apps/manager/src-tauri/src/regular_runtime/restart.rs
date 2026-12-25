@@ -5,8 +5,14 @@ use crate::{installer::running, Res};
 use bms_supervisor::RuntimeTabPreview;
 use std::{thread, time::Duration};
 
-pub(super) const POLL: Duration = Duration::from_millis(250);
-const CLOSE_RETRIES: usize = 120;
+// Each check is one process snapshot. Polling often keeps a normal restart
+// from idling for most of a tick after Brave has already closed.
+pub(super) const POLL: Duration = Duration::from_millis(50);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) const fn retries(timeout: Duration) -> usize {
+    (timeout.as_millis() / POLL.as_millis()) as usize
+}
 
 fn executable_pin(pins: &Pins) -> Res<[u8; 32]> {
     let text = pins.brave_sha256.as_bytes();
@@ -77,7 +83,7 @@ pub(super) fn close(pins: Option<&Pins>, progress: Progress<'_>) -> Res<bool> {
         || {
             wait_until(
                 || RuntimeTabPreview::require_regular_recovery_idle().is_ok(),
-                CLOSE_RETRIES,
+                retries(CLOSE_TIMEOUT),
                 || thread::sleep(POLL),
             )
         },
