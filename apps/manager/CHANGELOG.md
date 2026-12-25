@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Run the manager on Linux x64: browse, install, set up and create mods, start at sign-in, and see which Brave build is installed. The manager can't apply mods to Brave on Linux yet.
+
+### Distribution
+
+- Build deb, rpm, AppImage and Arch packages. AppImage copies update themselves; other copies open the release page.
+
 ## 0.3.0 - 2026-12-23
 
 ### Features
