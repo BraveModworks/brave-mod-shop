@@ -65,5 +65,5 @@ digest=$(sha256sum "$out/BraveModworks-amd64.deb" | cut -d' ' -f1)
 # pacman versions can't contain a hyphen.
 sed -e "s/@PKGVER@/${version//-/_}/" -e "s/@VERSION@/$version/" -e "s/@SHA256@/$digest/" \
   "$app/packaging/arch/PKGBUILD.in" >"$out/PKGBUILD"
-(cd "$out" && sha256sum BraveModworks-* PKGBUILD >SHA256SUMS)
+(cd "$out" && sha256sum BraveModworks-* PKGBUILD >SHA256SUMS-linux.txt)
 echo "$out"
