@@ -50,6 +50,10 @@ struct Candidate {
     files: [VerifiedAsset; 3],
     compatibility: Option<VerifiedAsset>,
     signature: Option<VerifiedAsset>,
+    // Not in the cache receipt: a runtime first cached by a manager that didn't
+    // know this asset must stay usable, and it is bound to the manifest.
+    compatibility_v2: Option<VerifiedAsset>,
+    signature_v2: Option<VerifiedAsset>,
     delta: Option<VerifiedAsset>,
 }
 
@@ -79,6 +83,10 @@ fn release_for(build: &str, releases: &[Release]) -> Res<Option<Candidate>> {
         compatibility: release.optional_asset(compatibility::SIDECAR, assets::MAX_MANIFEST)?,
         signature: release
             .optional_asset(compatibility::SIGNATURE, compatibility::SIGNATURE_LEN)?,
+        compatibility_v2: release
+            .optional_asset(compatibility::SIDECAR_V2, assets::MAX_MANIFEST)?,
+        signature_v2: release
+            .optional_asset(compatibility::SIGNATURE_V2, compatibility::SIGNATURE_LEN)?,
         delta: release
             .optional_asset(delta::NAME, delta::MAX_BYTES)
             .ok()
@@ -296,7 +304,7 @@ async fn refresh_for(app: &AppHandle, installed: &InstalledBuild) -> Res<()> {
     }
     let sidecar = optional_download(candidate.compatibility.as_ref()).await?;
     let signature = optional_download(candidate.signature.as_ref()).await?;
-    let features = compatibility::verify(
+    let mut features = compatibility::verify(
         key,
         sidecar.as_deref(),
         signature.as_deref(),
@@ -304,6 +312,18 @@ async fn refresh_for(app: &AppHandle, installed: &InstalledBuild) -> Res<()> {
         build,
         candidate.revision,
     )?;
+    if let Some(sidecar) = optional_download(candidate.compatibility_v2.as_ref()).await? {
+        let signature = optional_download(candidate.signature_v2.as_ref()).await?;
+        features = features.extend(compatibility::read(
+            2,
+            key,
+            &sidecar,
+            signature.as_deref(),
+            &manifest,
+            build,
+            candidate.revision,
+        )?)?;
+    }
     let measured = match measured {
         Some(measured) => measured,
         None => {

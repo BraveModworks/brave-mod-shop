@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-25
 
 ### Features
 
@@ -18,6 +18,7 @@
 
 ### Fixes
 
+- Theme mods keep working with new Brave runtimes. The manager reads theme support from the official runtime release. Until now each new runtime needed a manager update first.
 - Mods stay on until you turn them off, close Brave or close the manager. They used to stop after eight hours. Needs the next Brave runtime update.
 - Mods no longer stop and ask for recovery after a day of heavy tab use. The runtime gave up once its own log passed 256 KB, after roughly 1,000 to 2,700 tab clicks. Needs the next Brave runtime update.
 - Closing Brave with mods on is a normal end of the session. It no longer asks you to recover and restart. A real crash is reported as one, and clearing it leaves a closed Brave closed.
@@ -27,7 +28,8 @@
 
 ### Distribution
 
-- Build deb, rpm, AppImage and Arch packages. AppImage copies update themselves; other copies open the release page.
+- Windows x64 only. The scripts for deb, rpm, AppImage and Arch packages are ready, but this release has no Linux packages.
+- Includes runtime revision 1 for Brave Release 159.1.101.68. The manager downloads newer runtimes by itself.
 
 ## 0.3.0 - 2026-12-23
 

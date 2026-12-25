@@ -136,9 +136,9 @@ In **Installed**, select one supported tab layout. Add one static theme or up to
 A single part supplies its fallback palette. With both parts, the surface colors
 the drop target and the accent colors its frame and supported stack outlines.
 Other browser surfaces keep their existing colors. The manager enables this
-combination on Brave Release 159.1.101.68 with the included runtime revision 1
-and on 159.1.101.67 with downloadable revision 3. Other builds need separate
-qualification before they can use stack colors.
+combination when the official runtime release reports `ui.theme` in
+`runtime-compat-v2.json`. Two runtimes from before that file also support it:
+revision 1 for Brave Release 159.1.101.68 and revision 3 for 159.1.101.67.
 
 To try both parts, import the optional [Midnight Surface](examples/midnight)
 and [Marigold Accent](examples/marigold) developer bundles from [Beta 4](https://github.com/BraveModworks/brave-mod-shop/releases/tag/v0.3.0-beta.4)
@@ -253,7 +253,7 @@ The opt-in SDK native development preview asks before restarting Brave to enable
 
 The manager and SDK native preview check the official Shop GitHub releases when the manager opens after setup. To check manually, go to **Updates > Check for updates** or **Settings > About**. Stable installations accept only newer stable releases. Beta installations can upgrade to newer numbered Betas and stable releases. The SDK native preview accepts only its own preview channel.
 
-For a stable Windows release, use `scripts/package-windows.ps1 -Stable` with `-RuntimeAssets` and `-RuntimeManifestSha256`. The `tauri.stable.json` overlay keeps the Beta application identity and uses the base Tauri version. Publish `BraveModworks-setup.exe` on a non-prerelease GitHub release tagged `v<version>`. Verify the downloaded installer against the published size and SHA-256 digest. The [latest Windows installer](https://github.com/BraveModworks/brave-mod-shop/releases/latest/download/BraveModworks-setup.exe) follows the stable release.
+For a stable Windows release, use `scripts/package-windows.ps1 -Stable` with `-RuntimeAssets` and `-RuntimeManifestSha256`. The `tauri.stable.json` overlay keeps the Beta application identity and uses the base Tauri version. Publish `BraveModworks-setup.exe` on a non-prerelease GitHub release tagged `v<version>`. Verify the downloaded installer against the published size and SHA-256 digest. The **Windows developer preview package** workflow builds this installer when you give it a published runtime tag. It also writes `NOTICES.txt` and `SHA256SUMS.txt`, then upgrades the previous stable release on the build machine and opens the result. It uploads the files as an artifact and publishes nothing. An included runtime needs an entry in `STACK_PALETTES` to support stack colors before the manager has checked for updates. The [latest Windows installer](https://github.com/BraveModworks/brave-mod-shop/releases/latest/download/BraveModworks-setup.exe) follows the stable release.
 
 For a Windows Beta, run `scripts/package-windows.ps1 -Beta` with the reviewed runtime assets and manifest hash. The default output is `setup/<version>/BraveModworks-setup.exe` under the target release directory. Publish it under that exact filename on a GitHub prerelease tagged `v<version>` matching `src-tauri/tauri.beta.json`. Check the uploaded asset size and GitHub SHA-256 digest. Versioned filenames, draft releases and installers over 96 MiB are ineligible.
 

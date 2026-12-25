@@ -115,6 +115,46 @@ fn cache_reuses_only_verified_bytes_and_refuses_rollback_or_same_version_replace
 }
 
 #[test]
+fn a_runtime_cached_before_the_v2_report_stays_usable_after_a_manager_update() {
+    let directory = tempfile::tempdir().unwrap();
+    let cache = cache::Cache::new(directory.path().join("app"), BUILD).unwrap();
+    let tag = "runtime-v1-brave-158.1.100.62-r2";
+    let release = |names: &[&str]| {
+        let mut release = release_json(tag);
+        let assets = release["assets"].as_array_mut().unwrap();
+        for name in names {
+            let mut asset = assets[0].clone();
+            asset["name"] = json!(name);
+            asset["browser_download_url"] = json!(format!(
+                "https://github.com/BraveModworks/brave-mod-shop/releases/download/{tag}/{name}"
+            ));
+            assets.push(asset);
+        }
+        release_for(BUILD, &[parse(release)]).unwrap().unwrap()
+    };
+    let old = release(&[compatibility::SIDECAR]);
+    assert!(old.compatibility_v2.is_none());
+    // What 0.3.0 wrote after it applied this runtime.
+    std::fs::write(
+        directory
+            .path()
+            .join("app/regular-runtime-cache")
+            .join(BUILD)
+            .join("verified.json"),
+        serde_json::to_vec(&json!({
+            "revision": 2,
+            "sha256": old.manifest.sha256,
+            "compatibility_sha256": old.compatibility.as_ref().unwrap().sha256,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let new = release(&[compatibility::SIDECAR, compatibility::SIDECAR_V2]);
+    assert!(new.compatibility_v2.is_some());
+    assert!(cache.accept(&new).is_ok());
+}
+
+#[test]
 fn the_network_check_reacts_to_transitions_but_throttles_and_retries() {
     use super::super::install::{observe_in, Installation};
     let root = tempfile::tempdir().unwrap();

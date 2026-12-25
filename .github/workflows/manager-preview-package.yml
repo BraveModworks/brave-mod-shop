@@ -2,6 +2,11 @@ name: Windows developer preview package
 
 on:
   workflow_dispatch:
+    inputs:
+      stable_runtime:
+        description: Published runtime tag to include (e.g. runtime-v1-brave-159.1.101.68-r1). Builds the stable installer; blank builds the preview
+        type: string
+        default: ''
   pull_request:
     paths:
       - '.github/workflows/manager-preview-package.yml'
@@ -33,10 +38,105 @@ jobs:
     with:
       revision: ${{ github.event.pull_request.head.sha || github.sha }}
 
+  # Builds the files for a stable release. Publishing them stays a manual step.
+  package-stable:
+    needs: sdk-source
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && inputs.stable_runtime != '' &&
+          github.repository == 'BraveModworks/brave-mod-shop' && github.ref_type == 'branch' }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/manager
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - name: Download the published runtime and the current stable setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_TAG: ${{ inputs.stable_runtime }}
+        run: |
+          if ($env:RUNTIME_TAG -cnotmatch '\Aruntime-v1-brave-[0-9]+(?:\.[0-9]+){3}-r([1-9][0-9]{0,3})\z') {
+            throw 'Expected a published runtime tag.'
+          }
+          $revision = $Matches[1]
+          function Get-Release([string]$Path, [string[]]$Names, [string]$Folder) {
+            $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$Path" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $release.draft) { throw "Release not published: $Path" }
+            $null = New-Item -ItemType Directory -Path $Folder
+            foreach ($name in $Names) {
+              gh release download $release.tag_name --repo $env:GITHUB_REPOSITORY --pattern $name --dir $Folder
+              if ($LASTEXITCODE -ne 0) { throw "Missing release file: $name" }
+              $asset = @($release.assets | Where-Object name -CEQ $name)
+              $hash = (Get-FileHash -LiteralPath (Join-Path $Folder $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($asset.Count -ne 1 -or $asset[0].digest -cne "sha256:$hash") { throw "Digest mismatch: $name" }
+            }
+          }
+          $runtime = Join-Path $env:RUNNER_TEMP 'runtime'
+          Get-Release "tags/$env:RUNTIME_TAG" @('runtime.json', 'runtime-controller.exe', 'runtime-launcher.exe', 'runtime-adapter.dll') $runtime
+          Rename-Item -LiteralPath (Join-Path $runtime 'runtime-controller.exe') 'bms-regular-host.exe'
+          Rename-Item -LiteralPath (Join-Path $runtime 'runtime-launcher.exe') 'Brave Stack Tabs Preview.exe'
+          Rename-Item -LiteralPath (Join-Path $runtime 'runtime-adapter.dll') 'native-module.dll'
+          Get-Release 'latest' @('BraveModworks-setup.exe') (Join-Path $env:RUNNER_TEMP 'previous')
+          @(
+            "BMS_REGULAR_RUNTIME_REVISION=$revision"
+            "RUNTIME_ASSETS=$runtime"
+            "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'manager-stable')"
+            "STABLE_OUTPUT=$(Join-Path $env:RUNNER_TEMP 'stable')"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          rustup show
+      - name: Install locked frontend dependencies
+        run: npm ci
+      - name: Check frontend
+        run: npm run check
+      - name: Build the stable setup
+        run: |
+          $pin = (Get-FileHash -LiteralPath (Join-Path $env:RUNTIME_ASSETS 'runtime.json') -Algorithm SHA256).Hash
+          ./scripts/package-windows.ps1 -Stable -RuntimeAssets $env:RUNTIME_ASSETS -RuntimeManifestSha256 $pin -OutDir $env:STABLE_OUTPUT
+      - name: Write notices and checksums
+        run: |
+          node scripts/notices.mjs (Join-Path $env:STABLE_OUTPUT 'NOTICES.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'The notices could not be written.' }
+          $sums = foreach ($name in 'BraveModworks-setup.exe', 'NOTICES.txt') {
+            "$((Get-FileHash -LiteralPath (Join-Path $env:STABLE_OUTPUT $name) -Algorithm SHA256).Hash.ToLowerInvariant())  $name`n"
+          }
+          [IO.File]::WriteAllText((Join-Path $env:STABLE_OUTPUT 'SHA256SUMS.txt'), -join $sums)
+          "### Stable setup from $env:GITHUB_SHA`n`n``````text`n$(-join $sums)``````" >> $env:GITHUB_STEP_SUMMARY
+          Write-Output (-join $sums)
+      - name: Upgrade the current stable release and open the manager
+        timeout-minutes: 12
+        run: >-
+          node scripts/check-upgrade-windows.mjs
+          (Join-Path $env:RUNNER_TEMP 'previous/BraveModworks-setup.exe')
+          (Join-Path $env:STABLE_OUTPUT 'BraveModworks-setup.exe')
+          (Join-Path $env:RUNNER_TEMP 'screenshots')
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manager-stable-screenshots-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manager-stable-${{ github.run_attempt }}
+          path: ${{ env.STABLE_OUTPUT }}
+          if-no-files-found: error
+          retention-days: 7
+
   package-preview:
     needs: sdk-source
     if: >-
-      ${{ !cancelled() &&
+      ${{ !cancelled() && inputs.stable_runtime == '' &&
           ((github.event_name == 'pull_request' && github.event.repository.private == true &&
              github.event.pull_request.head.repo.full_name == github.repository) ||
            (github.event_name == 'workflow_dispatch' &&
