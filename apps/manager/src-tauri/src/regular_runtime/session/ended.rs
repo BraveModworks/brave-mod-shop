@@ -39,7 +39,8 @@ const RECORD: &str = "browser-session";
 const CRASHED: &str = "browser-crashed";
 const HEADER: &str = "bmw-browser-session-v1";
 const TRACE: &str = "native-drag-trace.log";
-const TRACE_LIMIT: u64 = 262_144;
+/// The adapter stops writing at 1 MiB, after a complete line.
+const TRACE_LIMIT: u64 = 1024 * 1024 + 1024;
 const SCOPE_READY: &str = "stack-sdk: scoped runtime ready";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -297,7 +297,7 @@ mod qualification {
         if input.interactive {
             let control = Arc::new(InteractivePreviewControl::new());
             if input.regular_profile {
-                println!("Press Enter to disable the mod without terminating Brave. The local session has an eight-hour upper limit.");
+                println!("Press Enter to disable the mod without terminating Brave. The mod stays on until you do, or until Brave closes.");
             } else {
                 println!("Disposable browser fixture only. Press Enter to request authenticated Stop. The session stops before its 180-second deadline.");
             }

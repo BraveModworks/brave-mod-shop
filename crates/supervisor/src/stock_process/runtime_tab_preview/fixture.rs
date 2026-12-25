@@ -2,7 +2,7 @@ use super::{Lease, OwnedJob};
 use crate::host_state::{checked_directory, checked_regular_file};
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -77,45 +77,132 @@ fn read_trace(trace: &Path) -> io::Result<Vec<u8>> {
     Ok(log)
 }
 
-pub(super) fn interactive_signal(trace: &Path) -> io::Result<bool> {
-    if !trace.try_exists()? {
-        return Ok(false);
-    }
-    let log = read_trace(trace)?;
-    let mut scoped = false;
-    for line in log.split(|&byte| byte == b'\n').map(<[u8]>::trim_ascii) {
-        if line == b"stack-sdk: scoped runtime ready" {
-            scoped = true;
+/// Follows the adapter's trace for the length of a session. Every tab press
+/// adds lines, so a day of use writes far more than the startup checks read.
+/// Take only what is new, and hold no more than one line of it.
+pub(super) struct ScopeSignal {
+    trace: PathBuf,
+    read: u64,
+    line: Vec<u8>,
+    scoped: bool,
+}
+
+impl ScopeSignal {
+    const MAX_LINE: usize = 1024;
+    const MAX_NEW: u64 = 65_536;
+
+    pub(super) fn new(trace: PathBuf) -> Self {
+        Self {
+            trace,
+            read: 0,
+            line: Vec::new(),
+            scoped: false,
         }
-        if line == b"stack-sdk: runtime scope retired" || line.starts_with(b"stack-sdk test:") {
-            return Err(io::Error::other(
-                "interactive runtime retired or automated fixture observed",
-            ));
-        }
     }
-    Ok(scoped)
+
+    /// True once the adapter has reported a scope. Its retirement is an error.
+    pub(super) fn poll(&mut self) -> io::Result<bool> {
+        if self.read == 0 && !self.trace.try_exists()? {
+            return Ok(false);
+        }
+        checked_regular_file(&self.trace).map_err(io::Error::other)?;
+        let mut file = fs::File::open(&self.trace)?;
+        if file.metadata()?.len() < self.read {
+            return Err(io::Error::other("interactive tab scope observation lost"));
+        }
+        file.seek(SeekFrom::Start(self.read))?;
+        let mut new = Vec::new();
+        file.take(Self::MAX_NEW).read_to_end(&mut new)?;
+        self.read += new.len() as u64;
+        for byte in new {
+            if byte != b'\n' {
+                // Every marker is shorter. A cut line can't be mistaken for one.
+                if self.line.len() <= Self::MAX_LINE {
+                    self.line.push(byte);
+                }
+                continue;
+            }
+            let line = self.line.trim_ascii();
+            if line == b"stack-sdk: runtime scope retired" || line.starts_with(b"stack-sdk test:") {
+                return Err(io::Error::other(
+                    "interactive runtime retired or automated fixture observed",
+                ));
+            }
+            self.scoped |= line == b"stack-sdk: scoped runtime ready";
+            self.line.clear();
+        }
+        Ok(self.scoped)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
+    const READY: &[u8] = b"stack-sdk: scoped runtime ready\n";
+    const RETIRED: &[u8] = b"stack-sdk: runtime scope retired\n";
+
+    fn append(trace: &Path, bytes: &[u8]) {
+        fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(trace)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    }
 
     #[test]
     fn scope_observation_is_not_a_qualification_or_retirement_marker() {
         let dir = tempfile::tempdir().unwrap();
         let trace = dir.path().join("trace.log");
-        assert!(!interactive_signal(&trace).unwrap());
-        fs::write(&trace, b"standalone: native callbacks installed\n").unwrap();
-        assert!(!interactive_signal(&trace).unwrap());
-        fs::write(&trace, b"stack-sdk: scoped runtime ready\n").unwrap();
-        assert!(interactive_signal(&trace).unwrap());
-        fs::write(
-            &trace,
-            b"stack-sdk: scoped runtime ready\nstack-sdk: runtime scope retired\n",
-        )
-        .unwrap();
-        assert!(interactive_signal(&trace).is_err());
-        fs::write(&trace, b"stack-sdk test: live group\n").unwrap();
-        assert!(interactive_signal(&trace).is_err());
+        let mut signal = ScopeSignal::new(trace.clone());
+        assert!(!signal.poll().unwrap());
+        append(&trace, b"standalone: native callbacks installed\n");
+        assert!(!signal.poll().unwrap());
+        append(&trace, READY);
+        assert!(signal.poll().unwrap());
+        append(&trace, RETIRED);
+        assert!(signal.poll().is_err());
+
+        let test = dir.path().join("test.log");
+        append(&test, b"stack-sdk test: live group\n");
+        assert!(ScopeSignal::new(test).poll().is_err());
+    }
+
+    #[test]
+    fn a_long_session_outgrows_the_startup_limit_and_still_reports_retirement() {
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("trace.log");
+        let mut signal = ScopeSignal::new(trace.clone());
+        append(&trace, READY);
+        assert!(signal.poll().unwrap());
+        // About 10,000 tab clicks, up to where the adapter stops writing.
+        let clicks = b"press\nsnapshot: accepted\npress: captured\n".repeat(250);
+        while fs::metadata(&trace).unwrap().len() < 1024 * 1024 {
+            append(&trace, &clicks);
+            assert!(signal.poll().unwrap());
+        }
+        assert!(read_trace(&trace).is_err());
+        append(&trace, RETIRED);
+        assert!(signal.poll().is_err());
+    }
+
+    #[test]
+    fn markers_survive_partial_writes_and_a_shortened_trace_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("trace.log");
+        let mut signal = ScopeSignal::new(trace.clone());
+        append(&trace, &READY[..12]);
+        assert!(!signal.poll().unwrap());
+        append(&trace, &READY[12..]);
+        assert!(signal.poll().unwrap());
+        // The end of an overlong line is not a marker of its own.
+        append(&trace, &[b'x'; 4096]);
+        append(&trace, RETIRED);
+        assert!(signal.poll().unwrap());
+        fs::write(&trace, b"press\n").unwrap();
+        assert!(signal.poll().is_err());
     }
 }

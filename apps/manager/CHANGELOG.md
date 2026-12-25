@@ -18,6 +18,8 @@
 
 ### Fixes
 
+- Mods stay on until you turn them off, close Brave or close the manager. They used to stop after eight hours. Needs the next Brave runtime update.
+- Mods no longer stop and ask for recovery after a day of heavy tab use. The runtime gave up once its own log passed 256 KB, after roughly 1,000 to 2,700 tab clicks. Needs the next Brave runtime update.
 - Closing Brave with mods on is a normal end of the session. It no longer asks you to recover and restart. A real crash is reported as one, and clearing it leaves a closed Brave closed.
 - Agreeing to start Brave never closes a Brave window you opened in the meantime.
 - Remove the runtime copies that every activation left behind. The newest three sessions and any session that needs recovery are kept.

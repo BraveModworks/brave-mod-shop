@@ -1,6 +1,6 @@
 //! One-shot operator control for a supervised, disposable tab preview.
 //! These states report the owned qualification session, not a production grant.
-use super::{fixture::interactive_signal, Lease, OwnedJob};
+use super::{fixture::ScopeSignal, Lease, OwnedJob};
 use std::{
     io,
     path::Path,
@@ -213,12 +213,12 @@ fn await_interactive(
     profile: &Path,
     lease: &mut Lease<'_>,
 ) -> io::Result<()> {
-    let trace = profile.join("native-drag-trace.log");
+    let mut signal = ScopeSignal::new(profile.join("native-drag-trace.log"));
     let scope_deadline = Instant::now() + SCOPE_TIMEOUT;
     loop {
         let remaining = lease.remaining()?;
         job.verify_owned()?;
-        let scoped = interactive_signal(&trace)?;
+        let scoped = signal.poll()?;
         if scoped && control.state() == InteractivePreviewState::AwaitingScope {
             control.set_state(InteractivePreviewState::Running);
         }

@@ -42,7 +42,12 @@ pub use runtime_tab_adapter::run_regular_runtime_tab_adapter;
 #[cfg(all(windows, feature = "isolated-tab-preview"))]
 pub use runtime_tab_adapter::{run_runtime_tab_adapter, RuntimeTabAction};
 #[cfg(all(windows, feature = "regular-profile-preview"))]
-pub const REGULAR_PROFILE_LIMIT: std::time::Duration = std::time::Duration::from_secs(8 * 60 * 60);
+/// Mods stay on until they are turned off, Brave closes or the manager exits.
+/// This only keeps a session within what a signed registry can grant.
+pub const REGULAR_PROFILE_LIMIT: std::time::Duration =
+    std::time::Duration::from_secs(30 * 24 * 60 * 60);
+#[cfg(all(windows, feature = "regular-profile-preview"))]
+const _: () = assert!(REGULAR_PROFILE_LIMIT.as_secs() < registry::MAX_LIFETIME);
 #[cfg(windows)]
 pub use stock_identity::StockImages;
 #[cfg(all(windows, feature = "regular-profile-preview"))]
