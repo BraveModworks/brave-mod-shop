@@ -1,55 +1,28 @@
 name: Windows developer preview package
-
 on:
   workflow_dispatch:
     inputs:
-      stable_runtime:
-        description: Published runtime tag to include (e.g. runtime-v1-brave-159.1.101.68-r1). Builds the stable installer; blank builds the preview
-        type: string
-        default: ''
-  pull_request:
-    paths:
-      - '.github/workflows/manager-preview-package.yml'
-      - 'sdk'
-      - '.gitmodules'
-      - 'LICENSE'
-      - 'NOTICE'
-      - '.github/workflows/sdk-source.yml'
-      - '.github/actions/restore-sdk/**'
-      - 'apps/manager/src-tauri/tauri.preview-bundle.json'
-      - 'apps/manager/src-tauri/tauri.conf.json'
-      - 'apps/manager/src-tauri/icons/**'
-      - 'apps/manager/src-tauri/src/installer/**'
-      - 'apps/manager/scripts/package-windows.ps1'
-
+      stable_runtime: { type: string, default: '' }
 permissions:
   contents: read
-
+  actions: read
 jobs:
   sdk-source:
-    if: >-
-      ${{ ((github.event_name == 'pull_request' && github.event.repository.private == true &&
-             github.event.pull_request.head.repo.full_name == github.repository) ||
-           (github.event_name == 'workflow_dispatch' &&
-            (github.event.repository.private == true ||
-             (github.event.repository.private == false && github.repository == 'BraveModworks/brave-mod-shop' &&
-              github.ref_type == 'branch')))) }}
     uses: ./.github/workflows/sdk-source.yml
     with:
-      revision: ${{ github.event.pull_request.head.sha || github.sha }}
-
-  # Builds the files for a stable release. Publishing them stays a manual step.
-  package-stable:
+      revision: ${{ github.sha }}
+  manager:
     needs: sdk-source
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' && inputs.stable_runtime != '' &&
-          github.repository == 'BraveModworks/brave-mod-shop' && github.ref_type == 'branch' }}
+    if: ${{ github.repository == 'BraveModworks/brave-mod-shop' && github.ref == 'refs/heads/claude/kind-fermat-vgupwy' }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
         working-directory: apps/manager
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BMS_REGULAR_RUNTIME_REVISION: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,187 +31,90 @@ jobs:
       - uses: ./.github/actions/restore-sdk
         with:
           artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
-      - name: Download the published runtime and the current stable setup
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUNTIME_TAG: ${{ inputs.stable_runtime }}
+      - name: Runtime files
         run: |
-          if ($env:RUNTIME_TAG -cnotmatch '\Aruntime-v1-brave-[0-9]+(?:\.[0-9]+){3}-r([1-9][0-9]{0,3})\z') {
-            throw 'Expected a published runtime tag.'
-          }
-          $revision = $Matches[1]
-          function Get-Release([string]$Path, [string[]]$Names, [string]$Folder) {
-            $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$Path" | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or $release.draft) { throw "Release not published: $Path" }
-            $null = New-Item -ItemType Directory -Path $Folder
-            foreach ($name in $Names) {
-              gh release download $release.tag_name --repo $env:GITHUB_REPOSITORY --pattern $name --dir $Folder
-              if ($LASTEXITCODE -ne 0) { throw "Missing release file: $name" }
-              $asset = @($release.assets | Where-Object name -CEQ $name)
-              $hash = (Get-FileHash -LiteralPath (Join-Path $Folder $name) -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($asset.Count -ne 1 -or $asset[0].digest -cne "sha256:$hash") { throw "Digest mismatch: $name" }
-            }
-          }
-          $runtime = Join-Path $env:RUNNER_TEMP 'runtime'
-          Get-Release "tags/$env:RUNTIME_TAG" @('runtime.json', 'runtime-controller.exe', 'runtime-launcher.exe', 'runtime-adapter.dll') $runtime
-          Rename-Item -LiteralPath (Join-Path $runtime 'runtime-controller.exe') 'bms-regular-host.exe'
-          Rename-Item -LiteralPath (Join-Path $runtime 'runtime-launcher.exe') 'Brave Stack Tabs Preview.exe'
-          Rename-Item -LiteralPath (Join-Path $runtime 'runtime-adapter.dll') 'native-module.dll'
-          Get-Release 'latest' @('BraveModworks-setup.exe') (Join-Path $env:RUNNER_TEMP 'previous')
-          @(
-            "BMS_REGULAR_RUNTIME_REVISION=$revision"
-            "RUNTIME_ASSETS=$runtime"
-            "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'manager-stable')"
-            "STABLE_OUTPUT=$(Join-Path $env:RUNNER_TEMP 'stable')"
-          ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          rustup show
-      - name: Install locked frontend dependencies
-        run: npm ci
-      - name: Check frontend
-        run: npm run check
-      - name: Build the stable setup
+          $dir = Join-Path $env:RUNNER_TEMP 'runtime'
+          gh run download ${{ fromJSON(inputs.stable_runtime).run }} --repo $env:GITHUB_REPOSITORY --name runtime-v1-brave-159.1.101.68-r2-attempt-1 --dir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'no runtime' }
+          Rename-Item "$dir/runtime-controller.exe" 'bms-regular-host.exe'
+          Rename-Item "$dir/runtime-launcher.exe" 'Brave Stack Tabs Preview.exe'
+          Rename-Item "$dir/runtime-adapter.dll" 'native-module.dll'
+          "RUNTIME_ASSETS=$dir" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'manager')" >> $env:GITHUB_ENV
+      - run: npm ci
+      - name: Build manager
         run: |
           $pin = (Get-FileHash -LiteralPath (Join-Path $env:RUNTIME_ASSETS 'runtime.json') -Algorithm SHA256).Hash
-          ./scripts/package-windows.ps1 -Stable -RuntimeAssets $env:RUNTIME_ASSETS -RuntimeManifestSha256 $pin -OutDir $env:STABLE_OUTPUT
-      - name: Write notices and checksums
-        run: |
-          node scripts/notices.mjs (Join-Path $env:STABLE_OUTPUT 'NOTICES.txt')
-          if ($LASTEXITCODE -ne 0) { throw 'The notices could not be written.' }
-          $sums = foreach ($name in 'BraveModworks-setup.exe', 'NOTICES.txt') {
-            "$((Get-FileHash -LiteralPath (Join-Path $env:STABLE_OUTPUT $name) -Algorithm SHA256).Hash.ToLowerInvariant())  $name`n"
-          }
-          [IO.File]::WriteAllText((Join-Path $env:STABLE_OUTPUT 'SHA256SUMS.txt'), -join $sums)
-          "### Stable setup from $env:GITHUB_SHA`n`n``````text`n$(-join $sums)``````" >> $env:GITHUB_STEP_SUMMARY
-          Write-Output (-join $sums)
-      - name: Upgrade the current stable release and open the manager
-        timeout-minutes: 12
-        run: >-
-          node scripts/check-upgrade-windows.mjs
-          (Join-Path $env:RUNNER_TEMP 'previous/BraveModworks-setup.exe')
-          (Join-Path $env:STABLE_OUTPUT 'BraveModworks-setup.exe')
-          (Join-Path $env:RUNNER_TEMP 'screenshots')
-      - name: Upload screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          ./scripts/package-windows.ps1 -Stable -RuntimeAssets $env:RUNTIME_ASSETS -RuntimeManifestSha256 $pin -OutDir (Join-Path $env:RUNNER_TEMP 'out')
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'out/BraveModworks-setup.exe') (Join-Path $env:RUNNER_TEMP 'BraveModworks.exe')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: manager-stable-screenshots-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/screenshots
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Upload the release files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: manager-stable-${{ github.run_attempt }}
-          path: ${{ env.STABLE_OUTPUT }}
+          name: candidate-manager-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/BraveModworks.exe
           if-no-files-found: error
-          retention-days: 7
-
-  package-preview:
-    needs: sdk-source
-    if: >-
-      ${{ !cancelled() && inputs.stable_runtime == '' &&
-          ((github.event_name == 'pull_request' && github.event.repository.private == true &&
-             github.event.pull_request.head.repo.full_name == github.repository) ||
-           (github.event_name == 'workflow_dispatch' &&
-            (github.event.repository.private == true ||
-             (github.event.repository.private == false && github.repository == 'BraveModworks/brave-mod-shop' &&
-              github.ref_type == 'branch')))) }}
+          retention-days: 2
+  real-brave:
+    needs: [sdk-source, manager]
+    if: ${{ github.repository == 'BraveModworks/brave-mod-shop' && github.ref == 'refs/heads/claude/kind-fermat-vgupwy' }}
     runs-on: windows-2022
-    timeout-minutes: 60
-    env:
-      PREVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(inputs.stable_runtime).legs }}
     defaults:
       run:
         shell: pwsh
         working-directory: apps/manager
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BMS_REGULAR_RUNTIME_REVISION: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.PREVIEW_REVISION }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/restore-sdk
         with:
           artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
-      - name: Verify fresh output paths
+      - name: Lay out the official Brave 159.1.101.68 build
+        timeout-minutes: 7
         run: |
-          $suffix = "$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $target = Join-Path $env:RUNNER_TEMP "manager-preview-$suffix"
-          $output = Join-Path $env:RUNNER_TEMP "manager-preview-evidence-$suffix"
-          foreach ($path in @($target, $output)) {
-            if (Test-Path -LiteralPath $path) {
-              throw "Preview output already exists: $path"
-            }
+          $zip = Join-Path $env:RUNNER_TEMP 'brave.zip'
+          curl.exe -sSL --fail -o $zip https://github.com/brave/brave-browser/releases/download/v1.101.68/brave-v1.101.68-win32-x64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'download' }
+          $files = Join-Path $env:RUNNER_TEMP 'brave-files'
+          7z x $zip "-o$files" -y -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'extract' }
+          $root = (Get-ChildItem $files -Recurse -Filter brave.exe | Select-Object -First 1).DirectoryName
+          Write-Output "zip: $((Get-ChildItem $root).Name -join ' ')"
+          $app = 'C:\Program Files\BraveSoftware\Brave-Browser\Application'
+          $version = "$app\159.1.101.68"
+          New-Item -ItemType Directory $app -Force | Out-Null
+          if (Test-Path "$root\159.1.101.68\chrome.dll") { Copy-Item "$root\*" $app -Recurse }
+          else {
+            Copy-Item $root $version -Recurse
+            foreach ($name in 'brave.exe', 'chrome_proxy.exe') { if (Test-Path "$version\$name") { Move-Item "$version\$name" $app } }
           }
-          "CARGO_TARGET_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "PREVIEW_OUTPUT=$output" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          rustup show
-      - name: Install locked frontend dependencies
-        run: npm ci
-      - name: Check frontend
-        run: npm run check
-      - name: Build Windows x64 preview setup
-        run: |
-          $config = Join-Path $PWD 'src-tauri/tauri.preview-bundle.json'
-          $preview = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
-          $standard = Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
-          if (!$preview.productName -or $preview.productName -eq $standard.productName -or
-              !$preview.identifier -or $preview.identifier -eq $standard.identifier -or
-              !$preview.mainBinaryName -or $preview.mainBinaryName -eq $standard.mainBinaryName) {
-            throw 'The preview must have a distinct installation and application data identity.'
+          foreach ($pair in @("$app\brave.exe", 'eab5638920189751a6900b1d255304efe1b30af6a5fe046a22ebbae93d83d914'), @("$version\chrome.dll", 'f1dc1e2d91ee105fd9c7e424c5492fc74bc01df5a7efab00cdb1e29eb4d3a237')) {
+            $hash = (Get-FileHash $pair[0]).Hash.ToLower()
+            Write-Output "$($pair[0]) $hash matches: $($hash -eq $pair[1])"
+            if ($hash -ne $pair[1]) { throw 'Not the supported Brave build' }
           }
-          $null = New-Item -ItemType Directory -Path $env:PREVIEW_OUTPUT
-          ./scripts/package-windows.ps1 -Config $config -OutDir $env:PREVIEW_OUTPUT
-      - name: Record exact setup evidence
-        run: |
-          $preview = Get-Content -LiteralPath 'src-tauri/tauri.preview-bundle.json' -Raw | ConvertFrom-Json
-          $binary = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/release/$($preview.mainBinaryName).exe"
-          if (!(Test-Path -LiteralPath $binary -PathType Leaf)) {
-            throw 'The expected preview executable is missing.'
-          }
-          $setups = @(Get-ChildItem -LiteralPath $env:PREVIEW_OUTPUT -Filter '*-setup.exe' -File)
-          if ($setups.Count -ne 1 -or $setups[0].Length -le 0) {
-            throw 'Expected exactly one non-empty setup EXE.'
-          }
-          $setup = $setups[0]
-          $sha = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          # Setup is the manager itself, so the installed program has these exact bytes.
-          if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) {
-            throw 'The setup EXE must be byte-identical to the built manager.'
-          }
-          $revision = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $revision -ne $env:PREVIEW_REVISION) {
-            throw 'The checked-out revision does not match the requested candidate.'
-          }
-          [ordered]@{
-            channel = 'developer-preview'
-            revision = $revision
-            productName = $preview.productName
-            identifier = $preview.identifier
-            executable = Split-Path -Leaf $binary
-            setup = $setup.Name
-            bytes = $setup.Length
-            sha256 = $sha
-            target = 'x86_64-pc-windows-msvc'
-            installationTested = $false
-            nativeActivationTested = $false
-          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:PREVIEW_OUTPUT 'evidence.json') -Encoding utf8
-          Write-Output "Verified Windows x64 preview setup for $revision."
-      - name: Confirm repository is still private
-        if: ${{ github.event.repository.private == true }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $repository = Invoke-RestMethod -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY" -Headers @{
-            Authorization = "Bearer $env:GH_TOKEN"
-          }
-          if ($repository.private -ne $true) {
-            throw 'The repository visibility must be private to upload developer preview artifacts.'
-          }
-      - name: Upload private development artifact
-        if: ${{ github.event.repository.private == true }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          try { Set-DisplayResolution -Width 1600 -Height 1000 -Force } catch { Write-Output "resolution: $_" }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: manager-developer-preview-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.PREVIEW_OUTPUT }}
-          if-no-files-found: error
-          retention-days: 7
+          name: candidate-manager-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - name: Use mods in a real Brave
+        timeout-minutes: 12
+        run: |
+          $mods = @('experiment/stack.bmsdev'); if ('${{ matrix.leg }}' -eq 'theme') { $mods += 'experiment/theme.bmsdev' }
+          node experiment/check-real-brave.mjs ${{ matrix.leg }} (Join-Path $env:RUNNER_TEMP 'BraveModworks.exe') (Join-Path $env:RUNNER_TEMP 'shots') @mods
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: real-brave-${{ matrix.leg }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 3

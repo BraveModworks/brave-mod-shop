@@ -1,0 +1,89 @@
+// EXPERIMENT, disposable CI machine only. node check-real-brave.mjs <manager.exe> <bundle> <shots>
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('CI only');
+const leg = process.argv[2]; const [exe, shots, ...bundles] = process.argv.slice(3).map((p) => resolve(p)); const PORT = 9444; mkdirSync(shots, { recursive: true });
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const ps = (script, timeout = 60_000) => { const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8', timeout }); if (r.status !== 0) throw new Error(`powershell: ${r.stderr?.slice(0, 600)}`); return r.stdout.trim(); };
+const win = (...args) => { const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve(import.meta.dirname, 'win.ps1'), ...args], { encoding: 'utf8', timeout: 100_000 }); if (r.status !== 0) throw new Error(`win.ps1: ${r.stderr?.slice(0, 600)}`); return r.stdout.trim(); };
+async function until(what, check, seconds = 60) { const end = Date.now() + seconds * 1000; let last; while (Date.now() < end) { try { const v = await check(); if (v) return v; } catch (e) { last = e; } await sleep(250); } throw new Error(`Timed out: ${what}${last ? ` (${last.message})` : ''}`); }
+async function attach(what, ready, seconds = 60) {
+  return until(what, async () => {
+    for (const { type, webSocketDebuggerUrl } of await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()) {
+      if (type !== 'page') continue; const ws = new WebSocket(webSocketDebuggerUrl); await new Promise((d, f) => { ws.onopen = d; ws.onerror = () => f(new Error('connect')); });
+      let id = 0; const wait = new Map(); ws.onmessage = ({ data }) => { const m = JSON.parse(data); wait.get(m.id)?.(m); wait.delete(m.id); };
+      const send = (method, params = {}) => new Promise((d, f) => { const n = ++id; const t = setTimeout(() => f(new Error(`${method} silent`)), 20_000); wait.set(n, (m) => { clearTimeout(t); m.error ? f(new Error(m.error.message)) : d(m.result); }); ws.send(JSON.stringify({ id: n, method, params })); });
+      const run = async (expression) => { const { result, exceptionDetails: x } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (x) throw new Error(x.exception?.description ?? JSON.stringify(x.exception?.value) ?? x.text); return result.value; };
+      const page = { run, text: () => run('document.body.innerText'), invoke: (c, a = {}) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(c)}, ${JSON.stringify(a)})`),
+        click: (label, s = 60) => until(`button "${label}"`, () => run(`(() => { const b = [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(label)} && !b.disabled); b?.click(); return !!b; })()`), s),
+        shot: async (n) => writeFileSync(join(shots, `${n}.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64')), close: () => ws.close() };
+      if (await ready(page).catch(() => false)) return page; ws.close();
+    } return null; }, seconds);
+}
+const screen = (name) => { try { ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${join(shots, `${name}.png`)}')`); } catch (e) { log('no screenshot', e.message); } };
+const count = (image) => (execFileSync('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/NH'], { encoding: 'utf8' }).match(new RegExp(image.replace('.', '\\.'), 'gi')) ?? []).length;
+const traces = () => { const out = []; const walk = (d, n) => { if (n > 6 || !existsSync(d)) return; for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p, n + 1); else if (e.name === 'native-drag-trace.log') out.push(p); } }; for (const r of [process.env.LOCALAPPDATA, process.env.APPDATA]) walk(join(r, 'community.bravemodworks.manager'), 0); return out.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs); };
+const brave = 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe';
+const prompt = (what) => attach(what, async (p) => /org\.example/.test(await p.text()) && !(await p.run('!!document.querySelector("nav")')));
+const nav = async (p) => (await p.run('document.querySelectorAll("nav button").length')) > 2;
+let page; let bad = 0; const check = (name, ok, detail = '') => { if (!ok) bad++; log(`RESULT ${ok ? 'pass' : 'FAIL'}: ${name}`, detail); };
+try {
+  spawn(brave, ['--no-first-run', 'about:blank'], { detached: true, stdio: 'ignore' }).unref(); await until('Brave first start', () => count('brave.exe') > 3); await sleep(7000);
+  if (leg === 'maximised') log(win('maximise')); await sleep(1500); log(win('rect')); log(win('close')); await until('Brave first close', () => count('brave.exe') === 0, 40);
+  if (leg === 'scaled') log(win('scale'));
+  spawn(exe, { detached: true, stdio: 'ignore', env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` } }).unref();
+  page = await attach('manager', (p) => p.invoke('regular_status'));
+  await page.run(`localStorage.setItem('bmw.setup', '1'); location.reload()`).catch(() => {}); page.close(); await sleep(1500); page = await attach('manager after reload', nav);
+  const status = () => page.invoke('regular_status');
+  await until('compatible runtime', async () => (await status()).compatibility === 'compatible', 90); log('ready', JSON.stringify(await status()));
+  for (const bundle of bundles) {
+    await page.run(`window.__imported = null; void window.__TAURI_INTERNALS__.invoke('import_preview').then((r) => (window.__imported = r ?? 'cancelled'), (e) => (window.__imported = String(e)))`);
+    await until('the bundle to be imported', async () => { if (await page.run('window.__imported')) return true; log('picker:', win('pick', bundle)); await sleep(1200); return page.run('!!window.__imported'); }, 60);
+    const r = await page.run('window.__imported'); assert.equal(typeof r, 'object', `import: ${r}`);
+  }
+  await page.run('location.reload()').catch(() => {}); page.close(); await sleep(1500); page = await attach('manager with the mods', nav);
+  await page.run(`document.querySelectorAll('nav button')[1].click()`);
+  await until('switches', async () => (await page.run(`document.querySelectorAll('main [role=switch]').length`)) >= bundles.length);
+  for (let i = 0; i < bundles.length; i++) { await page.run(`[...document.querySelectorAll('main [role=switch]')][${i}].click()`); await sleep(1500); }
+  await page.shot('1-staged');
+  const apply = () => Promise.any([page.click('Start Brave with these mods', 20), page.click('Restart Brave to apply', 20)]);
+  if (leg === 'scaled') {
+    await apply(); await sleep(4000); const text = await page.text(); await page.shot('2-scaled');
+    check('explains the scaling before starting Brave', text.includes('100% scaling') && count('brave.exe') === 0, text.match(/[^\n]*100% scaling[^\n]*/)?.[0]);
+  }
+  const requests = () => { const t = traces()[0]; return t ? (readFileSync(t, 'utf8').match(/requested a tab strip layout/g) ?? []).length : 0; };
+  const start = async (name, press) => {
+    await press(); const consent = await prompt(`${name}: prompt`); const at = Date.now();
+    await Promise.any([consent.click('Start Brave', 10), consent.click('Restart Brave', 10)]); consent.close(); let before = '';
+    const s = await until(`${name}: mods on`, async () => { const s = await status(); if (!before && s.phase === 'starting') { const r = win('rect'); if (r !== 'no window') before = r; } return (s.failure || s.phase === 'recovery' || s.phase === 'running') && s; }, 60);
+    const took = Date.now() - at; await sleep(3500); const after = win('rect');
+    check(`${name}: mods on without touching Brave`, s.phase === 'running', `${took} ms, ${requests()} layout requests, ${s.members?.length} mods, ${s.failure}`);
+    check(`${name}: window kept its size`, !before || before === after, `${before} -> ${after}`); screen(name); if (s.phase !== 'running') throw new Error(JSON.stringify(s));
+  };
+  for (let round = 1; leg !== 'scaled' && round <= 3; round++) {
+    await start(`start-${round}`, round === 1 ? apply : () => page.click('Start Brave with my mods', 15));
+    for (let i = 0; i < 2; i++) { spawn(brave, [`data:text/html,<title>Tab ${i}</title>`], { stdio: 'ignore' }); await sleep(900); } screen(`start-${round}-tabs`);
+    if (round === 3) break;
+    check('the message is still open', (await page.text()).includes('Done')); log(win('close')); await until('Brave to close', () => count('brave.exe') === 0, 60);
+    await until('mods off', async () => (await status()).phase === 'off', 30); await sleep(2500); const text = await page.text(); await page.shot(`closed-${round}`);
+    check('closing Brave clears the message and offers a start', text.includes('Start Brave with my mods') && !text.includes('Done'), JSON.stringify((await status()).failure));
+  }
+  if (leg !== 'scaled') {
+    await page.click('Done', 10); log('trace', statSync(traces()[0]).size);
+    await page.run(`window.__off = null; void window.__TAURI_INTERNALS__.invoke('disable_regular_preview', { expected: null, onProgress: null }).then((r) => (window.__off = r), (e) => (window.__off = String(e)))`);
+    const ask = await prompt('turn off prompt'); await ask.click('Restart Brave', 10); ask.close(); const at = Date.now();
+    await sleep(2500); if (count('brave.exe')) try { log(win('answer')); } catch (e) { log(e.message); }
+    const off = await until('turned off', () => page.run('window.__off'), 60); await sleep(3000); screen('turned-off');
+    check('turning mods off reopens an ordinary Brave', off.phase === 'off' && !off.failure && count('brave.exe') > 3, `${Date.now() - at} ms ${typeof off === 'string' ? off : off.phase} ${off.failure}`);
+  }
+  if (bad) process.exitCode = 1;
+} catch (error) { screen('failure-screen'); await page?.shot('failure-manager').catch(() => {}); log('FAILED', error.message); try { log(await page?.text()); log(JSON.stringify(await page?.invoke('regular_status'))); } catch {} for (const t of traces().slice(0, 1)) log('trace tail', readFileSync(t, 'utf8').slice(-1500).replace(/\r?\n/g, ' | '));
+  try { const list = (d, n = 0) => { if (n > 7 || !existsSync(d)) return; for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) { if (!/EBWebView|objects/.test(e.name)) list(p, n + 1); continue; } const z = statSync(p).size; let text = ''; if (z < 6000 && !/\.(exe|dll|bmsdev)$/.test(e.name)) text = readFileSync(p).toString('latin1').replace(/[^\x20-\x7e\n]/g, '.').slice(0, 700); log('file', p.replace(process.env.LOCALAPPDATA, '').replace(process.env.APPDATA, ''), z, text); } };
+    for (const r of [process.env.LOCALAPPDATA, process.env.APPDATA]) list(join(r, 'community.bravemodworks.manager')); } catch (e) { log(e.message); }
+  try { log('processes', ps(`Get-CimInstance Win32_Process | ? { $_.Name -match 'brave|bms|Stack' -and $_.CommandLine -notmatch '--type=' } | % { "$($_.ProcessId) <- $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }`).replace(/\r?\n/g, ' || ')); } catch (e) { log(e.message); } process.exitCode = 1;
+}
+finally { for (const i of ['brave.exe', 'BraveModworks.exe']) try { execFileSync('taskkill', ['/F', '/T', '/IM', i], { stdio: 'ignore' }); } catch {} }
