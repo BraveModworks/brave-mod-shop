@@ -11,60 +11,8 @@ jobs:
     uses: ./.github/workflows/sdk-source.yml
     with:
       revision: ${{ github.sha }}
-  manager:
-    needs: sdk-source
-    strategy:
-      matrix:
-        build: [plain, theme]
-    if: ${{ github.repository == 'BraveModworks/brave-mod-shop' && github.ref == 'refs/heads/claude/kind-fermat-vgupwy' }}
-    runs-on: windows-2022
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: apps/manager
-    env:
-      GH_TOKEN: ${{ github.token }}
-      BMS_REGULAR_RUNTIME_REVISION: 2
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/restore-sdk
-        with:
-          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
-      - name: Runtime files
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'runtime'
-          gh run download ${{ fromJSON(inputs.stable_runtime).run }} --repo $env:GITHUB_REPOSITORY --name runtime-v1-brave-159.1.101.68-r2-attempt-1 --dir $dir
-          if ($LASTEXITCODE -ne 0) { throw 'no runtime' }
-          Rename-Item "$dir/runtime-controller.exe" 'bms-regular-host.exe'
-          Rename-Item "$dir/runtime-launcher.exe" 'Brave Stack Tabs Preview.exe'
-          Rename-Item "$dir/runtime-adapter.dll" 'native-module.dll'
-          "RUNTIME_ASSETS=$dir" >> $env:GITHUB_ENV
-          "CARGO_TARGET_DIR=$(Join-Path $env:RUNNER_TEMP 'manager')" >> $env:GITHUB_ENV
-      # The runtime for this test is not published, so its theme support is only known here.
-      - if: ${{ matrix.build == 'theme' }}
-        run: |
-          $file = 'src-tauri/src/regular_runtime/compatibility.rs'
-          $from = 'if STACK_PALETTES.contains(&(revision, manifest_sha256))'
-          $text = [IO.File]::ReadAllText((Resolve-Path $file)); if (!$text.Contains($from)) { throw 'not patched' }
-          [IO.File]::WriteAllText((Resolve-Path $file), $text.Replace($from, 'if (revision == 2 || STACK_PALETTES.contains(&(revision, manifest_sha256)))'))
-      - run: npm ci
-      - name: Build manager
-        run: |
-          $pin = (Get-FileHash -LiteralPath (Join-Path $env:RUNTIME_ASSETS 'runtime.json') -Algorithm SHA256).Hash
-          ./scripts/package-windows.ps1 -Stable -RuntimeAssets $env:RUNTIME_ASSETS -RuntimeManifestSha256 $pin -OutDir (Join-Path $env:RUNNER_TEMP 'out')
-          Copy-Item (Join-Path $env:RUNNER_TEMP 'out/BraveModworks-setup.exe') (Join-Path $env:RUNNER_TEMP 'BraveModworks.exe')
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: candidate-manager-${{ matrix.build }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/BraveModworks.exe
-          if-no-files-found: error
-          retention-days: 2
   real-brave:
-    needs: [sdk-source, manager]
+    needs: sdk-source
     if: ${{ github.repository == 'BraveModworks/brave-mod-shop' && github.ref == 'refs/heads/claude/kind-fermat-vgupwy' }}
     runs-on: windows-2022
     timeout-minutes: 40
@@ -112,10 +60,10 @@ jobs:
             if ($hash -ne $pair[1]) { throw 'Not the supported Brave build' }
           }
           try { Set-DisplayResolution -Width 1600 -Height 1000 -Force } catch { Write-Output "resolution: $_" }
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: candidate-manager-${{ matrix.leg == 'theme' && 'theme' || 'plain' }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}
+      - name: Get the manager
+        run: |
+          gh run download ${{ fromJSON(inputs.stable_runtime).run }} --repo $env:GITHUB_REPOSITORY --name candidate-manager-${{ matrix.leg == 'theme' && 'theme' || 'plain' }}-1 --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'no manager' }
       - name: Use mods in a real Brave
         timeout-minutes: 12
         run: |

@@ -27,7 +27,10 @@ if ($Action -eq 'rect') {
 } elseif ($Action -eq 'maximise') { $h = Window; [void][W]::ShowWindow($h, 3); 'maximised'
 } elseif ($Action -eq 'answer') {
   $h = Window; if (!$h) { 'nothing to answer'; exit 0 }
-  [void][W]::SetForegroundWindow($h); (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}'); 'answered'
+  $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r)
+  # "Close all" in Brave's question, which is centered near the top of the window.
+  [void][W]::SetCursorPos([int](($r.L + $r.Rt) / 2) + 16, [Math]::Max($r.T, 0) + 249); Start-Sleep -Milliseconds 80
+  [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); 'clicked'
 } elseif ($Action -eq 'scale') {
   "scale: $([W]::SystemParametersInfo(0x9F, [int]$Value, [IntPtr]::Zero, 1))"; Start-Sleep -Seconds 4
 } elseif ($Action -eq 'pick') {
