@@ -28,13 +28,13 @@ const screen = (name) => { try { ps(`Add-Type -AssemblyName System.Windows.Forms
 const count = (image) => (execFileSync('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/NH'], { encoding: 'utf8' }).match(new RegExp(image.replace('.', '\\.'), 'gi')) ?? []).length;
 const traces = () => { const out = []; const walk = (d, n) => { if (n > 6 || !existsSync(d)) return; for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p, n + 1); else if (e.name === 'native-drag-trace.log') out.push(p); } }; for (const r of [process.env.LOCALAPPDATA, process.env.APPDATA]) walk(join(r, 'community.bravemodworks.manager'), 0); return out.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs); };
 const brave = 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe';
-const prompt = (what) => attach(what, async (p) => /org\.example/.test(await p.text()) && !(await p.run('!!document.querySelector("nav")')));
+const prompt = (what, text = /org\.example/) => attach(what, async (p) => text.test(await p.text()) && !(await p.run('!!document.querySelector("nav")')));
 const nav = async (p) => (await p.run('document.querySelectorAll("nav button").length')) > 2;
 let page; let bad = 0; const check = (name, ok, detail = '') => { if (!ok) bad++; log(`RESULT ${ok ? 'pass' : 'FAIL'}: ${name}`, detail); };
 try {
   spawn(brave, ['--no-first-run', 'about:blank'], { detached: true, stdio: 'ignore' }).unref(); await until('Brave first start', () => count('brave.exe') > 3); await sleep(7000);
   if (leg === 'maximised') log(win('maximise')); await sleep(1500); log(win('rect')); log(win('close')); await until('Brave first close', () => count('brave.exe') === 0, 40);
-  if (leg === 'scaled') log(win('scale'));
+  if (leg === 'scaled') log(win('scale', '1'));
   spawn(exe, { detached: true, stdio: 'ignore', env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` } }).unref();
   page = await attach('manager', (p) => p.invoke('regular_status'));
   await page.run(`localStorage.setItem('bmw.setup', '1'); location.reload()`).catch(() => {}); page.close(); await sleep(1500); page = await attach('manager after reload', nav);
@@ -51,9 +51,20 @@ try {
   for (let i = 0; i < bundles.length; i++) { await page.run(`[...document.querySelectorAll('main [role=switch]')][${i}].click()`); await sleep(1500); }
   await page.shot('1-staged');
   const apply = () => Promise.any([page.click('Start Brave with these mods', 20), page.click('Restart Brave to apply', 20)]);
+  const brave0 = () => ps(`(Get-Process brave -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).Id`);
+  // Answer "Close all tabs?" until a new Brave process has a window.
+  const reopened = (old) => until('Brave to reopen', async () => { const now = brave0(); if (now && now !== old) return true; if (now) win('answer'); await sleep(700); return false; }, 60);
   if (leg === 'scaled') {
     await apply(); await sleep(4000); const text = await page.text(); await page.shot('2-scaled');
-    check('explains the scaling before starting Brave', text.includes('100% scaling') && count('brave.exe') === 0, text.match(/[^\n]*100% scaling[^\n]*/)?.[0]);
+    check('explains the scaling before starting Brave', text.includes('Your mods need a screen at 100% scaling') && count('brave.exe') === 0);
+    // The scaling changes after the check: Brave opens where the mods cannot work.
+    log(win('scale', '0')); await apply(); const consent = await prompt('scaled prompt'); log(win('scale', '1')); const at = Date.now();
+    await consent.click('Start Brave', 10); consent.close(); const s = await until('the start to fail', async () => { const s = await status(); return (s.failure || ['recovery', 'running'].includes(s.phase)) && s; }, 60);
+    log(win('rect')); await sleep(1500); await page.shot('3-scaled-late'); check('names scaling as the cause', s.phase === 'recovery' && s.failure === 'native.activationScaling', `${Date.now() - at} ms ${s.phase} ${s.failure}`);
+    log(win('scale', '0')); await page.run(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Close')?.click()`); await sleep(500);
+    await page.click('Recover and restart', 10); const ask = await prompt('recovery prompt', /recover/i); await ask.shot('4-recover'); const old = brave0(); await ask.click('Recover and restart', 10); ask.close();
+    await reopened(old); const off = await until('recovered', async () => { const s = await status(); return s.phase === 'off' && s; }, 60); screen('5-recovered');
+    check('recovery reopens an ordinary Brave', !off.failure && count('brave.exe') > 3);
   }
   const requests = () => { const t = traces()[0]; return t ? (readFileSync(t, 'utf8').match(/requested a tab strip layout/g) ?? []).length : 0; };
   const start = async (name, press) => {
@@ -61,7 +72,7 @@ try {
     await Promise.any([consent.click('Start Brave', 10), consent.click('Restart Brave', 10)]); consent.close(); let before = '';
     const s = await until(`${name}: mods on`, async () => { const s = await status(); if (!before && s.phase === 'starting') { const r = win('rect'); if (r !== 'no window') before = r; } return (s.failure || s.phase === 'recovery' || s.phase === 'running') && s; }, 60);
     const took = Date.now() - at; await sleep(3500); const after = win('rect');
-    check(`${name}: mods on without touching Brave`, s.phase === 'running', `${took} ms, ${requests()} layout requests, ${s.members?.length} mods, ${s.failure}`);
+    check(`${name}: mods on without touching Brave`, s.phase === 'running' && s.members.length === bundles.length, `${took} ms, ${requests()} layout requests, ${s.members?.length} mods, ${s.failure}`);
     check(`${name}: window kept its size`, !before || before === after, `${before} -> ${after}`); screen(name); if (s.phase !== 'running') throw new Error(JSON.stringify(s));
   };
   for (let round = 1; leg !== 'scaled' && round <= 3; round++) {
@@ -75,8 +86,7 @@ try {
   if (leg !== 'scaled') {
     await page.click('Done', 10); log('trace', statSync(traces()[0]).size);
     await page.run(`window.__off = null; void window.__TAURI_INTERNALS__.invoke('disable_regular_preview', { expected: null, onProgress: null }).then((r) => (window.__off = r), (e) => (window.__off = String(e)))`);
-    const ask = await prompt('turn off prompt'); await ask.click('Restart Brave', 10); ask.close(); const at = Date.now();
-    await sleep(2500); if (count('brave.exe')) try { log(win('answer')); } catch (e) { log(e.message); }
+    const ask = await prompt('turn off prompt'); const old = brave0(); await ask.click('Restart Brave', 10); ask.close(); const at = Date.now(); await reopened(old);
     const off = await until('turned off', () => page.run('window.__off'), 60); await sleep(3000); screen('turned-off');
     check('turning mods off reopens an ordinary Brave', off.phase === 'off' && !off.failure && count('brave.exe') > 3, `${Date.now() - at} ms ${typeof off === 'string' ? off : off.phase} ${off.failure}`);
   }

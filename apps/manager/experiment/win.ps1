@@ -29,7 +29,7 @@ if ($Action -eq 'rect') {
   $h = Window; if (!$h) { 'nothing to answer'; exit 0 }
   [void][W]::SetForegroundWindow($h); (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}'); 'answered'
 } elseif ($Action -eq 'scale') {
-  "scale: $([W]::SystemParametersInfo(0x9F, 1, [IntPtr]::Zero, 1))"; Start-Sleep -Seconds 4
+  "scale: $([W]::SystemParametersInfo(0x9F, [int]$Value, [IntPtr]::Zero, 1))"; Start-Sleep -Seconds 4
 } elseif ($Action -eq 'pick') {
   $dialog = [W]::FindWindow('#32770', 'Open')
   if ($dialog -eq [IntPtr]::Zero) { 'no dialog'; exit 0 }
