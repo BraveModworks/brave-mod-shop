@@ -236,12 +236,42 @@ fn approve(mut child: Child, package: Package, prepared: Prepared) -> io::Result
         pins: prepared.pins,
         revision: prepared.revision,
         group_border: prepared.group_border,
+        directory: prepared.directory,
+        watch: None,
     })
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// A session whose native changes were already confirmed.
+    pub(in super::super) fn session(mut child: Child, directory: &Path) -> Session {
+        Session {
+            package: Package {
+                id: "org.example.tabs".into(),
+                version: "1.0.0".into(),
+            },
+            members: Vec::new(),
+            palette: None,
+            control: child.stdin.take(),
+            running: Arc::new(AtomicBool::new(true)),
+            scope_reported: true,
+            pins: assets::Pins {
+                version: "158.1.100.62".into(),
+                brave_sha256: String::new(),
+                chrome_sha256: String::new(),
+                controller_sha256: String::new(),
+                launcher_sha256: String::new(),
+                adapter_sha256: String::new(),
+            },
+            revision: 1,
+            group_border: None,
+            directory: directory.to_owned(),
+            watch: None,
+            child,
+        }
+    }
 
     #[test]
     fn only_a_matching_complete_palette_receipt_can_confirm_activation() {

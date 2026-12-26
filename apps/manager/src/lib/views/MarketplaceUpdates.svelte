@@ -99,8 +99,9 @@
       </p>
       <div class="mt-3 flex flex-wrap gap-2">
         <Button size="sm" disabled={desktopUpdate.busy || app.regularBlocked || app.busy} onclick={() => desktopUpdate.install()}>
-          {desktopUpdate.busy ? tr('appUpdate.download') : tr('appUpdate.now')}
+          {desktopUpdate.action}
         </Button>
+        {#if desktopUpdate.status.manual}<p class="self-center text-[12.5px] text-text-2">{tr('appUpdate.packageHint')}</p>{/if}
       </div>
     {:else if desktopUpdate.message}
       <p role="status" class="mt-1.5 text-[12.5px] text-text-2">{desktopUpdate.text}</p>

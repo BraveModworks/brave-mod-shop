@@ -23,6 +23,37 @@
 
 - Automatic checks send the ID of each installed mod to the marketplace, including mods you imported yourself. **Settings › Privacy** says so.
 
+## 0.3.1 - 2026-12-25
+
+### Features
+
+- Start Brave with the mods you last used in one click. When Brave is closed, the manager says so and offers to start it instead of asking for a restart.
+- Discover shows listings as cards, with search beside the title and the safety notice above them. Listings and icons from the last visit appear at once and refresh in the background.
+- A page that fails to draw shows a message with **Try again**. The rest of the manager keeps working.
+- Run the manager on Linux x64: browse, install, set up and create mods, start at sign-in, and see which Brave build is installed. The manager can't apply mods to Brave on Linux yet.
+
+### Performance
+
+- Draw the window outline and saved theme first, then load the current page and language. Other pages load while the manager is idle.
+- Open the mod store, the bundled runtime and preferences without holding up the window.
+- Measure each installed Brave build once instead of hashing its browser image on every check.
+- Stop redrawing the window while nothing changes, and stop checking for changes while it is minimized with mods off.
+
+### Fixes
+
+- Theme mods keep working with new Brave runtimes. The manager reads theme support from the official runtime release. Until now each new runtime needed a manager update first.
+- Mods stay on until you turn them off, close Brave or close the manager. They used to stop after eight hours. Needs the next Brave runtime update.
+- Mods no longer stop and ask for recovery after a day of heavy tab use. The runtime gave up once its own log passed 256 KB, after roughly 1,000 to 2,700 tab clicks. Needs the next Brave runtime update.
+- Closing Brave with mods on is a normal end of the session. It no longer asks you to recover and restart. A real crash is reported as one, and clearing it leaves a closed Brave closed.
+- Agreeing to start Brave never closes a Brave window you opened in the meantime.
+- Remove the runtime copies that every activation left behind. The newest three sessions and any session that needs recovery are kept.
+- Load every bundled font in the packaged app. Its content policy blocked the smallest files.
+
+### Distribution
+
+- Windows x64 only. The scripts for deb, rpm, AppImage and Arch packages are ready, but this release has no Linux packages.
+- Includes runtime revision 1 for Brave Release 159.1.101.68. The manager downloads newer runtimes by itself.
+
 ## 0.3.0 - 2026-12-23
 
 ### Features

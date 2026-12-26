@@ -4,10 +4,11 @@ import { countFields } from './fields';
 import { getLocale, tr, type Message } from './i18n.svelte';
 import {
   activeMembers, canApply, claim, current, decisionKey, eligible, exactBundles, includesMod,
-  loadPolicy, planChange, recordStep, rememberMods, rememberedMods, review, sameSet, savePolicy,
+  loadPolicy, outdated, planChange, recordStep, recoveryCopy, rememberMods, rememberedMods, resumable, review, sameSet, savePolicy,
   type ChangeSet, type Conflict, type Operation, type Progress, type Selection, type Step
 } from './braveChanges';
 import type { Startup } from './api';
+import { lastAppearance } from './appearance';
 import {
   NATIVE_PREFS, PREF_DEFAULTS, changedPreference, isNativePref, loadBrowserPreferences,
   loadNativePreferences, saveBrowserPreferences, visiblePreferences, type PrefKey, type PrefValues
@@ -82,19 +83,23 @@ class App {
       this.brave = [];
       return;
     }
+    Object.assign(this.prefs, lastAppearance());
     void this.#persistPreferences(async (current) => current);
-    try {
-      this.store = await api.status();
-      this.storeError = null;
-      this.storeNeedsMigration = false;
-    } catch (error) {
-      this.storeError = errText(error);
-      this.storeNeedsMigration = isStoreProblem(error) && error.requiresMigration;
-    }
-    try { this.brave = await api.detectBrave(); } catch { this.brave = []; }
-    await this.refreshRegular();
-    try { this.startup = await api.startup(); }
-    catch { this.startup = null; }
+    const startup = api.startup().catch(() => null);
+    await Promise.all([
+      api.status().then((store) => {
+        this.store = store;
+        this.storeError = null;
+        this.storeNeedsMigration = false;
+      }).catch((error) => {
+        this.storeError = errText(error);
+        this.storeNeedsMigration = isStoreProblem(error) && error.requiresMigration;
+      }),
+      api.detectBrave().catch(() => []).then((brave) => (this.brave = brave)),
+      this.refreshRegular()
+    ]);
+    // Last, because opening at sign-in acts on everything above.
+    this.startup = await startup;
   }
 
   async setStartup(enabled: boolean, openBrave: boolean) {
@@ -231,6 +236,16 @@ class App {
     const mods = exactBundles(changes.selected, this.store);
     if (mods) await this.#enable(mods, changes.revision, changes.before, atSignIn);
   }
+  get resumable() {
+    return this.pending || this.progress ? undefined : resumable(this.store, this.regular);
+  }
+  /** Turn the last confirmed mods back on after Brave was closed. */
+  async resume() {
+    const mods = this.resumable;
+    if (!mods || this.busy) return;
+    const planned = await this.#plan(mods, false);
+    if (planned && sameSet(planned.selected, mods)) await this.applyChanges();
+  }
   #enable(mods: Bundle[], revision: number, before: ChangeSet['before'], atSignIn = false) {
     const [layout, ...companions] = mods;
     return this.restart('enable', report =>
@@ -242,7 +257,10 @@ class App {
   }
   async recoverRegular() {
     const { id, generation } = this.regular;
-    await this.restart('recover', report => api.recoverRegular({ id, generation }, report));
+    const recover = (report: (step: Step) => void) => api.recoverRegular({ id, generation }, report);
+    // Clearing a session that is already over changes nothing in Brave.
+    if (!recoveryCopy(this.regular).restart) return this.runRegular(() => recover(() => {}));
+    await this.restart('recover', recover);
   }
 
   #finishRestart(status: RegularStatus) {
@@ -309,6 +327,10 @@ class App {
       && this.#runtimeCheckedBuild !== null && this.#runtimeCheckedBuild === this.regular.installedBuild;
   }
 
+  /** The manager runs on Linux, but no reviewed adapter exists for Brave there. */
+  get linux() { return this.regular.platform === 'linux-x64'; }
+  get runtimeUnavailableText() { return tr(this.linux ? 'native.platformUnavailable' : 'native.runtimeUnavailable'); }
+
   get runtimeCompatibilityText() {
     const status = this.regular;
     switch (status.compatibility) {
@@ -322,7 +344,7 @@ class App {
         return tr(key, { build: status.installedBuild ?? '' });
       }
       case 'compatible': return tr('native.buildCompatible', { build: status.installedBuild ?? '' });
-      default: return tr('native.runtimeUnavailable');
+      default: return this.runtimeUnavailableText;
     }
   }
 
@@ -382,8 +404,10 @@ class App {
     try {
       const status = await api.regularStatus();
       if (epoch === this.#regularEpoch) {
-        this.regular = status;
+        // Most polls change nothing. Replacing the status would redraw every view that reads it.
+        if (JSON.stringify(status) !== JSON.stringify(this.regular)) this.regular = status;
         if (!this.regularChanging && this.#confirming) this.#finishRestart(status);
+        if (outdated(this.progress, status)) this.progress = null;
         if (status.runtimeLookup !== 'complete' || status.installedBuild !== this.#runtimeCheckedBuild) {
           this.#runtimeCheckedBuild = null;
         }

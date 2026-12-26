@@ -2,7 +2,7 @@ import { version } from '../../package.json';
 import { invoke } from '@tauri-apps/api/core';
 import { tr, type Message } from './i18n.svelte';
 
-type UpdateStatus = { current: string; enabled: boolean; version: string | null };
+type UpdateStatus = { current: string; enabled: boolean; version: string | null; manual: boolean };
 class DesktopUpdate {
   status = $state<UpdateStatus | null>(null);
   busy = $state(false);
@@ -27,6 +27,8 @@ class DesktopUpdate {
     } finally { this.busy = false; }
   }
   get current() { return this.status?.current ?? version; }
+  /** Packages are replaced by the system's package manager, everything else in place. */
+  get action() { return tr(this.busy ? 'appUpdate.download' : this.status?.manual ? 'appUpdate.openPage' : 'appUpdate.now'); }
   get text() { return this.message ? tr(this.message) : ''; }
 }
 export const desktopUpdate = new DesktopUpdate();

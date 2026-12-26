@@ -27,9 +27,10 @@
         ? tr(app.regular.available ? 'nav.runtimeReady' : 'nav.previewReady')
         : tr('nav.previewChecking')
   );
-  const hostMeta = $derived(
-    `${app.regularBusy ? tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting') : preview ? tr('nav.previewing', { name: preview }) : tr(app.regular.available ? 'nav.noActiveMod' : 'nav.noPreview')} · ${app.releaseBrave?.build ? 'Brave ' + app.releaseBrave.build : tr('nav.braveMissing')}`
+  const hostState = $derived(
+    app.regularBusy ? tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting') : preview ? tr('nav.previewing', { name: preview }) : tr(app.regular.available ? 'nav.noActiveMod' : 'nav.noPreview')
   );
+  const hostBuild = $derived(app.releaseBrave?.build ? 'Brave ' + app.releaseBrave.build : tr('nav.braveMissing'));
   const hostDot = $derived(app.storeError ? 'bg-err' : !desktop ? 'bg-text-3' : app.store ? 'bg-ok' : 'bg-warn');
 </script>
 
@@ -66,7 +67,8 @@
       <span class="flex items-center gap-1.5 font-medium text-text">
         <span class="size-2 shrink-0 rounded-full {hostDot}" aria-hidden="true"></span><span class="truncate">{hostTitle}</span>
       </span>
-      <span class="truncate text-text-3" title={hostMeta}>{hostMeta}</span>
+      <span class="truncate text-text-2" title={hostState}>{hostState}</span>
+      <span class="truncate text-[11.5px] text-text-3" title={hostBuild}>{hostBuild}</span>
     </button>
   {:else}
     <button onclick={() => app.go({ name: 'settings', page: 'diagnostics' })} title={hostTitle} aria-label={hostTitle}

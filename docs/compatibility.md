@@ -18,6 +18,32 @@ or republish a package because Brave changes. Qualification must verify
 the same unchanged package on each supported exact browser build; portable
 planning tests alone are not browser compatibility evidence.
 
+## Linux
+
+Mods are declarative data, so authors publish one package for Windows and
+Linux. The manager runs on Linux x64 and finds Brave from the official
+packages, the AUR's `brave-bin`, Flatpak and Snap. It reads the Brave build
+and GNU build ID from the program file without running it.
+
+The manager can't apply mods to Brave on Linux. The Windows adapter binds to
+functions, vtables and class layouts from the PDB of the exact `chrome.dll`.
+Brave's Linux downloads don't include the same information. For Brave
+1.101.68 (build ID `47518e174e71fb41d63df8013dbe192ee96e93b7`):
+
+- The program is stripped of symbols and debug information.
+- The published symbol archive holds Breakpad records only: function names and
+  line numbers, but no vtables or class layouts.
+- 88 of the adapter's 94 function bindings don't resolve by name.
+
+Linux support needs one of these sources for each exact build, then its own
+adapter and the live acceptance matrix below:
+
+- A Brave Linux build with full debug information.
+- A layout dump from a complete Brave source checkout of the same version.
+
+Until then, `bms-probe` reports `no-linux-adapter` and the manager leaves Brave
+unchanged. The policy above still applies: no guessed offsets.
+
 ## Migration order
 
 1. Capture an immutable source baseline and isolated acceptance evidence; inspect unmerged fixes and preserve them. Audit dependency licenses and source provenance before reuse.

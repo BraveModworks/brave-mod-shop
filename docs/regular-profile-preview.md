@@ -250,8 +250,9 @@ security switches. Only the newly owned process can receive an authenticated
 package grant; a normal singleton handoff cannot attach to an existing
 browser. Release image pins after mapped-image attestation.
 
-The local session requires explicit operator consent and has an eight-hour
-upper limit. The regular controller bounds admission and the authenticated
+The local session requires explicit operator consent. It lasts until the mods
+are turned off, Brave closes or the manager exits. Its signed lease ends after
+30 days, because a signed registry can't grant more than 31. The regular controller bounds admission and the authenticated
 activation exchange to 60 seconds. Confirmed activation starts a separate
 20-second scope-observation interval, still bounded by the signed lease and
 Stop reserve. A slow startup cannot consume that interval; absent scope or
@@ -260,7 +261,11 @@ retirement still fails closed. The v2 regular-profile adapter supports up to
 compressed overlap placement on crowded rows), while keeping private/Incognito
 windows untouched. Initially restored or maximized windows are eligible at 100%
 scaling if the remaining stock-layout and geometry checks pass, and window
-resizing no longer retires the session. Brave owns the pinned
+resizing no longer retires the session. The adapter asks a quiet window for a
+layout after activation, so mods don't wait for someone to resize it or switch
+tabs. The manager refuses to start mods when no screen uses 100% scaling. If the
+scope is never observed, it names scaling as the cause only when none of Brave's
+windows is at 100%. Brave owns the pinned
 tabs' position and behavior, and Stack Tabs places regular tabs in the remaining
 width. Minimization, fullscreen, or unsupported DPI pause policy for that
 window without retiring other open regular windows. Stop or loss of the

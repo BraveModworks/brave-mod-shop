@@ -3,17 +3,16 @@
   // The window covers the manager exactly, dims it and centres this card, so the
   // prompt reads as part of the app. Only this window can send the answer.
   import { onMount, tick, untrack } from 'svelte';
-  import { setLocale, tr } from '$lib/i18n.svelte';
+  import { tr } from '$lib/i18n.svelte';
   import { answerPrompt, promptReady, type PromptRequest } from '$lib/prompt';
   import { Button } from '$lib/components/ui/button';
   import { Info, TriangleAlert } from '@lucide/svelte';
 
   let { request }: { request: PromptRequest } = $props();
-  const { prompt: p, appearance: a, rounded } = untrack(() => request);
+  const { prompt: p, appearance: a, rounded, drawsHidden } = untrack(() => request);
   const warning = p.tone === 'warning';
 
   const root = document.documentElement;
-  root.lang = setLocale(a.locale);
   const media = (query: string) => window.matchMedia(query).matches;
   root.classList.toggle('light', a.theme === 'light' || (a.theme === 'system' && media('(prefers-color-scheme: light)')));
   root.classList.toggle('reduce-motion', a.reducedMotion === 'always' || (a.reducedMotion === 'system' && media('(prefers-reduced-motion: reduce)')));
@@ -48,11 +47,10 @@
   onMount(async () => {
     await tick();
     // Show the window only after the first frame is painted, so it never flashes empty.
-    requestAnimationFrame(() => requestAnimationFrame(async () => {
-      await promptReady();
-      // A risky change starts on Cancel, like a native warning.
-      (warning ? cancelButton : confirmButton)?.focus();
-    }));
+    if (drawsHidden) await new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted)));
+    await promptReady();
+    // A risky change starts on Cancel, like a native warning.
+    (warning ? cancelButton : confirmButton)?.focus();
   });
 </script>
 

@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { includesMod, sameSet, type Selection } from '$lib/braveChanges';
+  import { includesMod, sameSet, startsBrave, type Selection } from '$lib/braveChanges';
   import { app } from '$lib/app.svelte';
   import { tr } from '$lib/i18n.svelte';
-  import { RotateCw, Undo2 } from '@lucide/svelte';
+  import { Play, RotateCw, Undo2 } from '@lucide/svelte';
   import { Button } from './ui/button';
   const pending = $derived(app.pending!);
   const conflict = $derived(pending.plan?.conflicts[0]);
   const stopOnly = $derived(!pending.requested.length && app.regular.compatibility !== 'compatible');
+  const starts = $derived(startsBrave(app.regular));
   const removed = $derived(pending.active.filter(mod => !includesMod(pending.selected, mod)));
   const paused = $derived(pending.requested.filter(mod => !includesMod(pending.selected, mod)));
   const names = (mods: Selection[]) => mods.map(mod => app.preview(mod.id)?.name ?? mod.id).join(' · ');
@@ -67,8 +68,8 @@
       <Undo2 aria-hidden="true" />{tr('batch.discard')}
     </Button>
     <Button size="sm" class="h-auto min-h-8 whitespace-normal" disabled={app.busy || !app.changesValid} onclick={() => app.applyChanges()}>
-      {#if !stopOnly}<RotateCw aria-hidden="true" />{/if}
-      {tr(stopOnly ? 'native.stopForStock' : 'batch.apply')}
+      {#if starts}<Play aria-hidden="true" />{:else if !stopOnly}<RotateCw aria-hidden="true" />{/if}
+      {tr(stopOnly ? 'native.stopForStock' : starts ? 'batch.applyStart' : 'batch.apply')}
     </Button>
   </div>
 </section>

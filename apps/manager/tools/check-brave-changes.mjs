@@ -7,8 +7,8 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
 });
 const {
-  activeMembers, canApply, decisionKey, eligible, exactBundles, loadPolicy, planChange, recordStep,
-  rememberMods, rememberedMods, review, sameSet, savePolicy, selection
+  activeMembers, canApply, decisionKey, eligible, exactBundles, loadPolicy, outdated, planChange, recordStep,
+  recoveryCopy, rememberMods, rememberedMods, resumable, review, sameSet, savePolicy, selection, startsBrave
 } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
 
 const mod = (id, nativeClaim = 'layout') => ({
@@ -131,6 +131,16 @@ for (const outcome of ['ready', 'failed']) {
   assert.equal(recordStep(finished, 'launching'), finished);
 }
 
+// Closing Brave also ends the message that the mods are on, but not a failure.
+for (const phase of ['off', 'recovery', 'stopping']) {
+  assert.ok(outdated({ ...progress, outcome: 'ready' }, { ...off, phase }));
+}
+assert.ok(!outdated({ ...progress, outcome: 'ready' }, { ...off, phase: 'running' }));
+assert.ok(!outdated({ ...progress, outcome: 'ready', operation: 'disable' }, off));
+assert.ok(!outdated({ ...progress, outcome: 'failed' }, off));
+assert.ok(!outdated(progress, off));
+assert.ok(!outdated(null, off));
+
 const storage = new Map();
 Object.defineProperty(globalThis, 'localStorage', { value: {
   setItem: (key, value) => storage.set(key, value), getItem: key => storage.get(key),
@@ -145,6 +155,33 @@ rememberMods(trio);
 assert.deepEqual(rememberedMods(store), [one, surface, accent]);
 assert.equal(rememberedMods({ ...store, previews: [one, surface] }), undefined);
 assert.equal(rememberedMods({ ...store, previews: [one, surface, { ...accent, sha256: one.sha256 }] }), undefined);
+
+// Mods that are off only because Brave closed can be offered again, as is.
+const closed = { ...off, browserRunning: false };
+assert.deepEqual(resumable(store, closed), [one, surface, accent]);
+for (const change of [{ phase: 'running' }, { phase: 'recovery' }, { available: false }, { compatibility: 'updating' },
+  { capabilities: one.capabilities }]) {
+  assert.equal(resumable(store, { ...closed, ...change }), undefined);
+}
+for (const change of [{ safeMode: true }, { active: one.id }, { previews: [one] }]) {
+  assert.equal(resumable({ ...store, ...change }, closed), undefined);
+}
+assert.equal(resumable(null, closed), undefined);
 rememberMods(null);
 assert.equal(rememberedMods(store), undefined);
+assert.equal(resumable(store, closed), undefined);
+
+// Only a Brave that is known to be closed is started instead of restarted.
+assert.equal(startsBrave(closed), true);
+assert.equal(startsBrave({ ...closed, browserRunning: true }), false);
+assert.equal(startsBrave(off), false);
+const recovery = { ...off, phase: 'recovery' };
+const recoveryText = status => { const { restart, text, action } = recoveryCopy({ ...recovery, ...status }); return [restart, text, action]; };
+assert.deepEqual(recoveryText({}), [true, 'native.recovery', 'native.recover']);
+assert.deepEqual(recoveryText({ recoveryRestart: true, failure: 'native.activationRecovery' }),
+  [true, 'native.activationRecovery', 'native.recover']);
+assert.deepEqual(recoveryText({ recoveryRestart: false, failure: 'native.activationRecovery' }),
+  [false, 'native.recoveryClosed', 'native.clear']);
+assert.deepEqual(recoveryText({ recoveryRestart: false, failure: 'native.browserCrashed' }),
+  [false, 'native.browserCrashed', 'native.clear']);
 console.log('Mod sets, conflict decisions, stale sessions, restart steps and sign-in selection passed.');

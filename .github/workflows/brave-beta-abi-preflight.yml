@@ -17,19 +17,19 @@ on:
         type: string
         default: ""
       native_ref:
-        description: Branch or commit of Beelzebub2/brave-stack-tabs-native
+        description: Native adapter branch or commit to verify
         type: string
         default: feat/multi-window-high-tabs
       manage_issue:
-        description: Open, update, or close the tracking issue when ABI status changes
+        description: Retained for dispatch compatibility. Tracking issues are managed by scheduled Beta runs.
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: brave-beta-abi-preflight-${{ inputs.channel || 'beta' }}
+  group: brave-beta-abi-preflight-${{ github.event_name }}-${{ inputs.channel || 'beta' }}
   cancel-in-progress: false
 
 jobs:
@@ -40,9 +40,13 @@ jobs:
           github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions:
-      contents: read
-      issues: write
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      brave_tag: ${{ steps.plan.outputs.brave_tag }}
+      brave_build: ${{ steps.plan.outputs.brave_build }}
+      release_url: ${{ steps.plan.outputs.release_url }}
+      abi_status: ${{ steps.verify.outputs.abi_status }}
+      abi_component: ${{ steps.verify.outputs.abi_component }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,158 +64,125 @@ jobs:
           if [[ -n "$TARGET_TAG" ]]; then
             args+=(--target-tag "$TARGET_TAG")
           fi
-          python3 -B tools/plan-brave-channel-preflight.py "${args[@]}" | tee "$RUNNER_TEMP/preflight-plan.json"
-      - name: Verify native adapter deploy key is configured
-        shell: bash
-        env:
-          HAS_DEPLOY_KEY: ${{ secrets.NATIVE_ADAPTER_DEPLOY_KEY != '' && 'yes' || 'no' }}
-        run: |
-          if [[ "$HAS_DEPLOY_KEY" != "yes" ]]; then
-            echo "::error::Missing repository secret NATIVE_ADAPTER_DEPLOY_KEY (read-only SSH deploy key on Beelzebub2/brave-stack-tabs-native)."
-            exit 1
-          fi
-      - name: Check out native adapter repository
+          python3 -B tools/plan-brave-channel-preflight.py "${args[@]}"
+      - name: Check out native adapter
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Beelzebub2/brave-stack-tabs-native
-          ref: ${{ inputs.native_ref || 'feat/multi-window-high-tabs' }}
+          ref: ${{ inputs.native_ref && inputs.native_ref != 'feat/multi-window-high-tabs' && inputs.native_ref || 'refs/heads/feat/multi-window-high-tabs' }}
           ssh-key: ${{ secrets.NATIVE_ADAPTER_DEPLOY_KEY }}
           path: native-adapter
           persist-credentials: false
       - name: Run binding generator tests
-        id: native_ref
         shell: bash
+        working-directory: native-adapter
         run: |
-          set -euo pipefail
-          sha="$(git -C native-adapter rev-parse HEAD)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          node --version
-          (cd native-adapter && node --test tests/*.test.mjs)
+          if ! node --test tests/*.test.mjs > "$RUNNER_TEMP/native-tests.log" 2>&1; then
+            echo '::error::The binding generator tests failed.'
+            exit 1
+          fi
       - name: Verify PDB symbols and structural ABI
         id: verify
         shell: bash
         env:
           BRAVE_BUILD: ${{ steps.plan.outputs.brave_build }}
+          BRAVE_TAG: ${{ steps.plan.outputs.brave_tag }}
           ARCHIVE_URL: ${{ steps.plan.outputs.archive_url }}
           ARCHIVE_SHA256: ${{ steps.plan.outputs.archive_sha256 }}
+        run: bash tools/verify-brave-runtime-bindings.sh native-adapter "$RUNNER_TEMP/preflight-bindings"
+      - name: Summarize preflight result
+        if: always()
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel || 'beta' }}
+          BRAVE_BUILD: ${{ steps.plan.outputs.brave_build }}
+          ABI_STATUS: ${{ steps.verify.outputs.abi_status || 'verification-error' }}
+          ABI_COMPONENT: ${{ steps.verify.outputs.abi_component }}
+          GROUP_BORDER: ${{ steps.verify.outputs.group_border }}
         run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/brave-preflight"
-          mkdir -p "$work"
+          {
+            echo "## Brave $CHANNEL ABI preflight"
+            echo
+            printf -- '- Brave build: %s\n' "$BRAVE_BUILD"
+            printf -- '- Result: %s\n' "$ABI_STATUS"
+            if [[ -n "$ABI_COMPONENT" ]]; then
+              printf -- '- Required ABI check: %s\n' "$ABI_COMPONENT"
+            fi
+            if [[ -n "$GROUP_BORDER" ]]; then
+              printf -- '- Optional group border: %s\n' "$GROUP_BORDER"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
-            "$ARCHIVE_URL" -o "$work/brave.zip"
-          printf '%s  %s\n' "$ARCHIVE_SHA256" "$work/brave.zip" | sha256sum -c -
-
-          unzip -q -j "$work/brave.zip" "${BRAVE_BUILD}/chrome.dll" -d "$work"
-          rm -f "$work/brave.zip"
-
-          pe_json="$work/pe-identity.json"
-          if ! node native-adapter/tools/pe-symbols.mjs "$work/chrome.dll" --head > "$pe_json"; then
-            echo "pdb_available=false" >> "$GITHUB_OUTPUT"
-            echo "abi_status=skipped" >> "$GITHUB_OUTPUT"
-            rm -rf "$work"
-            exit 0
-          fi
-          echo "pdb_available=true" >> "$GITHUB_OUTPUT"
-
-          pdb_url="$(jq -r .url "$pe_json")"
-          if [[ "$pdb_url" != https://brave-symbols.s3.brave.com/chrome.dll.pdb/*/chrome.dll.pdb ]]; then
-            echo "::error::Unexpected PDB URL: $pdb_url"
-            rm -rf "$work"
-            exit 1
-          fi
-          echo "pdb_url=$pdb_url" >> "$GITHUB_OUTPUT"
-
-          curl --fail --silent --show-error --location --compressed --retry 3 --retry-delay 5 \
-            "$pdb_url" -o "$work/chrome.dll.pdb"
-
-          log="$RUNNER_TEMP/preflight-abi.log"
-          set +e
-          node native-adapter/tools/generate-native-bindings.mjs --auto-verify-abi \
-            "$work/chrome.dll.pdb" "$work/chrome.dll" \
-            "$work/native-bindings.h" "$work/native-bindings.json" > "$log" 2>&1
-          status=$?
-          set -e
-          cat "$log"
-
-          if [[ "$status" -eq 0 ]]; then
-            echo "abi_status=pass" >> "$GITHUB_OUTPUT"
-          else
-            echo "abi_status=fail" >> "$GITHUB_OUTPUT"
-          fi
-          rm -rf "$work"
-      - name: Sync deduplicated ABI preflight issue
-        if: ${{ steps.verify.outputs.pdb_available == 'true' && inputs.manage_issue != false }}
+  issue:
+    name: Sync the scheduled Beta tracking issue
+    needs: preflight
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+          needs.preflight.result == 'success' && needs.preflight.outputs.channel == 'beta' &&
+          (needs.preflight.outputs.abi_status == 'compatible' || needs.preflight.outputs.abi_status == 'abi-mismatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Reconcile the ABI tracking issue
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           SHOP_REPO: ${{ github.repository }}
-          CHANNEL: ${{ steps.plan.outputs.channel }}
-          BRAVE_TAG: ${{ steps.plan.outputs.brave_tag }}
-          BRAVE_BUILD: ${{ steps.plan.outputs.brave_build }}
-          CHROMIUM_MAJOR: ${{ steps.plan.outputs.chromium_major }}
-          RELEASE_URL: ${{ steps.plan.outputs.release_url }}
-          PDB_URL: ${{ steps.verify.outputs.pdb_url }}
-          NATIVE_SHA: ${{ steps.native_ref.outputs.sha }}
-          ABI_STATUS: ${{ steps.verify.outputs.abi_status }}
+          BRAVE_TAG: ${{ needs.preflight.outputs.brave_tag }}
+          BRAVE_BUILD: ${{ needs.preflight.outputs.brave_build }}
+          RELEASE_URL: ${{ needs.preflight.outputs.release_url }}
+          ABI_STATUS: ${{ needs.preflight.outputs.abi_status }}
+          ABI_COMPONENT: ${{ needs.preflight.outputs.abi_component }}
         run: |
           set -euo pipefail
-          marker="<!-- brave-abi-preflight:${CHANNEL} -->"
-          gh label create brave-abi-preflight --repo "$SHOP_REPO" \
-            --description "Early-warning ABI drift detected on Brave Beta/Nightly" \
-            --color "D93F0B" --force >/dev/null
+          marker='<!-- brave-abi-preflight:beta -->'
+          seen_marker="<!-- brave-abi-preflight:beta:$BRAVE_BUILD -->"
+          label=brave-abi-preflight
 
-          open_issue="$(gh issue list --repo "$SHOP_REPO" --label brave-abi-preflight --state open \
-            --json number,body --jq "first(.[] | select(.body | contains(\"${marker}\")) | .number) // \"\"")"
-
-          if [[ "$ABI_STATUS" == "fail" ]]; then
-            log_tail="$(tail -n 40 "$RUNNER_TEMP/preflight-abi.log")"
-            details="$(printf '%s\n\n%s\n\n- %s\n- %s\n- %s\n\n```text\n%s\n```\n' \
-              "$marker" \
-              "Early-warning ABI verification failed on Brave **${CHANNEL}** build \`${BRAVE_BUILD}\` (Chromium ${CHROMIUM_MAJOR}, tag [\`${BRAVE_TAG}\`](${RELEASE_URL}))." \
-              "Official PDB: \`${PDB_URL}\`" \
-              "Native adapter checked: \`Beelzebub2/brave-stack-tabs-native@${NATIVE_SHA}\`" \
-              "Workflow run: ${GITHUB_SERVER_URL}/${SHOP_REPO}/actions/runs/${GITHUB_RUN_ID}" \
-              "$log_tail")"
+          open_issue=$(gh api --paginate --slurp \
+            "repos/$SHOP_REPO/issues?labels=$label&state=open&per_page=100" |
+            jq -r --arg marker "$marker" 'first(.[][] |
+              select(.pull_request == null and .user.login == "github-actions[bot]" and
+                (.body // "" | contains($marker))) | .number) // empty')
+          if [[ "$ABI_STATUS" == "abi-mismatch" ]]; then
+            details=$(printf '%s\n%s\n\nBrave Beta [%s](%s) (build %s) failed a required native ABI %s check.\n\n[Workflow run](%s/%s/actions/runs/%s)\n' \
+              "$marker" "$seen_marker" "$BRAVE_TAG" "$RELEASE_URL" "$BRAVE_BUILD" "$ABI_COMPONENT" \
+              "$GITHUB_SERVER_URL" "$SHOP_REPO" "$GITHUB_RUN_ID")
             if [[ -z "$open_issue" ]]; then
-              gh issue create --repo "$SHOP_REPO" \
-                --label brave-abi-preflight \
-                --title "[ABI Preflight] Brave ${CHANNEL} ${BRAVE_BUILD} (Chromium ${CHROMIUM_MAJOR}) failed ABI check" \
+              gh label create "$label" --repo "$SHOP_REPO" \
+                --description "Early warning for Brave native ABI compatibility" --color D93F0B --force >/dev/null
+              gh issue create --repo "$SHOP_REPO" --label "$label" \
+                --title "[ABI Preflight] Brave Beta $BRAVE_BUILD failed a required ABI check" \
                 --body "$details" >/dev/null
             else
-              already_seen="$(gh issue view "$open_issue" --repo "$SHOP_REPO" --json body,comments \
-                --jq "([.body] + [.comments[].body]) | join(\"\n\") | contains(\"${BRAVE_BUILD}\")")"
-              if [[ "$already_seen" != "true" ]]; then
+              already_seen=$(gh issue view "$open_issue" --repo "$SHOP_REPO" --json body,comments |
+                jq -r --arg marker "$seen_marker" 'any(.body, .comments[].body; . // "" | contains($marker))')
+              if [[ "$already_seen" == false ]]; then
                 gh issue comment "$open_issue" --repo "$SHOP_REPO" --body "$details" >/dev/null
               fi
             fi
-          elif [[ "$ABI_STATUS" == "pass" && -n "$open_issue" ]]; then
-            resolved_msg="$(printf '%s\n\n%s\n' \
-              "$marker" \
-              "Brave **${CHANNEL}** build \`${BRAVE_BUILD}\` (Chromium ${CHROMIUM_MAJOR}) now passes \`--auto-verify-abi\` against \`Beelzebub2/brave-stack-tabs-native@${NATIVE_SHA}\`.")"
-            gh issue comment "$open_issue" --repo "$SHOP_REPO" --body "$resolved_msg" >/dev/null
-            gh issue close "$open_issue" --repo "$SHOP_REPO" --reason completed >/dev/null
+          elif [[ "$ABI_STATUS" == compatible && -n "$open_issue" ]]; then
+            gh issue close "$open_issue" --repo "$SHOP_REPO" --reason completed \
+              --comment "Brave Beta [$BRAVE_TAG]($RELEASE_URL) (build $BRAVE_BUILD) passes the required native ABI checks." >/dev/null
           fi
-      - name: Summarize preflight result and enforce status
-        if: always()
-        shell: bash
-        env:
-          CHANNEL: ${{ steps.plan.outputs.channel || inputs.channel || 'beta' }}
-          BRAVE_BUILD: ${{ steps.plan.outputs.brave_build || '' }}
-          BRAVE_TAG: ${{ steps.plan.outputs.brave_tag || '' }}
-          PDB_AVAILABLE: ${{ steps.verify.outputs.pdb_available || 'false' }}
-          ABI_STATUS: ${{ steps.verify.outputs.abi_status || 'unknown' }}
-        run: |
-          {
-            echo "## Brave ${CHANNEL} ABI preflight"
-            echo
-            echo "- Brave build: \`${BRAVE_BUILD}\` (\`${BRAVE_TAG}\`)"
-            echo "- Official PDB available: \`${PDB_AVAILABLE}\`"
-            echo "- Structural ABI status: \`${ABI_STATUS}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
 
-          if [[ "$ABI_STATUS" == "fail" ]]; then
-            echo "::error::Brave ${CHANNEL} ${BRAVE_BUILD} failed structural ABI verification."
-            exit 1
-          fi
+  result:
+    name: Require a completed compatible ABI check
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Enforce result
+        env:
+          ABI_STATUS: ${{ needs.preflight.outputs.abi_status }}
+        run: |
+          case "$ABI_STATUS" in
+            compatible) ;;
+            abi-mismatch) echo '::error::Brave failed a required native ABI check.'; exit 1 ;;
+            symbols-unavailable) echo '::error::The official PDB is currently unavailable. ABI compatibility was not verified.'; exit 1 ;;
+            *) echo '::error::The ABI verifier did not produce a result.'; exit 1 ;;
+          esac

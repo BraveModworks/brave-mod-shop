@@ -169,8 +169,9 @@ feature connects that lease to the isolated qualification controller through
 the package bytes, digest and expiry from the verified lease, not from a
 second caller-supplied selection. The lease remains held until shutdown;
 its local trust checkpoint and package bytes are revalidated at lifecycle
-transitions and while the pipe or observation loop is pending. Expiry,
-clock rollback or a failed guard retires the owned session. A failed drain
+transitions and while the pipe or observation loop is pending. Expiry or a
+failed guard retires the owned session. If the Windows clock is set back, the
+lease goes on with the monotonic clock and gains no time. A failed drain
 is an error and does not clear recovery.
 
 For an offline, operator-prepared qualification fixture:

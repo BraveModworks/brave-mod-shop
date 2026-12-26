@@ -1,7 +1,7 @@
 //! Background retrieval of the manager's first-party runtime releases.
 //! An update can be staged during a session. Only the normal, consented
 //! restart path can select it for activation.
-use super::{assets, compatibility, install::InstalledBuild, restart};
+use super::{assets, compatibility, install::InstalledBuild, measure::Measured};
 use crate::{
     lock_regular_owner,
     manager_updates::{
@@ -50,6 +50,10 @@ struct Candidate {
     files: [VerifiedAsset; 3],
     compatibility: Option<VerifiedAsset>,
     signature: Option<VerifiedAsset>,
+    // Not in the cache receipt: a runtime first cached by a manager that didn't
+    // know this asset must stay usable, and it is bound to the manifest.
+    compatibility_v2: Option<VerifiedAsset>,
+    signature_v2: Option<VerifiedAsset>,
     delta: Option<VerifiedAsset>,
 }
 
@@ -79,6 +83,10 @@ fn release_for(build: &str, releases: &[Release]) -> Res<Option<Candidate>> {
         compatibility: release.optional_asset(compatibility::SIDECAR, assets::MAX_MANIFEST)?,
         signature: release
             .optional_asset(compatibility::SIGNATURE, compatibility::SIGNATURE_LEN)?,
+        compatibility_v2: release
+            .optional_asset(compatibility::SIDECAR_V2, assets::MAX_MANIFEST)?,
+        signature_v2: release
+            .optional_asset(compatibility::SIGNATURE_V2, compatibility::SIGNATURE_LEN)?,
         delta: release
             .optional_asset(delta::NAME, delta::MAX_BYTES)
             .ok()
@@ -267,7 +275,7 @@ async fn refresh_for(app: &AppHandle, installed: &InstalledBuild) -> Res<()> {
         .map_err(|_| "native.runtimeUnavailable")?;
     let cache = cache::Cache::new(cache_dir, build)?;
     cache.accept(&candidate)?;
-    {
+    let measured = {
         let store = app.state::<Store>();
         let _owner = lock_regular_owner(&store)?;
         let runtime = store.regular.lock().map_err(|_| "native.recovery")?;
@@ -276,7 +284,8 @@ async fn refresh_for(app: &AppHandle, installed: &InstalledBuild) -> Res<()> {
         {
             return Ok(());
         }
-    }
+        runtime.measured(installed)
+    };
     let manifest = github::download_asset(&candidate.manifest).await?;
     let pins = assets::parse_pins(&manifest).map_err(|_| "native.runtimeUnavailable")?;
     if &pins.version != build {
@@ -295,7 +304,7 @@ async fn refresh_for(app: &AppHandle, installed: &InstalledBuild) -> Res<()> {
     }
     let sidecar = optional_download(candidate.compatibility.as_ref()).await?;
     let signature = optional_download(candidate.signature.as_ref()).await?;
-    let features = compatibility::verify(
+    let mut features = compatibility::verify(
         key,
         sidecar.as_deref(),
         signature.as_deref(),
@@ -303,12 +312,31 @@ async fn refresh_for(app: &AppHandle, installed: &InstalledBuild) -> Res<()> {
         build,
         candidate.revision,
     )?;
-    let pins = tauri::async_runtime::spawn_blocking(move || {
-        restart::validate_build(&pins)?;
-        Ok::<_, String>(pins)
-    })
-    .await
-    .map_err(|_| "native.runtimeUnavailable")??;
+    if let Some(sidecar) = optional_download(candidate.compatibility_v2.as_ref()).await? {
+        let signature = optional_download(candidate.signature_v2.as_ref()).await?;
+        features = features.extend(compatibility::read(
+            2,
+            key,
+            &sidecar,
+            signature.as_deref(),
+            &manifest,
+            build,
+            candidate.revision,
+        )?)?;
+    }
+    let measured = match measured {
+        Some(measured) => measured,
+        None => {
+            let installed = installed.clone();
+            tauri::async_runtime::spawn_blocking(move || Measured::take(&installed))
+                .await
+                .map_err(|_| "native.runtimeUnavailable")?
+                .ok_or("native.unsupportedBuild")?
+        }
+    };
+    if !measured.matches(installed, &pins) {
+        return Err("native.unsupportedBuild".into());
+    }
     let files = download_files(&cache, &candidate, github::download_asset).await?;
     let mut verified = assets::Runtime::downloaded(pins, candidate.revision, features, files)
         .map_err(|_| "native.runtimeUnavailable")?;
@@ -325,7 +353,7 @@ async fn refresh_for(app: &AppHandle, installed: &InstalledBuild) -> Res<()> {
         if runtime.installed_build() != Some(&installed) {
             return Err("native.selectionChanged".into());
         }
-        restart::validate_build(&verified.pins)?;
+        runtime.record_measurement(measured);
         cache.commit(&verified, &candidate)?;
         runtime.offer_update(verified)
     })

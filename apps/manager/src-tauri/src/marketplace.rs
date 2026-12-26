@@ -17,7 +17,9 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
+
+mod icon_files;
 
 const ORIGIN: &str = "https://bravemodworks.rrmtools.uk";
 const PAGE_SIZE: u32 = 20;
@@ -568,17 +570,9 @@ pub(crate) async fn marketplace_status() -> Result<MarketplaceStatus> {
     capabilities(&client()?).await
 }
 
-#[tauri::command]
-pub(crate) async fn marketplace_icon(path: String) -> Result<String> {
-    let (expected_sha, ext) = parse_icon_path(&path).ok_or(MarketplaceError::InvalidResponse)?;
-    {
-        let cached = ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(uri) = cached.as_ref().and_then(|map| map.get(&path)) {
-            return Ok(uri.clone());
-        }
-    }
+async fn download_icon(path: &str) -> Result<Vec<u8>> {
     let response = client()?
-        .get(endpoint(&path))
+        .get(endpoint(path))
         .send()
         .await
         .map_err(|_| MarketplaceError::Unavailable)?;
@@ -588,10 +582,36 @@ pub(crate) async fn marketplace_icon(path: String) -> Result<String> {
         _ => return Err(MarketplaceError::Unavailable),
     }
     let bytes = read_body_limit(response, MAX_ICON).await?;
-    let actual_sha = format!("{:x}", Sha256::digest(&bytes));
-    if actual_sha != expected_sha || !valid_image_magic(&bytes, ext) {
+    if !icon_files::matches(path, &bytes) {
         return Err(MarketplaceError::InvalidResponse);
     }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub(crate) async fn marketplace_icon(app: AppHandle, path: String) -> Result<String> {
+    let (_, ext) = parse_icon_path(&path).ok_or(MarketplaceError::InvalidResponse)?;
+    {
+        let cached = ICON_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(uri) = cached.as_ref().and_then(|map| map.get(&path)) {
+            return Ok(uri.clone());
+        }
+    }
+    let folder = app.path().app_cache_dir().map(|d| d.join("listing-icons"));
+    let saved = folder
+        .as_ref()
+        .ok()
+        .and_then(|d| icon_files::read(d, &path));
+    let bytes = match saved {
+        Some(bytes) => bytes,
+        None => {
+            let bytes = download_icon(&path).await?;
+            if let Ok(folder) = &folder {
+                icon_files::write(folder, &path, &bytes);
+            }
+            bytes
+        }
+    };
     let mime = match ext {
         "png" => "image/png",
         "jpg" => "image/jpeg",
