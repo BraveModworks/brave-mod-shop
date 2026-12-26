@@ -11,6 +11,7 @@ mod installer;
 mod linux;
 mod manager_updates;
 mod marketplace;
+mod mod_list;
 mod preview_settings;
 mod projects;
 mod prompt;
@@ -842,6 +843,8 @@ pub fn run() {
             open_store_folder,
             plan_cleanup,
             run_cleanup,
+            mod_list::export_mod_list,
+            mod_list::read_mod_list,
             detect_brave,
             form_schema_check,
             form_normalize,

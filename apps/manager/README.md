@@ -169,7 +169,9 @@ If a package changes, discard the stale plan and review the new selection.
 | Settings › Diagnostics › Preview store and safe mode | `PreviewManager` reports store availability and revision, and persists safe mode. A native save dialog exports a local JSON report of app version, preview ID/version inventory and preview-store status. |
 | Settings › Storage › location, space used, open folder, cleanup | `storage_usage`, `open_store_folder`, and `plan_cleanup`/`run_cleanup`: you review the exact orphan bundles before they're deleted |
 | Settings › Brave installations | Detects Release, Beta and Nightly. Installed copies can opt in to starting the manager at sign-in. Native builds can also open a supported Brave Release after the manager is ready. |
-| Appearance, Discover sort, sidebar state and update policy | `bms_manager::preferences` stores values in the app-data directory with revision-checked writes. Diagnostics and recovery offers a typed reset for all manager preferences. Update scheduling remains tracked in #50. |
+| Appearance, Discover sort, sidebar state and update policy | `bms_manager::preferences` stores values in the app-data directory with revision-checked writes. Diagnostics and recovery offers a typed reset for all manager preferences. |
+| Mod updates | `updateSchedule.ts` decides when a check is due from the saved mode and frequency. `modUpdates.svelte.ts` reads the listing of each installed mod in turn and compares versions. The last result stays in the webview's local storage. Installing goes through the native download, SHA-256 check and consent prompt. |
+| Settings › Storage › mod list | `export_mod_list` and `read_mod_list` (native dialogs in Rust, 128 mods and 128 KiB at most) write and read `bravemodworks.mod-list` v1: mod IDs, names and versions, without settings. Restoring looks each mod up in the marketplace and installs through the same consent prompt. |
 | Developer Studio › Projects, edit, export, and Preview in Installed | Native folder selection and a persistent project registry. The SDK validates manifest edits and edits to an existing settings schema. It packs the same source for local unsigned export or synthetic preview. |
 | First-run setup (Welcome, Brave check, Options, Set up, Finish) | `store_status`, `detect_brave`, `storage_usage` and the revision-checked preference writes. A failed step stops the run and can be retried; a missing Brave is a warning, not a failure. Shown once per setup version, and again from **Settings › About › Run setup again**. |
 | Windows setup and uninstall (Welcome, Options, Install, Finish) | The manager binary is its own installer: saved as `…-setup.exe`, it opens a setup window instead of the manager (`src-tauri/src/installer`). It installs per user without admin rights, verifies the copy by SHA-256, adds Start menu and optional desktop shortcuts and a Settings › Apps entry, and rolls every change back if a step fails. The Apps entry runs `--uninstall`, which removes only the files setup recorded and keeps mods and settings unless you choose to delete them. Build with `scripts/package-windows.ps1`. |
@@ -186,7 +188,7 @@ values are saved in the application's preview store alongside bundle settings.
 |---|---|
 | Browser-only Discover, sample mod pages, and trusted install / update / roll back of catalog mods | #47 (catalog client), #49 (lifecycle) |
 | Catalog mod statuses, load order and rollback | #49 |
-| Updates page and automatic-update preferences | #50 |
+| Installing updates without asking, pausing incompatible mods, pre-release choice, and backups before updates (browser sample only) | #49, #50 |
 | Brave-profile settings, native font/CSS/image rendering, theme matching, and live shortcut ownership | #51 |
 | Studio live reload in isolated Brave, author listing editor, signing and catalog submission | #52 |
 | Full screen and native validation-message translation | #54 |

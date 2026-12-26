@@ -5,7 +5,7 @@ export const PAGES: Record<string, [group: string, title: string, desc: string]>
   appearance: ['General', 'Appearance', 'How BraveModworks looks on this PC.'],
   brave: ['General', 'Brave installations', 'Release, Beta and Nightly from standard installation folders.'],
   updates: ['Mods', 'Updates', 'How mod updates are found and installed.'],
-  storage: ['Mods', 'Storage and backups', 'Where mods live, and the backups that make rollback possible.'],
+  storage: ['Mods', 'Storage and backups', 'Where mods live, how much space they use, and a list of what you have installed.'],
   conflicts: ['Mods', 'Conflicts', 'Choose which mods control each part of Brave.'],
   security: ['Safety', 'Security', 'Package verification and approval for developer previews.'],
   privacy: ['Safety', 'Privacy', 'What leaves this device, and when.'],
@@ -91,6 +91,8 @@ export function localizedPage(page: string) {
 /** [row id, page, label, extra search words] */
 type SearchRow = [string, string, string, string];
 
+// Desktop shows only the choices the manager can act on.
+const sampleOnly = new Set(['pause', 'pre', 'backup']);
 const marketplaceUpdates: SearchRow = ['marketplace-updates', 'updates', 'Marketplace status', 'check signed mod updates'];
 
 export const ROWS: SearchRow[] = [
@@ -128,7 +130,7 @@ export function searchRows(q: string, desktop = false, nativePreview = false) {
   if (!t) return [];
   const startup: SearchRow[] = [['startup', 'brave', 'Startup', 'windows sign-in login autostart']];
   if (nativePreview) startup.push(['open-brave', 'brave', 'Open Brave', 'startup launch sign-in windows']);
-  const rows = desktop ? [marketplaceUpdates, ...startup, ...ROWS.filter(([, page]) => page !== 'updates')] : ROWS;
+  const rows = desktop ? [marketplaceUpdates, ...startup, ...ROWS.filter(([id]) => !sampleOnly.has(id))] : ROWS;
   return rows.filter(([id]) => id !== 'crash-logging' || nativePreview)
     .map((row): typeof row => rowTitles[row[0]] ? [row[0], row[1], tr(rowTitles[row[0]]), row[3]] : row)
     .filter((r) => normalize(`${r[2]} ${r[3]} ${PAGES[r[1]] ? localizedPage(r[1]).join(' ') : ''}`).includes(t));

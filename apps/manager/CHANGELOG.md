@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Find mod updates automatically. The manager checks when it opens, every six hours, or daily and after a Brave update. Choose in **Settings › Updates** or during setup, or turn automatic checks off. Updates never install on their own.
+- See available mod updates in the sidebar count, in **Installed** and on the mod's own page. **Updates** shows when the last check ran.
+- Save your mod list to a file and install the same mods on another PC from **Settings › Storage and backups**. The list holds names, IDs and versions. Mod settings aren't included.
+
+### Fixes
+
+- Show versions and updates on every Discover card. Lookups ran at the same time and most of them were refused.
+- Report mods that couldn't be checked instead of calling them up to date. One failed mod no longer stops the whole check.
+- Offer the highest published version, whatever order the marketplace lists releases in.
+- Say before an update that the mod's settings return to their defaults.
+- Show a readable message when a marketplace install fails.
+- Find **Local crash logging** from the command palette.
+- Keep long labels and folder paths inside their rows in narrow windows.
+- Remove backup and rollback controls that had no effect in the desktop app.
+
+### Privacy
+
+- Automatic checks send the ID of each installed mod to the marketplace, including mods you imported yourself. **Settings › Privacy** says so.
+
 ## 0.3.1 - 2026-12-25
 
 ### Features

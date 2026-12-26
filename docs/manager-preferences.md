@@ -33,11 +33,14 @@ A valid JSON preference document has two groups. This example includes both opti
   `discoverSort` (updated or name, default updated). Missing values remain
   absent when serializing v1 snapshots so previous checksums still verify.
 - Update mode: installCompatible, downloadThenAsk, notifyOnly, disabled.
-  Frequency: onOpen, daily, sixHours. These are **requested preferences only**;
-  there is no scheduler, downloading, automatic installation, compatibility
-  override, or native activation. Disabled must suppress automatic checks
-  once a scheduler is implemented. It must never suppress revocation checks
-  required for an explicit trusted operation.
+  Frequency: onOpen, daily, sixHours. The desktop manager uses them only to
+  decide when to look for newer marketplace versions while it is open. Daily
+  also checks after the detected Brave Release changes. Disabled suppresses
+  automatic checks; a check the user starts still runs. It must never suppress
+  revocation checks required for an explicit trusted operation.
+- The desktop offers notifyOnly and disabled. It treats installCompatible and
+  downloadThenAsk as notifyOnly: there is no unattended download, automatic
+  installation, compatibility override, or native activation.
 - Unknown or duplicate fields, missing required fields, and invalid enum values are rejected.
   No unsigned install, signature override, unknown-build activation,
   permission bypass, network origin, profile path, telemetry or account setting
@@ -84,5 +87,6 @@ manager preferences. Per-page reset continues to use the corresponding group.
 
 Engine lifecycle, managed profiles, storage relocation, backups, or a broader
 app-data reset require further integration. Keep issues #50 and #53 open.
-Native-window reinstall behavior and the update scheduler remain unqualified.
+Native-window reinstall behavior and the mod update schedule remain unqualified
+on Windows.
 Requested update preferences carry no installation authority.

@@ -52,6 +52,9 @@ export function changedPreference(p: Preferences, key: NativePrefKey, value: str
   };
 }
 
+/** The desktop never installs without asking, so older choices that would now only notify. */
+export const desktopUpdateMode = (mode: string) => (mode === 'disabled' ? 'disabled' : 'notifyOnly');
+
 const WEB_PREFS_KEY = 'bmw.prefs';
 
 function readWebPreferences(): Record<string, unknown> | null {

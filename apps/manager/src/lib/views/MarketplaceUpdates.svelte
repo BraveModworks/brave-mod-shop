@@ -2,83 +2,18 @@
   import { onMount } from 'svelte';
   import { CircleCheck, Download, RefreshCw } from '@lucide/svelte';
   import { app } from '$lib/app.svelte';
-  import { bytes, type Bundle } from '$lib/api';
+  import { bytes } from '$lib/api';
   import { desktopUpdate } from '$lib/desktopUpdate.svelte';
+  import { modUpdates } from '$lib/modUpdates.svelte';
   import ModIcon from '$lib/components/ModIcon.svelte';
   import { Button } from '$lib/components/ui/button';
-  import { tr, type Message } from '$lib/i18n.svelte';
-  import {
-    compareSemver,
-    knownIconFor,
-    marketplaceError,
-    marketplaceInstall,
-    marketplaceListing,
-    type MarketplaceRelease
-  } from '$lib/marketplace';
-
-  type ModUpdateItem = {
-    installed: Bundle;
-    latest: MarketplaceRelease;
-    iconPath: string | null;
-    iconAlt: string | null;
-  };
+  import { tr } from '$lib/i18n.svelte';
+  import { knownIconFor } from '$lib/marketplace';
 
   const checkingRuntime = $derived(app.runtimeChecking || app.regular.runtimeLookup === 'checking');
-  let checkingMods = $state(false);
-  let checkedOnce = $state(false);
-  let modError = $state<Message | null>(null);
-  let modUpdates = $state<ModUpdateItem[]>([]);
-  let updatingId = $state<string | null>(null);
-
-  async function checkModUpdates() {
-    const installed = app.store?.previews ?? [];
-    checkingMods = true;
-    modError = null;
-    try {
-      const pending: ModUpdateItem[] = [];
-      for (const item of installed) {
-        try {
-          const details = await marketplaceListing(item.id);
-          const newest = details.releases?.find((r) => !!r.id);
-          if (newest?.id && compareSemver(newest.version, item.version) > 0) {
-            pending.push({
-              installed: item,
-              latest: newest,
-              iconPath: details.listing.icon_path ?? knownIconFor(item.id)?.path ?? null,
-              iconAlt: details.listing.icon_alt ?? knownIconFor(item.id)?.alt ?? null
-            });
-          }
-        } catch (reason) {
-          if (reason !== 'notFound') throw reason;
-        }
-      }
-      modUpdates = pending;
-      checkedOnce = true;
-    } catch (reason) {
-      modError = marketplaceError(reason);
-    } finally {
-      checkingMods = false;
-    }
-  }
-
-  async function applyModUpdate(item: ModUpdateItem) {
-    if (!item.latest.id || updatingId || app.busy || app.regularBlocked) return;
-    updatingId = item.installed.id;
-    try {
-      const next = await app.run(
-        () => marketplaceInstall(item.installed.id, item.latest.id!),
-        tr('marketplace.installedSuccess', { name: item.installed.name })
-      );
-      if (next) await checkModUpdates();
-    } catch (reason) {
-      app.notify(tr(marketplaceError(reason)), true);
-    } finally {
-      updatingId = null;
-    }
-  }
 
   onMount(() => {
-    void checkModUpdates();
+    void modUpdates.opened();
     if (!desktopUpdate.status && !desktopUpdate.busy) void desktopUpdate.check();
   });
 </script>
@@ -89,7 +24,7 @@
       <h1 class="text-[20px] leading-7 font-semibold tracking-[-0.015em]">{tr('nav.updates')}</h1>
       <p class="text-text-2">{tr('marketplace.managerName')}</p>
     </div>
-    <Button variant="outline" onclick={checkModUpdates} disabled={checkingMods}>
+    <Button variant="outline" onclick={() => modUpdates.check()} disabled={modUpdates.checking || !app.store}>
       <RefreshCw class="size-4" aria-hidden="true" />{tr('marketplace.checkMods')}
     </Button>
   </header>
@@ -98,46 +33,53 @@
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 id="mods-update-heading" class="font-semibold">{tr('marketplace.updatesHeading')}</h2>
     </div>
-    {#if app.regularBlocked && modUpdates.length > 0}
+    {#if !modUpdates.automatic}
+      <p class="mt-1 text-[12.5px] text-text-2">{tr('modUpdates.off')} <button class="text-accent-text underline" onclick={() => app.go({ name: 'settings', page: 'updates' })}>{tr('modUpdates.change')}</button></p>
+    {/if}
+    {#if app.regularBlocked && modUpdates.items.length > 0}
       <p role="status" class="mt-2 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px]">{tr('marketplace.stopBeforeInstall')}</p>
     {/if}
-    {#if checkingMods}
-      <p role="status" class="mt-2 text-text-2">{tr('settings.checking')}</p>
-    {:else if modError}
-      <p role="status" class="mt-2 text-err">{tr(modError)}</p>
-    {:else if modUpdates.length === 0}
-      <p role="status" class="mt-2 flex items-center gap-1.5 text-text-2">
-        {#if checkedOnce}<CircleCheck class="size-4 text-ok" aria-hidden="true" />{/if}
-        {tr('marketplace.noModUpdates')}
-      </p>
-      <div class="mt-3">
-        <Button size="sm" variant="outline" onclick={() => app.go({ name: 'discover' })}>{tr('installed.browse')}</Button>
-      </div>
-    {:else}
+    <div role="status" class="mt-2 text-text-2">
+      {#if modUpdates.checking}<p>{tr('settings.checking')}</p>
+      {:else if modUpdates.error}<p class="text-err">{tr(modUpdates.error)}</p>
+      {:else if !modUpdates.last}<p>{tr('modUpdates.never')}</p>
+      {:else if modUpdates.missed}<p class="text-warn">{tr('modUpdates.missed', { count: modUpdates.missed })}</p>
+      {:else if !modUpdates.items.length}
+        <p class="flex items-center gap-1.5"><CircleCheck class="size-4 text-ok" aria-hidden="true" />{tr('marketplace.noModUpdates')}</p>
+      {/if}
+      {#if modUpdates.last && !modUpdates.checking}
+        <p class="mt-0.5 text-[12px] text-text-3">{tr('modUpdates.lastChecked', { time: new Date(modUpdates.last.at) })}</p>
+      {/if}
+    </div>
+    {#if modUpdates.items.length}
       <ul class="mt-3 flex flex-col divide-y divide-line rounded-md border border-line">
-        {#each modUpdates as item (item.installed.id)}
-          {@const builds = item.latest.verified_builds?.map(b => b.brave).filter(Boolean).join(', ')}
+        {#each modUpdates.items as item (item.installed.id)}
+          {@const { installed, latest } = item}
+          {@const icon = knownIconFor(installed.id)}
           <li class="flex flex-wrap items-center gap-3 p-3">
-            <ModIcon name={item.installed.name} iconPath={item.iconPath} iconAlt={item.iconAlt} size={40} />
+            <ModIcon name={installed.name} iconPath={icon?.path} iconAlt={icon?.alt} size={40} />
             <div class="min-w-0 flex-1">
               <p class="font-medium">
-                {item.installed.name}
-                <span class="mono ml-1.5 text-[12px] font-normal text-text-3">{item.installed.version} &rarr; {item.latest.version}</span>
+                {installed.name}
+                <span class="mono ml-1.5 text-[12px] font-normal text-text-3">{installed.version} &rarr; {latest.version}</span>
               </p>
               <p class="text-[12px] text-text-3">
-                {#if builds}{tr('marketplace.verifiedForBrave', { builds })}{/if}
-                {#if item.latest.byte_length} · {bytes(item.latest.byte_length)}{/if}
+                {[latest.builds && tr('marketplace.verifiedForBrave', { builds: latest.builds }), latest.size && bytes(latest.size)].filter(Boolean).join(' · ')}
               </p>
-              {#if item.latest.changelog}
-                <p class="mt-1 line-clamp-2 text-[12.5px] text-text-2">{item.latest.changelog}</p>
+              {#if latest.changelog}
+                <p class="mt-1 line-clamp-2 text-[12.5px] text-text-2">{latest.changelog}</p>
               {/if}
             </div>
-            <Button size="sm" disabled={!!updatingId || app.busy || app.regularBlocked} onclick={() => applyModUpdate(item)}>
-              <Download aria-hidden="true" />{updatingId === item.installed.id ? tr('common.updating') : tr('common.update')}
+            <Button size="sm" aria-label={tr('modUpdates.update', { name: installed.name, version: latest.version })} disabled={!!modUpdates.updating || app.busy || app.regularBlocked} onclick={() => modUpdates.install(item)}>
+              <Download aria-hidden="true" />{tr(modUpdates.updating === installed.id ? 'common.updating' : 'common.update')}
             </Button>
           </li>
         {/each}
       </ul>
+    {:else if !modUpdates.checking}
+      <div class="mt-3">
+        <Button size="sm" variant="outline" onclick={() => app.go({ name: 'discover' })}>{tr('installed.browse')}</Button>
+      </div>
     {/if}
   </section>
 

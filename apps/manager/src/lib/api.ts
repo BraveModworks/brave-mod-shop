@@ -61,6 +61,8 @@ function progressChannel(report: (step: Step) => void) {
   channel.onmessage = report;
   return channel;
 }
+/** One entry of a saved mod list. Names come from the file and are display text only. */
+export type ListedMod = { id: string; name: string; version: string };
 export type Usage = { path: string; bytes: number; files: number };
 export type PreviewEntry = { id: string; version: string; sha256: string; size: number };
 export type CleanupPlan = { objects: PreviewEntry[]; unusedImages: number; candidateBytes: number; retainedPending: number };
@@ -114,6 +116,8 @@ export const api = {
   openStoreFolder: () => invoke<void>('open_store_folder'),
   planCleanup: () => invoke<CleanupPlan>('plan_cleanup'),
   runCleanup: () => invoke<Cleaned>('run_cleanup'),
+  exportModList: () => invoke<boolean>('export_mod_list'),
+  readModList: () => invoke<ListedMod[] | null>('read_mod_list'),
   detectBrave: () => invoke<BraveInstall[]>('detect_brave'),
   /** SDK grouped settings schema (sdk/crates/sdk/src/form_settings). */
   formCheck: (text: string) => invoke<FormCheck>('form_schema_check', { text }),
@@ -141,7 +145,9 @@ export function isStoreProblem(reason: unknown): reason is { message: string; re
 const nativeErrors = ['native.runtimeUnavailable', 'native.platformUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
   'native.startFailed', 'native.closeBrave', 'native.scalingUnsupported', 'native.unsupportedBuild', 'native.stopTimeout',
   'native.restartIncomplete', 'native.reopenFailed', 'native.missingCapabilities', 'native.runtimeVerificationFailed',
-  'startup.unavailable', 'startup.failed', 'startup.alreadyRunning'] as const;
+  'native.crashLoggingFailed', 'startup.unavailable', 'startup.failed', 'startup.alreadyRunning',
+  'marketplace.busy', 'marketplace.unavailable', 'marketplace.unsupported', 'marketplace.listingMissing',
+  'diagnostics.modUnavailable', 'modList.exists', 'modList.saveFailed', 'modList.readFailed', 'modList.invalid'] as const;
 export const errText = (e: unknown) => {
   const message = typeof e === 'string' ? e : e instanceof Error || isStoreProblem(e) ? e.message : tr('common.unknownError');
   const key = nativeErrors.find((k) => k === message);

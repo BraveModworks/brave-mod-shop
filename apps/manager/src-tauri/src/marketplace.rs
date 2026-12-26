@@ -224,7 +224,7 @@ fn page_url(offset: u32) -> Result<Url> {
     Ok(url)
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     let id = id.as_bytes();
     (1..=128).contains(&id.len())
         && id[0].is_ascii_alphanumeric()
@@ -394,7 +394,7 @@ async fn capabilities(client: &Client) -> Result<MarketplaceStatus> {
     check_features(features)
 }
 
-fn plain_text(value: &str, min: usize, max: usize, multiline: bool) -> bool {
+pub(crate) fn plain_text(value: &str, min: usize, max: usize, multiline: bool) -> bool {
     let len = value.chars().count();
     (min..=max).contains(&len)
         && (min == 0 || !value.trim().is_empty())

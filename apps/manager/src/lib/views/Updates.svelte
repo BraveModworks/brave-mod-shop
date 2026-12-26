@@ -136,7 +136,7 @@
     <div data-row class="mt-2 flex flex-wrap items-center gap-4 border-t border-line pt-3">
       <label for="u-freq" class="flex-1 font-medium">{tr('settings.checkUpdates')}</label>
       <Select.Root type="single" value={app.prefs.freq} onValueChange={(v: string) => app.setPref('freq', v)}>
-        <Select.Trigger id="u-freq" class="h-auto min-h-8 w-64 max-w-full whitespace-normal text-left">{FREQ[app.prefs.freq as keyof typeof FREQ]}</Select.Trigger>
+        <Select.Trigger id="u-freq" class="min-h-9 py-1.5 data-[size=default]:h-auto w-64 max-w-full whitespace-normal text-left">{FREQ[app.prefs.freq as keyof typeof FREQ]}</Select.Trigger>
         <Select.Content>{#each Object.entries(FREQ) as [v, l] (v)}<Select.Item value={v} label={l} />{/each}</Select.Content>
       </Select.Root>
     </div>

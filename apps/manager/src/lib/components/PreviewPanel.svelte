@@ -5,6 +5,7 @@
   import { app } from '$lib/app.svelte';
   import { api, bundleSettingCount, bytes, describeCapability, errText, type Bundle } from '$lib/api';
   import { knownIconFor } from '$lib/marketplace';
+  import { modUpdates } from '$lib/modUpdates.svelte';
   import ModIcon from './ModIcon.svelte';
   import SettingsCard from './SettingsCard.svelte';
   import { Switch } from '$lib/components/ui/switch';
@@ -13,6 +14,7 @@
 
   let { bundle: b }: { bundle: Bundle } = $props();
   const icon = $derived(knownIconFor(b.id));
+  const update = $derived(modUpdates.for(b.id));
   const role = $derived(claim(b));
   const nativeMode = $derived(app.regular.available && !!role);
   const issue = $derived(app.issue(b));
@@ -121,7 +123,10 @@
 
   <section>
     <h3 class="mb-2 text-[15px] font-semibold">{tr('common.version')}</h3>
-    <p class="rounded-lg border border-line bg-raised px-3.5 py-2.5 text-[12.5px] text-text-3"><span class="mono text-text">{b.version}</span> · {tr('preview.noHistory')}</p>
+    <div class="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-raised px-3.5 py-2.5 text-[12.5px] text-text-3">
+      <p class="flex-[1_1_16rem]"><span class="mono text-text">{b.version}</span> · {tr('preview.noHistory')}</p>
+      {#if update}<Button size="sm" onclick={() => app.go({ name: 'updates' })}>{tr('marketplace.updateTo', { version: update.version })}</Button>{/if}
+    </div>
   </section>
   <div class="flex flex-wrap gap-2 border-t border-line pt-4">
     <Button variant="outline" size="sm" onclick={() => app.go({ name: 'studio' })}>{tr('preview.openStudio')}</Button>

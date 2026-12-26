@@ -11,6 +11,7 @@
   import { inTauri } from '$lib/api';
   import { Button } from '$lib/components/ui/button';
   import { desktopUpdate } from '$lib/desktopUpdate.svelte';
+  import { modUpdates } from '$lib/modUpdates.svelte';
   import { setup } from '$lib/setup.svelte';
   import { CircleCheck, CircleAlert } from '@lucide/svelte';
 
@@ -44,6 +45,14 @@
   });
   $effect(() => { if (desktop && !setup.open && app.startup?.atSignIn) void app.handleSignIn(); });
   $effect(() => { if (desktop && !setup.open) untrack(() => void desktopUpdate.check()); });
+  const canCheckMods = $derived(desktop && !setup.open && app.prefsLoaded && !!app.store);
+  $effect(() => {
+    if (!canCheckMods) return;
+    void [app.prefs.updMode, app.prefs.freq];
+    untrack(() => void modUpdates.tick());
+    const timer = setInterval(() => void modUpdates.tick(), 5 * 60_000);
+    return () => clearInterval(timer);
+  });
   $effect(() => {
     if (!desktop || (!app.regular.available && !app.regularBlocked)) return;
     const timer = setInterval(() => {

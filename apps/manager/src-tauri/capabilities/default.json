@@ -41,6 +41,8 @@
     "allow-open-store-folder",
     "allow-plan-cleanup",
     "allow-run-cleanup",
+    "allow-export-mod-list",
+    "allow-read-mod-list",
     "allow-detect-brave",
     "allow-form-schema-check",
     "allow-form-normalize",

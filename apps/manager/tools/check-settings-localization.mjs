@@ -33,7 +33,13 @@ for (const [tag, expected] of Object.entries(cases)) {
   assert.ok(searchRows(catalog['appearance.theme']).some(row => row[0] === 'theme'));
   assert.ok(searchRows(catalog['marketplace.serviceStatus'], true).some(row => row[0] === 'marketplace-updates'));
   assert.ok(searchRows(catalog['settings.updateMode']).some(row => row[0] === 'updmode'));
-  assert.ok(searchRows(catalog['settings.updateMode'], true).every(row => row[0] !== 'updmode'));
+  assert.ok(searchRows(catalog['settings.updateMode'], true).some(row => row[0] === 'updmode'));
+  assert.ok(searchRows(catalog['settings.modList'], true).some(row => row[0] === 'export'));
+  // Rollback and automatic pausing exist only in the browser sample.
+  for (const [key, id] of [['settings.backupBefore', 'backup'], ['settings.pauseBroken', 'pause'], ['settings.preRelease', 'pre']]) {
+    assert.ok(searchRows(catalog[key]).some(row => row[0] === id));
+    assert.ok(searchRows(catalog[key], true).every(row => row[0] !== id), `Desktop search offers ${id}`);
+  }
   assert.equal(searchRows('   ').length, 0);
   assert.equal(searchRows('unmatchable-123').length, 0);
 }
