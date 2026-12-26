@@ -136,6 +136,10 @@ export function recordStep(current: Progress, step: Step): Progress {
   return { ...current, visited: [...current.visited, step] };
 }
 
+/** The message that mods are on is out of date once their session is over. */
+export const outdated = (progress: Progress | null, status: RegularStatus) =>
+  progress?.operation === 'enable' && progress.outcome === 'ready' && status.phase !== 'running';
+
 // Startup nominations still require native consent. Read the Beta 3
 // single-layout record, but never start a subset of a saved selection.
 const lastMod = 'bmw.lastConfirmedTabMod';

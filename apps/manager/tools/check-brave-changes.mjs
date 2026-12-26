@@ -7,7 +7,7 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
 });
 const {
-  activeMembers, canApply, decisionKey, eligible, exactBundles, loadPolicy, planChange, recordStep,
+  activeMembers, canApply, decisionKey, eligible, exactBundles, loadPolicy, outdated, planChange, recordStep,
   recoveryCopy, rememberMods, rememberedMods, resumable, review, sameSet, savePolicy, selection, startsBrave
 } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
 
@@ -130,6 +130,16 @@ for (const outcome of ['ready', 'failed']) {
   const finished = { ...progress, outcome };
   assert.equal(recordStep(finished, 'launching'), finished);
 }
+
+// Closing Brave also ends the message that the mods are on, but not a failure.
+for (const phase of ['off', 'recovery', 'stopping']) {
+  assert.ok(outdated({ ...progress, outcome: 'ready' }, { ...off, phase }));
+}
+assert.ok(!outdated({ ...progress, outcome: 'ready' }, { ...off, phase: 'running' }));
+assert.ok(!outdated({ ...progress, outcome: 'ready', operation: 'disable' }, off));
+assert.ok(!outdated({ ...progress, outcome: 'failed' }, off));
+assert.ok(!outdated(progress, off));
+assert.ok(!outdated(null, off));
 
 const storage = new Map();
 Object.defineProperty(globalThis, 'localStorage', { value: {

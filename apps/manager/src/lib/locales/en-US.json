@@ -88,6 +88,8 @@
   "native.activationRecovery": "Couldn’t confirm the entire selection. Recover and restart Brave before trying again.",
   "native.browserCrashed": "Brave crashed while your mods were on, so they’re off now. Clear this to use them again.",
   "native.activationClosed": "Brave closed before your mods were on. Try again when you’re ready.",
+  "native.scalingUnsupported": "Your mods need a screen at 100% scaling. In Windows, open Settings > System > Display, set Scale to 100%, then try again.",
+  "native.activationScaling": "Your mods didn’t start because they need Brave on a screen at 100% scaling. Recover and restart Brave, move its window to such a screen, then try again.",
   "native.recoveryClosed": "The last session with mods didn’t finish cleanly. Brave is closed, so there’s nothing to restart.",
   "native.clear": "Clear and continue",
   "native.clearTitle": "Clear the last session?",

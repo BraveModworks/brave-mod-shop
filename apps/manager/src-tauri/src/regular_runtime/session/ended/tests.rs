@@ -240,6 +240,30 @@ fn losing_the_controller_needs_recovery_only_while_brave_is_open() {
 }
 
 #[test]
+fn a_start_that_fails_in_an_open_brave_needs_recovery() {
+    let mut chain = Chain::start(false);
+    fs::write(chain.directory.join("lose-controller"), b"").unwrap();
+    chain.controller_gone();
+    let status = chain.runtime.status();
+    // The fixture browser has no windows, so its scaling is not the cause.
+    assert_eq!(
+        (status.phase, status.failure),
+        ("recovery", Some("native.activationRecovery"))
+    );
+    assert!(chain.runtime.rejected_update.is_some());
+}
+
+#[test]
+fn scaling_is_the_cause_only_when_no_window_has_the_supported_one() {
+    assert!(unsupported_scaling(&[120]));
+    assert!(unsupported_scaling(&[144, 192]));
+    assert!(!unsupported_scaling(&[144, 96]));
+    // An unreadable or missing window proves nothing.
+    assert!(!unsupported_scaling(&[]));
+    assert!(!unsupported_scaling(&[0]));
+}
+
+#[test]
 fn a_session_ended_by_a_shutdown_is_over_at_the_next_start() {
     let mut chain = Chain::new();
     let mut reopened = RegularRuntime::new(chain.root.path().to_owned());

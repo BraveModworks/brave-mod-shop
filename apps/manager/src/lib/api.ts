@@ -47,7 +47,7 @@ export type RegularStatus = {
   runtimeRevision?: number | null;
   runtimeUpdateReady?: boolean;
   crashLogging?: boolean;
-  failure?: 'native.activationRecovery' | 'native.activationClosed' | 'native.browserCrashed' | null;
+  failure?: 'native.activationRecovery' | 'native.activationScaling' | 'native.activationClosed' | 'native.browserCrashed' | null;
   /** Absent on older managers, which could only promise a restart. */
   browserRunning?: boolean;
   recoveryRestart?: boolean;
@@ -139,7 +139,7 @@ export function isStoreProblem(reason: unknown): reason is { message: string; re
 }
 
 const nativeErrors = ['native.runtimeUnavailable', 'native.platformUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
-  'native.startFailed', 'native.closeBrave', 'native.unsupportedBuild', 'native.stopTimeout',
+  'native.startFailed', 'native.closeBrave', 'native.scalingUnsupported', 'native.unsupportedBuild', 'native.stopTimeout',
   'native.restartIncomplete', 'native.reopenFailed', 'native.missingCapabilities', 'native.runtimeVerificationFailed',
   'startup.unavailable', 'startup.failed', 'startup.alreadyRunning'] as const;
 export const errText = (e: unknown) => {

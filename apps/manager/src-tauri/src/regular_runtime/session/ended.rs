@@ -19,7 +19,8 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, FILETIME, HWND, INVALID_HANDLE_VALUE, LPARAM,
+        WAIT_OBJECT_0,
     },
     System::{
         Diagnostics::ToolHelp::{
@@ -29,6 +30,12 @@ use windows_sys::Win32::{
         Threading::{
             GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
             WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        },
+    },
+    UI::{
+        HiDpi::GetDpiForWindow,
+        WindowsAndMessaging::{
+            EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
         },
     },
 };
@@ -199,6 +206,18 @@ impl Watch {
         }
     }
 
+    /// Whether an open browser has only windows that the native layout refuses
+    /// because of their screen's scaling.
+    pub(super) fn scaled(&self) -> bool {
+        let mut windows = Windows {
+            pid: self.browser.identity.pid,
+            dpi: Vec::new(),
+        };
+        // SAFETY: the callback borrows `windows` only during this synchronous call.
+        unsafe { EnumWindows(Some(collect_dpi), &mut windows as *mut _ as LPARAM) };
+        unsupported_scaling(&windows.dpi)
+    }
+
     /// Lets the next manager start tell that this session is over, including
     /// after Windows shut down with mods turned on.
     pub(super) fn record(&self, directory: &Path) -> io::Result<()> {
@@ -211,6 +230,29 @@ impl Watch {
             ),
         )
     }
+}
+
+struct Windows {
+    pid: u32,
+    dpi: Vec<u32>,
+}
+
+unsafe extern "system" fn collect_dpi(hwnd: HWND, data: LPARAM) -> i32 {
+    // SAFETY: EnumWindows calls synchronously with a pointer to our live state.
+    unsafe {
+        let windows = &mut *(data as *mut Windows);
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == windows.pid && IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() {
+            windows.dpi.push(GetDpiForWindow(hwnd));
+        }
+    }
+    1
+}
+
+/// Windows reports 0 for a window that is already gone.
+fn unsupported_scaling(dpi: &[u32]) -> bool {
+    !dpi.is_empty() && dpi.iter().all(|dpi| ![0, 96].contains(dpi))
 }
 
 /// Keep a crash visible until the user has acknowledged it.

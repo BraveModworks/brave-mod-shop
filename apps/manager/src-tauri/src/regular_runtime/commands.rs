@@ -133,6 +133,28 @@ struct Selection {
     restart: bool,
 }
 
+/// The native layout only accepts windows at 100% scaling. Brave may open on
+/// any screen, so refuse to start only when none of them has it.
+fn check_scaling(scales: &[f64]) -> Res<()> {
+    if scales.is_empty() || scales.contains(&1.0) {
+        Ok(())
+    } else {
+        Err("native.scalingUnsupported".into())
+    }
+}
+
+fn screen_scales(app: &tauri::AppHandle) -> Vec<f64> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    // An unreadable screen list must not block a start that may work.
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(tauri::Monitor::scale_factor)
+        .collect()
+}
+
 fn selection(
     s: &State<'_, Store>,
     id: &str,
@@ -381,14 +403,16 @@ pub(crate) async fn enable_regular_preview(
         if at_sign_in {
             crate::startup::claim(&check_app)?;
         }
-        selection(
+        let selected = selection(
             &check_app.state::<Store>(),
             &check_id,
             &check_digest,
             companions.unwrap_or_default(),
             revision,
             expected.as_ref(),
-        )
+        )?;
+        check_scaling(&screen_scales(&check_app))?;
+        Ok::<_, String>(selected)
     })
     .await
     .map_err(|_| "native.runtimeUnavailable")??;
@@ -535,6 +559,19 @@ mod tests {
             brave_build: "159.1.101.63".into(),
             degraded,
             restart: true,
+        }
+    }
+
+    #[test]
+    fn only_screens_at_full_scale_can_show_the_mods() {
+        for scales in [&[][..], &[1.0], &[1.5, 1.0]] {
+            assert_eq!(check_scaling(scales), Ok(()));
+        }
+        for scales in [&[1.25][..], &[1.5, 2.0]] {
+            assert_eq!(
+                check_scaling(scales),
+                Err("native.scalingUnsupported".into())
+            );
         }
     }
 
