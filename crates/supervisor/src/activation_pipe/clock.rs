@@ -49,7 +49,12 @@ impl<'a> GuardCheck<'a> {
     }
 }
 
+/// Windows can set its clock back at any time, for example after a time sync.
+/// The lease then keeps counting with the monotonic clock, so a session goes
+/// on without gaining any time.
 pub(crate) struct LeaseClock {
+    started: Instant,
+    started_at: u64,
     latest: Cell<u64>,
     expiry: u64,
     refused: Cell<bool>,
@@ -66,25 +71,36 @@ impl LeaseClock {
     }
 
     pub(crate) fn new(floor: u64, expiry: u64) -> io::Result<Self> {
+        let started_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_secs();
         let clock = Self {
+            started: Instant::now(),
+            started_at,
             latest: Cell::new(floor),
             expiry,
             refused: Cell::new(false),
         };
-        clock.check()?;
+        // The floor comes from an earlier observation. A clock behind it
+        // cannot start a lease.
+        clock.observe(started_at)?;
         Ok(clock)
     }
 
     pub(crate) fn check(&self) -> io::Result<u64> {
-        let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
-            Ok(wall) => wall.as_secs(),
-            Err(error) => {
-                self.refused.set(true);
-                return Err(io::Error::other(error));
-            }
-        };
+        let wall = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |wall| wall.as_secs());
+        let now = self.at(wall, self.started.elapsed());
         self.observe(now)?;
         Ok(now)
+    }
+
+    /// The latest time that any clock supports. It never goes back.
+    fn at(&self, wall: u64, elapsed: Duration) -> u64 {
+        wall.max(self.started_at.saturating_add(elapsed.as_secs()))
+            .max(self.latest.get())
     }
 
     fn observe(&self, now: u64) -> io::Result<()> {
@@ -105,23 +121,62 @@ mod tests {
     use super::*;
     use std::rc::Rc;
 
+    fn clock(latest: u64, expiry: u64) -> LeaseClock {
+        LeaseClock {
+            started: Instant::now(),
+            started_at: latest,
+            latest: Cell::new(latest),
+            expiry,
+            refused: Cell::new(false),
+        }
+    }
+
+    #[test]
+    fn a_clock_set_back_neither_ends_nor_extends_the_lease() {
+        let clock = clock(100, 200);
+        let secs = Duration::from_secs;
+        clock.observe(clock.at(130, secs(30))).unwrap();
+        // One second or several years back: the monotonic clock goes on.
+        clock.observe(clock.at(129, secs(31))).unwrap();
+        assert_eq!(clock.latest.get(), 131);
+        clock.observe(clock.at(0, secs(60))).unwrap();
+        assert_eq!(clock.latest.get(), 160);
+        // The lease still ends after its original length.
+        assert!(clock.observe(clock.at(0, secs(100))).is_err());
+        assert!(clock.observe(clock.at(150, secs(60))).is_err());
+    }
+
+    #[test]
+    fn a_clock_set_forward_counts_even_after_it_is_corrected() {
+        let clock = clock(100, 200);
+        clock
+            .observe(clock.at(180, Duration::from_secs(1)))
+            .unwrap();
+        assert_eq!(clock.at(102, Duration::from_secs(2)), 180);
+        assert!(clock
+            .observe(clock.at(200, Duration::from_secs(3)))
+            .is_err());
+    }
+
+    #[test]
+    fn a_lease_cannot_start_behind_its_floor() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(LeaseClock::new(now + 60, now + 120).is_err());
+        assert!(LeaseClock::new(now, now + 120).unwrap().check().is_ok());
+    }
+
     #[test]
     fn checks_forward_expiry_and_backward_clock_changes() {
-        let clock = LeaseClock {
-            latest: Cell::new(100),
-            expiry: 200,
-            refused: Cell::new(false),
-        };
-        clock.observe(100).unwrap();
-        clock.observe(150).unwrap();
-        assert!(clock.observe(149).is_err());
-        assert!(clock.observe(150).is_err());
+        let first = clock(100, 200);
+        first.observe(100).unwrap();
+        first.observe(150).unwrap();
+        assert!(first.observe(149).is_err());
+        assert!(first.observe(150).is_err());
 
-        let fresh = LeaseClock {
-            latest: Cell::new(100),
-            expiry: 200,
-            refused: Cell::new(false),
-        };
+        let fresh = clock(100, 200);
         fresh.observe(199).unwrap();
         assert!(fresh.observe(200).is_err());
         assert!(fresh.observe(250).is_err());
@@ -130,11 +185,7 @@ mod tests {
 
     #[test]
     fn shared_observations_cannot_rollback_across_controller_and_transport() {
-        let controller = Rc::new(LeaseClock {
-            latest: Cell::new(100),
-            expiry: 200,
-            refused: Cell::new(false),
-        });
+        let controller = Rc::new(clock(100, 200));
         let transport = Rc::clone(&controller);
         controller.observe(120).unwrap();
         transport.observe(150).unwrap();

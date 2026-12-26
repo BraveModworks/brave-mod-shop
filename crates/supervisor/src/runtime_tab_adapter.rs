@@ -35,7 +35,7 @@ pub fn run_runtime_tab_adapter(
 }
 
 /// Separate first-party regular-profile worker. Same authenticated transport
-/// and exact supervisor identity, with a bounded ordinary browsing lifetime.
+/// and exact supervisor identity, for as long as an ordinary browser stays open.
 #[cfg(all(windows, feature = "regular-profile-preview"))]
 pub fn run_regular_runtime_tab_adapter(
     token: &[u8; 32],

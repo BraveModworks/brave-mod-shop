@@ -1,13 +1,13 @@
 {
   "name": "bms-manager-ui",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.3.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "check:locales": "node tools/check-locales.mjs && node tools/check-message-format.mjs && node tools/check-settings-localization.mjs && node tools/check-ui-text.mjs && node tools/check-mod-translations.mjs && node tools/check-field-validation.mjs",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "node tools/check-brave-changes.mjs && node tools/check-mod-updates.mjs && svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri"
   },
   "devDependencies": {

@@ -1,0 +1,70 @@
+name: Linux packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        options: [stable, beta]
+  pull_request:
+    paths:
+      - '.github/workflows/manager-linux-package.yml'
+      - 'apps/manager/packaging/**'
+      - 'apps/manager/scripts/package-linux.sh'
+      - 'apps/manager/src-tauri/tauri.linux-package.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sdk-source:
+    uses: ./.github/workflows/sdk-source.yml
+
+  package:
+    needs: sdk-source
+    if: ${{ !cancelled() }}
+    # The packages need at least this system's glibc (2.35), so build on the
+    # oldest distribution they support.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      CHANNEL: ${{ inputs.channel || 'stable' }}
+      PACKAGES: ${{ github.workspace }}/apps/manager/linux-packages
+    defaults:
+      run:
+        working-directory: apps/manager
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore-sdk
+        with:
+          artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends desktop-file-utils file libgtk-3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev rpm xdg-utils
+      - run: npm ci
+      - name: Build deb, rpm, AppImage and PKGBUILD
+        run: scripts/package-linux.sh "$CHANNEL" "$PACKAGES"
+      - name: Install the deb and check what it needs
+        run: |
+          sudo apt-get install --yes "$PACKAGES/BraveModworks-amd64.deb"
+          desktop-file-validate /usr/share/applications/BraveModworks*.desktop
+          for program in /usr/bin/BraveModworks*; do
+            if ldd "$program" | grep 'not found'; then exit 1; fi
+            newest=$(objdump -T "$program" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
+            echo "$program needs $newest"
+            [[ $(printf '%s\n' "$newest" GLIBC_2.35 | sort -V | tail -1) == GLIBC_2.35 ]]
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: linux-packages-${{ env.CHANNEL }}
+          path: apps/manager/linux-packages/
+          if-no-files-found: error
+          retention-days: 14

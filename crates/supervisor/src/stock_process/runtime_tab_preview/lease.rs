@@ -146,6 +146,19 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "regular-profile-preview")]
+    #[test]
+    fn only_a_regular_session_outlasts_a_working_day() {
+        let limit = crate::REGULAR_PROFILE_LIMIT;
+        let now = unix_now().unwrap();
+        let expiry = now + limit.as_secs();
+        let mut lease = Lease::new_regular(now, expiry, limit, None).unwrap();
+        assert!(lease.remaining().unwrap() > Duration::from_secs(24 * 60 * 60));
+        assert!(Lease::new(now, expiry, limit, None).is_err());
+        let longer = limit + Duration::from_secs(1);
+        assert!(Lease::new_regular(now, expiry, longer, None).is_err());
+    }
+
     #[test]
     fn signed_expiry_and_monotonic_deadline_bound_guard() {
         let now = unix_now().unwrap();

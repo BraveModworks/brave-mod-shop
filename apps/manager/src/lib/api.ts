@@ -1,6 +1,7 @@
 // Typed wrappers for the manager's IPC commands (src-tauri/src/lib.rs).
 // bms-manager validates every request; the UI never sends file paths.
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import type { Plan, Selection, SessionRef, Step } from './braveChanges';
 import type { GroupedSchema } from './fields';
 import { tr, type Message } from './i18n.svelte';
 
@@ -15,6 +16,7 @@ export type Bundle = {
   id: string; name: string; version: string; sha256: string; size: number;
   capabilities: string[]; settings: Setting[]; groupedSettingCount: number;
   nativeTabPolicy?: boolean;
+  nativeClaim?: 'layout' | 'theme' | 'surface' | 'accent' | null;
 };
 export const bundleSettingCount = (bundle: Bundle) => bundle.settings.length + bundle.groupedSettingCount;
 
@@ -29,12 +31,38 @@ export type PreviewSettingEdit =
   | { action: 'resetAll' };
 export type Status = { previews: Bundle[]; active: string | null; safeMode: boolean; revision: number };
 export type RegularStatus = {
+  generation: number;
+  platform?: 'windows-x64' | 'linux-x64';
+  members?: Selection[];
+  cancelled?: boolean;
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
+  compatibility: 'unavailable' | 'checking' | 'missing' | 'updating' | 'unsupported' | 'compatible';
+  runtimeLookup?: 'disabled' | 'waiting' | 'checking' | 'complete' | 'failed';
+  installedBuild?: string | null;
+  sessionBuild?: string | null;
+  capabilities?: string[];
+  groupBorder?: boolean | null;
+  sessionGroupBorder?: boolean | null;
+  runtimeTrust?: 'embedded' | 'github' | 'signed' | null;
   runtimeRevision?: number | null;
   runtimeUpdateReady?: boolean;
   crashLogging?: boolean;
-  failure?: 'native.activationRecovery' | null;
+  failure?: 'native.activationRecovery' | 'native.activationScaling' | 'native.activationClosed' | 'native.browserCrashed' | null;
+  /** Absent on older managers, which could only promise a restart. */
+  browserRunning?: boolean;
+  recoveryRestart?: boolean;
 };
+export type Startup = {
+  available: boolean; enabled: boolean; openBrave: boolean; atSignIn: boolean; browserRunning: boolean;
+};
+
+function progressChannel(report: (step: Step) => void) {
+  const channel = new Channel<Step>();
+  channel.onmessage = report;
+  return channel;
+}
+/** One entry of a saved mod list. Names come from the file and are display text only. */
+export type ListedMod = { id: string; name: string; version: string };
 export type Usage = { path: string; bytes: number; files: number };
 export type PreviewEntry = { id: string; version: string; sha256: string; size: number };
 export type CleanupPlan = { objects: PreviewEntry[]; unusedImages: number; candidateBytes: number; retainedPending: number };
@@ -66,10 +94,18 @@ export const api = {
   enable: (id: string, sha256: string) => invoke<Status>('enable_preview', { id, sha256 }),
   disable: () => invoke<Status>('disable_preview'),
   regularStatus: () => invoke<RegularStatus>('regular_status'),
-  enableRegular: (id: string, sha256: string, revision: number) =>
-    invoke<RegularStatus>('enable_regular_preview', { id, sha256, revision }),
-  disableRegular: () => invoke<RegularStatus>('disable_regular_preview'),
-  recoverRegular: () => invoke<RegularStatus>('recover_regular_preview'),
+  checkRuntimeUpdate: () => invoke<RegularStatus>('check_runtime_update'),
+  planRegular: (requested: Selection[], revision: number, expected: SessionRef) =>
+    invoke<Plan>('plan_regular_previews', { requested, revision, expected }),
+  enableRegular: ({ id, sha256 }: Selection, companions: Selection[], revision: number, expected: SessionRef, report: (step: Step) => void, atSignIn = false) =>
+    invoke<RegularStatus>('enable_regular_preview', { id, sha256, companions, revision, expected, onProgress: progressChannel(report), atSignIn }),
+  disableRegular: (expected: SessionRef, report: (step: Step) => void) =>
+    invoke<RegularStatus>('disable_regular_preview', { expected, onProgress: progressChannel(report) }),
+  recoverRegular: (expected: SessionRef, report: (step: Step) => void) =>
+    invoke<RegularStatus>('recover_regular_preview', { expected, onProgress: progressChannel(report) }),
+  startup: () => invoke<Startup>('get_startup'),
+  setStartup: (enabled: boolean, openBrave: boolean) => invoke<Startup>('set_startup', { enabled, openBrave }),
+  launchStartupBrave: () => invoke<boolean>('launch_startup_brave'),
   setSafeMode: (on: boolean) => invoke<Status>('set_safe_mode', { on }),
   settings: (id: string, sha256: string) => invoke<ConfiguredSettings>('preview_settings', { id, sha256 }),
   setSetting: (id: string, sha256: string, expectedRevision: number, edit: PreviewSettingEdit) =>
@@ -80,6 +116,8 @@ export const api = {
   openStoreFolder: () => invoke<void>('open_store_folder'),
   planCleanup: () => invoke<CleanupPlan>('plan_cleanup'),
   runCleanup: () => invoke<Cleaned>('run_cleanup'),
+  exportModList: () => invoke<boolean>('export_mod_list'),
+  readModList: () => invoke<ListedMod[] | null>('read_mod_list'),
   detectBrave: () => invoke<BraveInstall[]>('detect_brave'),
   /** SDK grouped settings schema (sdk/crates/sdk/src/form_settings). */
   formCheck: (text: string) => invoke<FormCheck>('form_schema_check', { text }),
@@ -104,9 +142,12 @@ export function isStoreProblem(reason: unknown): reason is { message: string; re
     'requiresMigration' in reason && typeof reason.requiresMigration === 'boolean';
 }
 
-const nativeErrors = ['native.runtimeUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
-  'native.startFailed', 'native.closeBrave', 'native.unsupportedBuild', 'native.stopTimeout',
-  'native.restartIncomplete', 'native.reopenFailed'] as const;
+const nativeErrors = ['native.runtimeUnavailable', 'native.platformUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
+  'native.startFailed', 'native.closeBrave', 'native.scalingUnsupported', 'native.unsupportedBuild', 'native.stopTimeout',
+  'native.restartIncomplete', 'native.reopenFailed', 'native.missingCapabilities', 'native.runtimeVerificationFailed',
+  'native.crashLoggingFailed', 'startup.unavailable', 'startup.failed', 'startup.alreadyRunning',
+  'marketplace.busy', 'marketplace.unavailable', 'marketplace.unsupported', 'marketplace.listingMissing',
+  'diagnostics.modUnavailable', 'modList.exists', 'modList.saveFailed', 'modList.readFailed', 'modList.invalid'] as const;
 export const errText = (e: unknown) => {
   const message = typeof e === 'string' ? e : e instanceof Error || isStoreProblem(e) ? e.message : tr('common.unknownError');
   const key = nativeErrors.find((k) => k === message);

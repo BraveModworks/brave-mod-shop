@@ -5,8 +5,8 @@ export const PAGES: Record<string, [group: string, title: string, desc: string]>
   appearance: ['General', 'Appearance', 'How BraveModworks looks on this PC.'],
   brave: ['General', 'Brave installations', 'Release, Beta and Nightly from standard installation folders.'],
   updates: ['Mods', 'Updates', 'How mod updates are found and installed.'],
-  storage: ['Mods', 'Storage and backups', 'Where mods live, and the backups that make rollback possible.'],
-  conflicts: ['Mods', 'Conflicts', 'When two mods change the same part of Brave, the one that loads last wins.'],
+  storage: ['Mods', 'Storage and backups', 'Where mods live, how much space they use, and a list of what you have installed.'],
+  conflicts: ['Mods', 'Conflicts', 'Choose which mods control each part of Brave.'],
   security: ['Safety', 'Security', 'Package verification and approval for developer previews.'],
   privacy: ['Safety', 'Privacy', 'What leaves this device, and when.'],
   diagnostics: ['Advanced', 'Diagnostics and recovery', 'Preview-store status, local diagnostics, and manager preference recovery.'],
@@ -36,6 +36,8 @@ const groups: Record<string, Message> = {
 
 const rowTitles: Record<string, Message> = {
   installs: 'settings.brave',
+  startup: 'startup.manager',
+  'open-brave': 'startup.browser',
   updmode: 'settings.updateMode',
   pause: 'settings.pauseBroken',
   pre: 'settings.preRelease',
@@ -46,7 +48,7 @@ const rowTitles: Record<string, Message> = {
   cleanup: 'settings.cleanup',
   backup: 'settings.backupBefore',
   export: 'settings.modList',
-  order: 'settings.loadOrder',
+  order: 'planner.selection',
   newconflict: 'settings.newConflict',
   catalog: 'settings.catalogIndex',
   network: 'settings.deviceData',
@@ -89,6 +91,8 @@ export function localizedPage(page: string) {
 /** [row id, page, label, extra search words] */
 type SearchRow = [string, string, string, string];
 
+// Desktop shows only the choices the manager can act on.
+const sampleOnly = new Set(['pause', 'pre', 'backup']);
 const marketplaceUpdates: SearchRow = ['marketplace-updates', 'updates', 'Marketplace status', 'check signed mod updates'];
 
 export const ROWS: SearchRow[] = [
@@ -108,7 +112,7 @@ export const ROWS: SearchRow[] = [
   ['cleanup', 'storage', 'Clean up unused bundles', 'orphan delete free space'],
   ['backup', 'storage', 'Back up before every update', 'rollback versions keep'],
   ['export', 'storage', 'Export or restore your mod list', 'backup restore migrate'],
-  ['order', 'conflicts', 'Load order', 'conflict wins toolbar'],
+  ['order', 'conflicts', 'Selected mods', 'conflict theme layout'],
   ['newconflict', 'conflicts', 'When a new conflict appears', 'conflict'],
   ['catalog', 'security', 'Catalog index signature', 'catalog'],
   ['network', 'privacy', 'What leaves this device', 'network data'],
@@ -124,7 +128,9 @@ export function searchRows(q: string, desktop = false, nativePreview = false) {
   const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const t = normalize(q.trim());
   if (!t) return [];
-  const rows = desktop ? [marketplaceUpdates, ...ROWS.filter(([, page]) => page !== 'updates')] : ROWS;
+  const startup: SearchRow[] = [['startup', 'brave', 'Startup', 'windows sign-in login autostart']];
+  if (nativePreview) startup.push(['open-brave', 'brave', 'Open Brave', 'startup launch sign-in windows']);
+  const rows = desktop ? [marketplaceUpdates, ...startup, ...ROWS.filter(([id]) => !sampleOnly.has(id))] : ROWS;
   return rows.filter(([id]) => id !== 'crash-logging' || nativePreview)
     .map((row): typeof row => rowTitles[row[0]] ? [row[0], row[1], tr(rowTitles[row[0]]), row[3]] : row)
     .filter((r) => normalize(`${r[2]} ${r[3]} ${PAGES[r[1]] ? localizedPage(r[1]).join(' ') : ''}`).includes(t));

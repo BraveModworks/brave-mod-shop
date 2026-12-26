@@ -125,7 +125,7 @@
 
             {:else if f.type === 'select'}
               <Select.Root type="single" value={v} disabled={off} onValueChange={(x: string) => commit(f, x)}>
-                <Select.Trigger id={uid(f)} class="h-auto min-h-8 w-56 max-w-full whitespace-normal text-left" aria-describedby="{uid(f)}-h">{optionLabel(f, v)}</Select.Trigger>
+                <Select.Trigger id={uid(f)} class="min-h-9 py-1.5 data-[size=default]:h-auto w-56 max-w-full whitespace-normal text-left" aria-describedby="{uid(f)}-h">{optionLabel(f, v)}</Select.Trigger>
                 <Select.Content>{#each selectOptions(f) as o (o)}<Select.Item value={o} label={optionLabel(f, o)} />{/each}</Select.Content>
               </Select.Root>
 

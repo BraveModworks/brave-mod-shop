@@ -1,5 +1,126 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Find mod updates automatically. The manager checks when it opens, every six hours, or daily and after a Brave update. Choose in **Settings › Updates** or during setup, or turn automatic checks off. Updates never install on their own.
+- See available mod updates in the sidebar count, in **Installed** and on the mod's own page. **Updates** shows when the last check ran.
+- Save your mod list to a file and install the same mods on another PC from **Settings › Storage and backups**. The list holds names, IDs and versions. Mod settings aren't included.
+
+### Fixes
+
+- Show versions and updates on every Discover card. Lookups ran at the same time and most of them were refused.
+- Report mods that couldn't be checked instead of calling them up to date. One failed mod no longer stops the whole check.
+- Offer the highest published version, whatever order the marketplace lists releases in.
+- Say before an update that the mod's settings return to their defaults.
+- Show a readable message when a marketplace install fails.
+- Find **Local crash logging** from the command palette.
+- Keep long labels and folder paths inside their rows in narrow windows.
+- Remove backup and rollback controls that had no effect in the desktop app.
+
+### Privacy
+
+- Automatic checks send the ID of each installed mod to the marketplace, including mods you imported yourself. **Settings › Privacy** says so.
+
+## 0.3.1 - 2026-12-25
+
+### Features
+
+- Start Brave with the mods you last used in one click. When Brave is closed, the manager says so and offers to start it instead of asking for a restart.
+- Discover shows listings as cards, with search beside the title and the safety notice above them. Listings and icons from the last visit appear at once and refresh in the background.
+- A page that fails to draw shows a message with **Try again**. The rest of the manager keeps working.
+- Run the manager on Linux x64: browse, install, set up and create mods, start at sign-in, and see which Brave build is installed. The manager can't apply mods to Brave on Linux yet.
+
+### Performance
+
+- Draw the window outline and saved theme first, then load the current page and language. Other pages load while the manager is idle.
+- Open the mod store, the bundled runtime and preferences without holding up the window.
+- Measure each installed Brave build once instead of hashing its browser image on every check.
+- Stop redrawing the window while nothing changes, and stop checking for changes while it is minimized with mods off.
+
+### Fixes
+
+- Theme mods keep working with new Brave runtimes. The manager reads theme support from the official runtime release. Until now each new runtime needed a manager update first.
+- Mods stay on until you turn them off, close Brave or close the manager. They used to stop after eight hours. Needs the next Brave runtime update.
+- Mods no longer stop and ask for recovery after a day of heavy tab use. The runtime gave up once its own log passed 256 KB, after roughly 1,000 to 2,700 tab clicks. Needs the next Brave runtime update.
+- Closing Brave with mods on is a normal end of the session. It no longer asks you to recover and restart. A real crash is reported as one, and clearing it leaves a closed Brave closed.
+- Agreeing to start Brave never closes a Brave window you opened in the meantime.
+- Remove the runtime copies that every activation left behind. The newest three sessions and any session that needs recovery are kept.
+- Load every bundled font in the packaged app. Its content policy blocked the smallest files.
+
+### Distribution
+
+- Windows x64 only. The scripts for deb, rpm, AppImage and Arch packages are ready, but this release has no Linux packages.
+- Includes runtime revision 1 for Brave Release 159.1.101.68. The manager downloads newer runtimes by itself.
+
+## 0.3.0 - 2026-12-23
+
+### Features
+
+- Open a marketplace listing by clicking its icon, description or empty space. Install, Update and Open in Installed keep their own actions. Keyboard navigation uses a single details button with a full-row focus ring.
+
+### Fixes
+
+- Keep the manager in place when a confirmation opens. The background dims without zooming, blurring or moving the page. Reduced motion skips the fade.
+- Stable installations check GitHub for newer stable versions and skip prereleases.
+
+### Distribution
+
+- First stable Windows x64 manager release. Beta users can upgrade in **Updates**. The installer remains unsigned.
+- Experimental stack themes retain support for Brave Release 159.1.101.68 with the included runtime and 159.1.101.67 with downloadable revision 3.
+
+## 0.3.0-beta.4 - 2026-12-22
+
+### Features
+
+- Select a tab layout and a static theme in **Installed**, then review the entire set before one Brave restart. The theme colors stack drop targets and available stack outlines.
+- Resolve competing layouts and theme colors by choosing which mod to keep. Remember a decision for those exact packages or prefer the active mod. Paused mods stay installed.
+- Combine one shared surface with one shared accent. The manager checks the resulting contrast before activation. Existing full themes retain both slots.
+
+### Fixes
+
+- Verify each package again after consent. Confirm a themed set only when the runtime reports a ready layout and the approved colors match.
+- Restore the complete last confirmed selection for sign-in review. If a member changed or went missing, the manager cannot start a subset automatically.
+
+### Distribution
+
+- Windows x64 Beta includes runtime revision 1 for Brave Release 159.1.101.68. Brave Release 159.1.101.67 can download revision 3 through the manager. Both support stack themes.
+- The Windows setup asset is available to the in-app GitHub updater as `BraveModworks-setup.exe`.
+
+## 0.3.0-beta.3 - 2026-12-21
+
+### Features
+
+- Turn mods on or off in **Installed**, review the pending layout change and apply it with one confirmed Brave restart. Only one layout can own the tab strip.
+- Follow the actual restart steps, including any wait for Brave to close and confirmation that the selected mod is active. The progress display respects reduced motion.
+- Start the installed manager at Windows sign-in and optionally let it open Brave once ready. The last confirmed mod still requires approval. An existing Brave session is left alone.
+
+### Fixes
+
+- Recheck the selected package, store revision and active session before applying staged changes. Cancelling leaves the selection available for review.
+- Show runtime compatibility for the installed Brave Release build and reuse verified files during runtime updates.
+
+### Distribution
+
+- Windows x64 Beta with embedded runtime revision 1 for Brave Release 159.1.101.67. Other builds require a matching verified runtime.
+
+## 0.2.7-sdk-preview.1 - 2026-12-09
+
+### Features
+
+- Support multiple regular Brave windows concurrently (up to 32 windows per session), including restored multi-window startups, new `Ctrl+N` windows, independent window closure, window resizing, and per-window fullscreen/minimize/Private-window handling without retiring other open windows.
+- Support up to 512 tabs and 255 tab groups per window with compressed overlap row layout when crowded, removing the 32-item row cap and 64px minimum tab width refusal.
+- Support mod-declared `maxMembersSetting` (`settings.local`) in native tab policies so mods such as Stack Tabs can expose a configurable per-stack tab cap (2–512) through BraveModworks' Settings page and apply the saved value on activation.
+
+### Fixes
+
+- Preserve embedded runtime revisions against accidental downgrades to older first-party runtime releases.
+
+### Distribution
+
+- Windows x64 SDK native development preview for isolated testing on official Brave 158.1.100.62 with embedded runtime revision 2. Mods are installed separately.
+
 ## 0.2.6-sdk-preview.1 - 2026-12-09
 
 ### Fixes

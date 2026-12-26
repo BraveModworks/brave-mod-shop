@@ -70,20 +70,54 @@ mod qualification {
         interactive: bool,
         regular_profile: bool,
         managed: bool,
+        #[cfg(feature = "regular-profile-preview")]
+        palette_digest: Option<[u8; 32]>,
+        max_stack_members: u16,
     }
 
     impl Inputs {
         fn read() -> io::Result<Self> {
-            let args: Vec<_> = std::env::args_os().skip(1).collect();
+            let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+            let palette_digest = args
+                .last()
+                .and_then(|arg| arg.to_str())
+                .and_then(|arg| arg.strip_prefix("--stack-palette-sha256="))
+                .map(hash)
+                .transpose()?;
+            if palette_digest.is_some() {
+                args.pop();
+            }
+            let mut max_stack_members = 0u16;
+            let base_len = if args.len() == 12 {
+                let raw = args[11]
+                    .to_str()
+                    .and_then(|value| value.strip_prefix("--max-stack-members="))
+                    .ok_or_else(|| io::Error::other("unexpected extra argument"))?;
+                let parsed = raw
+                    .parse::<u16>()
+                    .map_err(|_| io::Error::other("invalid --max-stack-members value"))?;
+                if parsed != 0
+                    && !(2..=bms_sdk::tab_groups::MAX_TABS).contains(&usize::from(parsed))
+                {
+                    return Err(io::Error::other("out-of-range --max-stack-members value"));
+                }
+                max_stack_members = parsed;
+                11
+            } else {
+                args.len()
+            };
             let managed = cfg!(feature = "regular-profile-preview")
-                && args.len() == 11
+                && base_len == 11
                 && args[10] == "--managed-session";
+            if palette_digest.is_some() && !managed {
+                return Err(io::Error::other("stack palette requires a managed session"));
+            }
             let regular_profile = managed
                 || (cfg!(feature = "regular-profile-preview")
-                    && args.len() == 11
+                    && base_len == 11
                     && args[10] == "--regular-profile");
-            let interactive = regular_profile || (args.len() == 11 && args[10] == "--interactive");
-            if args.len() != 10 && !interactive {
+            let interactive = regular_profile || (base_len == 11 && args[10] == "--interactive");
+            if base_len != 10 && !interactive {
                 return Err(io::Error::other("usage: runtime_tab_qualification <fixture-dir> <Brave-version> <package> <package-sha256> <launcher-sha256> <adapter-sha256> <brave-sha256> <chrome-sha256> <supervisor-sha256> <new-state-dir> [--interactive]"));
             }
             let text = |index: usize| {
@@ -120,6 +154,9 @@ mod qualification {
                 interactive,
                 regular_profile,
                 managed,
+                #[cfg(feature = "regular-profile-preview")]
+                palette_digest,
+                max_stack_members,
             })
         }
 
@@ -140,13 +177,14 @@ mod qualification {
         }
 
         fn registry(&self, now: u64) -> io::Result<Vec<u8>> {
-            let image = bms_compatibility::inspect_file(
-                &self.application()?.join(&self.version).join("chrome.dll"),
-            )
-            .map_err(io::Error::other)?;
-            if image.sha256 != hex(&self.chrome_pin) {
-                return Err(io::Error::other("browser image differs from reviewed pin"));
-            }
+            // Only the reviewed pin enters the registry. Admission hashes the
+            // whole image against it, so hashing it here as well would only
+            // delay every activation.
+            let mut image =
+                fs::File::open(self.application()?.join(&self.version).join("chrome.dll"))?;
+            let size = image.metadata()?.len();
+            let codeview =
+                bms_compatibility::read_codeview(&mut image, size).map_err(io::Error::other)?;
             let adapter = checked_bytes(
                 &self.root.join("native-module.dll"),
                 64 * 1024 * 1024,
@@ -162,9 +200,9 @@ mod qualification {
                 "issued_at_unix": now, "expires_at_unix": now + self.lifetime().as_secs(),
                 "adapters": [{
                     "id": "runtime-tab-qualification", "abi": 1,
-                    "browser": { "machine": image.codeview.machine, "pdb": image.codeview.pdb,
-                        "guid": image.codeview.guid, "age": image.codeview.age,
-                        "size": image.size, "sha256": image.sha256 },
+                    "browser": { "machine": codeview.machine, "pdb": codeview.pdb,
+                        "guid": codeview.guid, "age": codeview.age,
+                        "size": size, "sha256": hex(&self.chrome_pin) },
                     "adapter_size": adapter.len(), "adapter_sha256": hex(&self.adapter_pin),
                     "supervised_preview": {
                         "launcher_sha256": hex(&self.launcher_pin),
@@ -254,11 +292,12 @@ mod qualification {
                 target_generation: lifetime,
                 private: false,
             },
+            max_stack_members: input.max_stack_members,
         };
         if input.interactive {
             let control = Arc::new(InteractivePreviewControl::new());
             if input.regular_profile {
-                println!("Press Enter to disable the mod without terminating Brave. The local session has an eight-hour upper limit.");
+                println!("Press Enter to disable the mod without terminating Brave. The mod stays on until you do, or until Brave closes.");
             } else {
                 println!("Disposable browser fixture only. Press Enter to request authenticated Stop. The session stops before its 180-second deadline.");
             }
@@ -293,13 +332,22 @@ mod qualification {
                                 State::Stopped | State::Faulted => return,
                                 _ => {}
                             }
-                            std::thread::sleep(Duration::from_millis(100));
+                            std::thread::sleep(Duration::from_millis(if running {
+                                100
+                            } else {
+                                20
+                            }));
                         }
                     })?;
             }
             #[cfg(feature = "regular-profile-preview")]
             if input.regular_profile {
-                preview.run_regular_profile_with_guard(input.lifetime(), &|| Ok(()), &control)?;
+                preview.run_regular_with_palette(
+                    input.lifetime(),
+                    &|| Ok(()),
+                    &control,
+                    input.palette_digest,
+                )?;
                 if input.managed {
                     use std::io::Write;
                     let parent = input

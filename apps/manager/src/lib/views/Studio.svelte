@@ -178,7 +178,7 @@
     <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-1"><span id="nk-l" class="text-[12.5px] font-medium">{tr('studio.template')}</span>
         <Select.Root type="single" bind:value={nKind}>
-          <Select.Trigger class="h-auto min-h-8 whitespace-normal text-left" aria-labelledby="nk-l">{templates.find((t) => t.kind === nKind)?.name}</Select.Trigger>
+          <Select.Trigger class="min-h-9 py-1.5 data-[size=default]:h-auto whitespace-normal text-left" aria-labelledby="nk-l">{templates.find((t) => t.kind === nKind)?.name}</Select.Trigger>
           <Select.Content>{#each templates as t (t.kind)}<Select.Item value={t.kind} label={t.name} />{/each}</Select.Content>
         </Select.Root></div>
       <label class="flex flex-col gap-1"><span class="text-[12.5px] font-medium">{tr('studio.repository')}</span><input bind:value={nRepo} type="url" placeholder="https://github.com/owner/my-mod" maxlength="164" disabled={nCreating} class="mono h-8 rounded-sm border border-line-2 bg-bg px-2 text-[12px] outline-none focus:border-accent-text" />

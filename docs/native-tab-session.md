@@ -49,11 +49,16 @@ failure restore stock presentation and retain completed user-directed
 group membership changes. If restoration cannot be verified, stop the
 owned isolated preview and retain the recovery latch.
 
-The tab-group capture has 128 bounded tab and group positions. It contains
-no URLs, page contents, native addresses, titles, profile paths or
-credentials. The row planner continues to enforce its own visible-item
-capacity. The existing build-embedded synthetic row preview is a separate
-qualification fixture, not the package selection model for released mods.
+The v1 tab-group capture has 128 bounded tab and group positions. The v2
+multi-window runtime ABI (`native/layout-abi/bms_runtime_tab_v2.h`,
+`bms_supervised_regular_tab_v2`) expands each window's capture (`FrameV2`) and
+row observation (`PolicyObservationV2`) to 512 tabs and 255 groups across up
+to 32 concurrent regular windows, and carries an optional authenticated
+`max_stack_members` override (`2–512`) resolved from the package's declared
+`maxMembersSetting`. Neither capture contains URLs, page contents, native
+addresses, titles, profile paths or credentials. The existing build-embedded
+synthetic row preview is a separate qualification fixture, not the package
+selection model for released mods.
 
 ## Validation
 
@@ -76,8 +81,9 @@ contract and public SDK package format are unchanged.
 
 ## Opt-in Windows qualification
 
-The `runtime-tab-preview` feature exports the development ABI in
-`native/layout-abi/bms_runtime_tab_v1.h`. A trusted adapter admits a
+The `runtime-tab-preview` feature exports the development ABIs in
+`native/layout-abi/bms_runtime_tab_v1.h` and
+`native/layout-abi/bms_runtime_tab_v2.h`. A trusted adapter admits a
 runtime-selected, digest-checked package once on its owning UI thread,
 uses that session for row and group decisions, and retires it permanently
 on disable or malformed group captures. The adapter must independently
@@ -163,8 +169,9 @@ feature connects that lease to the isolated qualification controller through
 the package bytes, digest and expiry from the verified lease, not from a
 second caller-supplied selection. The lease remains held until shutdown;
 its local trust checkpoint and package bytes are revalidated at lifecycle
-transitions and while the pipe or observation loop is pending. Expiry,
-clock rollback or a failed guard retires the owned session. A failed drain
+transitions and while the pipe or observation loop is pending. Expiry or a
+failed guard retires the owned session. If the Windows clock is set back, the
+lease goes on with the monotonic clock and gains no time. A failed drain
 is an error and does not clear recovery.
 
 For an offline, operator-prepared qualification fixture:

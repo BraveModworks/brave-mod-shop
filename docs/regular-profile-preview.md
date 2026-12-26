@@ -20,16 +20,20 @@ signing infrastructure is required.
 The mod remains a declarative `.bmsdev` bundle; it contains no native
 module, launcher, or browser executable. The manager owns the shared runtime.
 For a manager build with embedded first-party assets, import the bundle from
-**Installed > Import**, select it, and use **Use in Brave**. The manager
-asks for restart consent in its Rust-owned prompt, bound to the exact package
+**Installed > Import**. Use the switches in the list or detail view to stage changes.
+The SDK has one exclusive tab-strip slot. Choosing a replacement stages the
+old layout off and the new layout on. Review both in the pending bar, then
+choose **Discard** or **Restart Brave to apply**. Staging is local to the
+open manager. A changed package, store revision or session invalidates the plan.
+The manager asks for restart consent in its Rust-owned prompt, bound to the exact package
 digest, version, capabilities, and current session generation. Cancel leaves
 the browser alone. Confirm checks the supported installed build, stops any
 active native session with authenticated restoration, requests normal
 closure of the verified Brave executable's windows, waits for browser and
 runtime processes to exit, stages the reviewed runtime, and launches the
 approved policy. Switching between compatible imported native policies uses
-the same restart flow. Turning the switch off requests authenticated Stop,
-then restarts stock Brave if it was open. The manager reports active status
+the same restart flow. Applying an off-only selection requests authenticated Stop. If an exact runtime
+is available and restart is approved, stock Brave reopens if it was open. The manager reports active status
 only after observing the authenticated native session. Save work before
 confirming; browser session settings determine whether tabs reopen. The
 manager brings verified Brave windows forward before requesting closure.
@@ -38,9 +42,31 @@ respond in Brave. The manager does not accept that confirmation for you.
 A refused or unanswered request times out without force termination.
 No separate program needs to be downloaded or started by the user.
 
+After approval, the progress dialog follows actual controller events. Only the
+steps needed for the current operation appear. Cancellation leaves changes
+pending. Activation is confirmed only when the selected session is running.
+
+### Windows sign-in
+
+In an installed copy, open **Settings > Brave installations** and enable
+**Start BraveModworks when I sign in**. To have the manager start a supported
+Brave Release after it is ready, also enable **Open Brave after the manager is ready**.
+Disable other Brave sign-in entries yourself to keep this order. The manager
+does not edit those entries or close a browser that started independently.
+
+The manager remembers the identifier and digest of the last confirmed mod
+on this device. A matching installed mod is offered for approval at sign-in.
+If there is no match, the manager can open stock Brave. Safe mode, recovery,
+or a missing compatible runtime blocks the automatic launch. Cancelling a
+prompt leaves Brave closed. Disable the first setting to remove the manager’s
+per-user Startup shortcut. Uninstalling also removes the owned shortcut.
+
 Only SDK tab policies with both row and group declarations, the three tab
-capabilities, and no unsupported settings are admitted by this mode.
-Selection is revision-bound and checked again after consent. Mutations of
+capabilities, and either no settings or `settings.local` bound solely to a
+supported tab-group integer limit (`maxMembersSetting`, 2–512) are admitted
+by this mode. Configured local setting overrides are validated against the
+bundle's immutable settings schema and carried over the authenticated runtime
+activation offer. Selection is revision-bound and checked again after consent. Mutations of
 the preview store are blocked while a native session is active; safe mode
 requests stop. Closing the manager closes its private control pipe and
 requests restoration. An authenticated completion marker allows recovery
@@ -78,29 +104,106 @@ development build contract, not production signing or publication.
 
 ## First-party runtime updates
 
-Starting with the 0.2.4 SDK preview, BraveModworks checks its official GitHub
-releases on launch and every 30 minutes while open. A runtime prerelease uses
-the tag `runtime-v1-brave-<full-version>-r<revision>` and contains `runtime.json`,
-`runtime-controller.exe`, `runtime-launcher.exe`, and `runtime-adapter.dll`.
-Publish all four assets together. Use a new revision for each change to the
-runtime files or manifest. The `v1` tag prefix identifies the manager's runtime
-protocol, while the full version identifies the exact Brave build.
+The SDK native preview and Beta update channels watch the supported Brave
+Release installation while the manager is open. The manager reads the version
+of `brave.exe` and checks for its matching `chrome.dll`. Leftover version
+directories cannot select a runtime. File metadata triggers revalidation.
+Only an exact match of both browser image digests allows activation.
 
-The manager checks HTTPS release metadata for the exact asset URLs, lengths,
-and SHA-256 digests from GitHub. It also checks the component digests against
-`runtime.json` and verifies the installed Brave executable and image. This
-first-party preview feed relies on the official GitHub repository and HTTPS as
-its publisher trust boundary. The checksums protect asset integrity. A party
-with release publishing access can publish new assets and matching checksums.
+After two stable observations, the manager checks its official GitHub releases.
+It checks again after a build change, every 30 minutes while open, and after
+two minutes on a failed lookup. Automatic checks are at least 15 seconds
+apart. **Updates** also offers a manual check and distinguishes a pending
+lookup, a failed lookup and a completed check with no verified match.
 
-The manager downloads and caches compatible runtime files in the background.
-It rechecks cached bytes against fresh release metadata before using them in a
-new manager session. An offline manager launch can use its embedded runtime
-when the installed Brave build matches. The runtime starts with the selected
-mod on the next consented restart through BraveModworks. If a mod is active,
-the ready banner offers **Restart Brave**. The update uses the existing Stop,
-restart and recovery checks. A failed runtime startup still requires normal
-recovery to stock Brave.
+An update never replaces the runtime of a live session. With a matching
+runtime ready, use **Restart Brave** to review and confirm the current mod,
+or choose a mod in **Installed** if no session is active. When the new build
+has no compatible runtime, **Stop mod** requests authenticated restoration
+and leaves Brave open. Restart stock Brave normally when ready. An unconfirmed
+restoration still requires recovery. A changed installation, newly staged
+runtime or ended session invalidates pending consent.
+
+### Release and compatibility metadata
+
+A runtime prerelease uses `runtime-v1-brave-<full-version>-r<revision>`.
+Publish `runtime.json`, `runtime-controller.exe`, `runtime-launcher.exe`
+and `runtime-adapter.dll` together, with a new revision for each change.
+The manager checks the official asset URLs, length and SHA-256 from GitHub,
+then compares the binary digests with the exact manifest.
+
+A release may also include `runtime-compat.json` (up to 16 KiB) and
+`runtime-compat.sig`. Schema 1 binds `version`, `revision`, the SHA-256
+of the raw manifest (`manifest_sha256`), a unique list of `capabilities`
+and the optional visual feature flag `group_border`. The current capability
+vocabulary is `ui.layout.tabs`, `ui.layout.rows`, `ui.tab-groups` and
+`settings.local`. A missing required capability blocks activation before
+any restart. A missing group outline only changes the warning and visuals.
+The host still enforces the SDK policy and settings contract independently.
+
+Set `BMS_RUNTIME_COMPAT_PUBLIC_KEY` at manager compile time to a separately
+reviewed Ed25519 public key (64 lowercase hexadecimal characters) to require
+signed metadata on every downloaded runtime. The detached 64-byte signature
+covers ASCII `BMW-RUNTIME-COMPAT-V1`, a zero byte and the exact sidecar
+bytes. A malformed pin or a missing or invalid signature fails verification.
+Without a pin, the official repository and HTTPS remain the publisher trust
+boundary. The UI labels that source as GitHub even if a signature is present.
+A legacy v1 release without a sidecar uses the existing host capabilities and
+reports outline support as unknown. Embedded assets retain their build-time
+trust and do not require a network connection.
+
+### Reuse and fallback
+
+The local cache shares binaries across builds by SHA-256. A per-build
+receipt rejects earlier revisions and replacement of recorded manifest or
+compatibility digests at the same revision. The cache cannot authorize a
+launch. Downloaded runtimes require current release metadata after the
+manager restarts. Every reused file must satisfy its expected size and digest.
+
+An optional `runtime-delta.bin` (up to 4 MiB) can reduce transfer size when
+it is smaller than the missing files. The manager reconstructs complete
+outputs in memory from matching embedded or cached bases. It bounds each
+output to 32 MiB and accepts at most 65,536 ordered, non-overlapping ranges
+per output. Missing bases, failed downloads, malformed ranges and mismatched
+outputs fall back to the missing full files. No installed file or running
+session is patched in place.
+
+### Automated Brave runtime CI pipeline
+
+`.github/workflows/brave-runtime-auto-build.yml` checks Brave's official stable
+release feed on a schedule (every six hours) and on manual `workflow_dispatch`:
+
+1. `tools/plan-brave-runtime-release.py` verifies Brave's latest official stable
+   tag, annotated Git signature, and Windows x64 archive SHA-256, and skips the
+   build immediately if a `runtime-v1-brave-<build>-r*` prerelease already exists
+   (unless `force_revision` is requested).
+2. On `ubuntu-24.04`, the workflow downloads the verified Brave archive and
+   matching official `chrome.dll.pdb` from `brave-symbols.s3.brave.com`, then
+   runs `generate-native-bindings.mjs --auto-verify-abi` from
+   `Beelzebub2/brave-stack-tabs-native`. It structurally verifies all required
+   C++ symbols, vtable slots, inheritance offsets, `std::__Cr::optional` storage
+   layouts, `gfx` geometry types, and bounded member offsets. If Brave changed
+   any tab-strip symbol or ABI, the check fails closed before starting any
+   Windows runner.
+3. On `windows-2022`, `tools/build-regular-runtime.ps1` builds the pinned
+   `bms-supervisor` controller, `bms-native-layout` static library, native
+   adapter DLL, and launcher, runs the C++ unit tests and manifest validation,
+   and publishes `runtime-v1-brave-<build>-r<revision>` (unless `dry_run` is
+   enabled).
+
+Configure repository secret `NATIVE_ADAPTER_DEPLOY_KEY` (a read-only SSH deploy
+key registered on `Beelzebub2/brave-stack-tabs-native`) so scheduled and manual
+workflow runs on `main` can check out the private native adapter repository.
+The `shop_ref` and `native_ref` inputs select the source branches or commits to
+build (defaulting to `feat/multi-window-high-tabs` while regular-profile
+preview remains off `main`). The workflow never triggers on pull requests.
+
+To catch Chromium major-version C++ changes weeks before they reach Brave
+Stable, `.github/workflows/brave-beta-abi-preflight.yml` runs daily on
+`ubuntu-24.04` against Brave Beta (via `tools/plan-brave-channel-preflight.py`,
+also manually dispatchable for Nightly). When an ABI check fails on a
+pre-release channel, it opens or updates a single deduplicated GitHub issue
+(`brave-abi-preflight`) and closes it automatically once updated bindings pass.
 
 ### Package an isolated SDK native development preview
 
@@ -147,20 +250,27 @@ security switches. Only the newly owned process can receive an authenticated
 package grant; a normal singleton handoff cannot attach to an existing
 browser. Release image pins after mapped-image attestation.
 
-The local session requires explicit operator consent and has an eight-hour
-upper limit. The regular controller bounds admission and the authenticated
+The local session requires explicit operator consent. It lasts until the mods
+are turned off, Brave closes or the manager exits. Its signed lease ends after
+30 days, because a signed registry can't grant more than 31. The regular controller bounds admission and the authenticated
 activation exchange to 60 seconds. Confirmed activation starts a separate
 20-second scope-observation interval, still bounded by the signed lease and
 Stop reserve. A slow startup cannot consume that interval; absent scope or
-retirement still fails closed. It is limited to the admitted regular tab strip, with the
-existing window, DPI, model and stock-layout restrictions. Initially maximized
-windows are eligible in the SDK runtime at 100% scaling if the remaining
-stock-layout and geometry checks pass. The 0.2.3 SDK preview supports an
-initially restored or maximized window with pinned tabs. Brave owns the pinned
+retirement still fails closed. The v2 regular-profile adapter supports up to
+32 concurrent regular Brave windows and up to 512 tabs per window (with
+compressed overlap placement on crowded rows), while keeping private/Incognito
+windows untouched. Initially restored or maximized windows are eligible at 100%
+scaling if the remaining stock-layout and geometry checks pass, and window
+resizing no longer retires the session. The adapter asks a quiet window for a
+layout after activation, so mods don't wait for someone to resize it or switch
+tabs. The manager refuses to start mods when no screen uses 100% scaling. If the
+scope is never observed, it names scaling as the cause only when none of Brave's
+windows is at 100%. Brave owns the pinned
 tabs' position and behavior, and Stack Tabs places regular tabs in the remaining
-width. Minimization, fullscreen, unsupported
-DPI or subsequent presentation changes still retire or refuse policy. Stop or loss of the authenticated
-connection requests restoration on the owning UI thread. The retained
+width. Minimization, fullscreen, or unsupported DPI pause policy for that
+window without retiring other open regular windows. Stop or loss of the
+authenticated connection requests restoration across all admitted windows on the
+owning UI thread. The retained
 process job cannot be forcibly terminated by the controller; a successful
 authenticated restoration leaves Brave open. Unverified restoration retains
 the recovery latch and requires a normal browser restart. Once Stop begins,

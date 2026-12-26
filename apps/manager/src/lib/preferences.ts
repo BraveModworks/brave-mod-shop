@@ -7,7 +7,7 @@ export const PREF_DEFAULTS = {
   sidebarCollapsed: 'false', lang: 'en-US', defaultSort: 'updated',
   updMode: 'notifyOnly', freq: 'onOpen',
   // Sample lifecycle and update controls are scoped to this session.
-  pause: 'true', pre: 'false', backup: 'true', keep: '3', newConflict: 'ask'
+  pause: 'true', pre: 'false', backup: 'true', keep: '3'
 };
 export type PrefKey = keyof typeof PREF_DEFAULTS;
 export type PrefValues = Record<PrefKey, string>;
@@ -51,6 +51,9 @@ export function changedPreference(p: Preferences, key: NativePrefKey, value: str
     }
   };
 }
+
+/** The desktop never installs without asking, so older choices that would now only notify. */
+export const desktopUpdateMode = (mode: string) => (mode === 'disabled' ? 'disabled' : 'notifyOnly');
 
 const WEB_PREFS_KEY = 'bmw.prefs';
 

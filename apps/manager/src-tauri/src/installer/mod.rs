@@ -8,6 +8,7 @@
 
 mod ops;
 pub(crate) mod running;
+pub(crate) mod startup;
 pub(crate) mod win;
 
 use ops::{Entry, Failure, Product, System};
@@ -88,8 +89,7 @@ struct Session {
     installed: Mutex<Option<PathBuf>>,
 }
 
-pub fn run(mode: Mode, mut context: tauri::Context) {
-    let config = context.config();
+fn product(config: &tauri::Config) -> Product {
     let product = Product {
         name: config
             .product_name
@@ -107,10 +107,15 @@ pub fn run(mode: Mode, mut context: tauri::Context) {
         .main_binary_name
         .clone()
         .unwrap_or_else(|| product.name.clone());
-    let product = Product {
+    Product {
         exe: format!("{exe_stem}.exe"),
         ..product
-    };
+    }
+}
+
+pub fn run(mode: Mode, mut context: tauri::Context) {
+    let config = context.config();
+    let product = product(config);
     let title = match mode {
         Mode::Install => format!("{} Setup", product.name),
         Mode::Uninstall => format!("Uninstall {}", product.name),

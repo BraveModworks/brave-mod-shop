@@ -1,12 +1,18 @@
 //! Bounded, consented restart of the installed stock browser. No force-close
 //! or native activation authority is added here.
-use super::assets::Pins;
+use super::{assets::Pins, Progress, Step};
 use crate::{installer::running, Res};
 use bms_supervisor::RuntimeTabPreview;
 use std::{thread, time::Duration};
 
-pub(super) const POLL: Duration = Duration::from_millis(250);
-const CLOSE_RETRIES: usize = 120;
+// Each check is one process snapshot. Polling often keeps a normal restart
+// from idling for most of a tick after Brave has already closed.
+pub(super) const POLL: Duration = Duration::from_millis(50);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) const fn retries(timeout: Duration) -> usize {
+    (timeout.as_millis() / POLL.as_millis()) as usize
+}
 
 fn executable_pin(pins: &Pins) -> Res<[u8; 32]> {
     let text = pins.brave_sha256.as_bytes();
@@ -19,15 +25,6 @@ fn executable_pin(pins: &Pins) -> Res<[u8; 32]> {
         *byte = u8::from_str_radix(digits, 16).map_err(|_| "native.runtimeUnavailable")?;
     }
     Ok(digest)
-}
-
-pub(super) fn validate_build(pins: &Pins) -> Res<()> {
-    RuntimeTabPreview::verify_regular_restart_build(
-        &pins.version,
-        executable_pin(pins)?,
-        &pins.chrome_sha256,
-    )
-    .map_err(|_| "native.unsupportedBuild".into())
 }
 
 pub(super) fn wait_until(
@@ -61,12 +58,13 @@ fn close_then_wait(
 /// Called only after explicit restart consent and while the preview-store
 /// owner serializes the operation. A background process or another Brave
 /// installation can block the restart; neither is forcibly terminated.
-pub(super) fn close(pins: Option<&Pins>) -> Res<bool> {
+pub(super) fn close(pins: Option<&Pins>, progress: Progress<'_>) -> Res<bool> {
     let running = RuntimeTabPreview::regular_browser_running().map_err(|_| "native.closeBrave")?;
     close_then_wait(
         running,
         || {
             let pins = pins.ok_or("native.runtimeUnavailable")?;
+            progress(Step::Closing);
             RuntimeTabPreview::with_regular_restart_target(
                 executable_pin(pins)?,
                 running::request_browser_close,
@@ -76,16 +74,28 @@ pub(super) fn close(pins: Option<&Pins>) -> Res<bool> {
         || {
             wait_until(
                 || RuntimeTabPreview::require_regular_recovery_idle().is_ok(),
-                CLOSE_RETRIES,
+                retries(CLOSE_TIMEOUT),
                 || thread::sleep(POLL),
             )
         },
     )
 }
 
-pub(super) fn reopen(was_running: bool, pins: Option<&Pins>) -> Res<()> {
+pub(super) fn require_idle(at_sign_in: bool) -> Res<()> {
+    RuntimeTabPreview::require_regular_recovery_idle().map_err(|_| {
+        if at_sign_in {
+            "startup.alreadyRunning"
+        } else {
+            "native.closeBrave"
+        }
+        .into()
+    })
+}
+
+pub(super) fn reopen(was_running: bool, pins: Option<&Pins>, progress: Progress<'_>) -> Res<()> {
     if was_running {
         let pins = pins.ok_or("native.runtimeUnavailable")?;
+        progress(Step::Launching);
         RuntimeTabPreview::reopen_regular_stock(executable_pin(pins)?)
             .map_err(|_| "native.reopenFailed")?;
     }

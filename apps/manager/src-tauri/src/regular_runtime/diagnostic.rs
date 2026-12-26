@@ -103,6 +103,8 @@ pub(super) enum Event {
         restoration_confirmed: bool,
         recovery_required: bool,
     },
+    BrowserClosed,
+    BrowserCrashed,
 }
 
 impl Event {

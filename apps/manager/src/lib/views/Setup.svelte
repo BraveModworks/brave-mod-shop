@@ -4,8 +4,10 @@
   // First-run setup wizard, shown once before the main window. Each task calls the manager.
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { app } from '$lib/app.svelte';
+  import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import { setup, SETUP_STEPS } from '$lib/setup.svelte';
   import { braveShort, inTauri } from '$lib/api';
+  import { desktopUpdateMode } from '$lib/preferences';
   import Pending from '$lib/components/Pending.svelte';
   import StepIcon from '$lib/components/StepIcon.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -15,12 +17,15 @@
 
   const desktop = inTauri();
   const win = () => (desktop ? getCurrentWindow() : null);
-  const MODES = $derived([
-    ['installCompatible', tr('settings.installCompatible'), tr('settings.updateModeHint')],
-    ['downloadThenAsk', tr('settings.downloadAsk'), ''],
-    ['notifyOnly', tr('settings.notifyOnly'), ''],
+  const MODES = $derived<[mode: string, label: string, hint: string][]>([
+    ...(desktop ? [] : [
+      ['installCompatible', tr('settings.installCompatible'), tr('settings.updateModeHint')],
+      ['downloadThenAsk', tr('settings.downloadAsk'), '']
+    ] as [string, string, string][]),
+    ['notifyOnly', tr('settings.notifyOnly'), desktop ? tr('modUpdates.modeHint') : ''],
     ['disabled', tr('settings.noCheck'), tr('setup.manualUpdate')]
-  ] as const);
+  ]);
+  const mode = $derived(desktop ? desktopUpdateMode(app.prefs.updMode) : app.prefs.updMode);
   const FREQ = $derived({ daily: tr('settings.daily'), sixHours: tr('settings.sixHours'), onOpen: tr('settings.onOpen') });
   const THEMES = $derived([['system', tr('appearance.system')], ['dark', tr('appearance.dark')], ['light', tr('appearance.light')]] as const);
   const FEATURES = $derived<{ icon: typeof ShieldCheck; tone: string; title: string; body: string }[]>([
@@ -34,12 +39,12 @@
   const stepState = (i: number) => (i < s || (i === 3 && s === 3 && setup.complete) ? 'done' : i === s ? 'active' : 'pending');
 
   $effect(() => { if (s === 1 && setup.brave === null && !setup.detecting) setup.detect(); });
-  const modeLabel = $derived(MODES.find(([v]) => v === app.prefs.updMode)?.[1] ?? app.prefs.updMode);
+  const modeLabel = $derived(MODES.find(([v]) => v === mode)?.[1] ?? mode);
   const otherBrave = $derived(setup.brave?.filter((b) => b.channel !== 'Release' && b.build) ?? []);
   const summary = $derived([
     [tr('setup.store'), setup.usage?.path ?? tr('setup.storeReady')],
     ['Brave', setup.release?.build ? `Release ${setup.release.build}` : tr('setup.notFoundYet')],
-    ...(desktop ? [] : [[tr('settings.modUpdates'), modeLabel]]),
+    [tr('settings.modUpdates'), modeLabel],
     [tr('appearance.theme'), THEMES.find(([v]) => v === app.prefs.theme)?.[1] ?? app.prefs.theme]
   ]);
 </script>
@@ -83,10 +88,10 @@
       <div class="relative flex flex-col gap-2">
         <span id="setup-lang-label" class="text-[12px] text-text-3">{tr('appearance.language')}</span>
         <Select.Root type="single" value={app.prefs.lang} onValueChange={(v: string) => app.setPref('lang', v)}>
-          <Select.Trigger aria-labelledby="setup-lang-label" class="h-auto min-h-8 whitespace-normal text-left">{LANGUAGE_NAMES[app.prefs.lang as keyof typeof LANGUAGE_NAMES] ?? LANGUAGE_NAMES['en-US']}</Select.Trigger>
+          <Select.Trigger aria-labelledby="setup-lang-label" class="min-h-9 py-1.5 data-[size=default]:h-auto whitespace-normal text-left">{LANGUAGE_NAMES[app.prefs.lang as keyof typeof LANGUAGE_NAMES] ?? LANGUAGE_NAMES['en-US']}</Select.Trigger>
           <Select.Content>{#each Object.entries(LANGUAGE_NAMES) as [v, name] (v)}<Select.Item value={v} label={name} />{/each}</Select.Content>
         </Select.Root>
-        <p class="mono px-2.5 text-[11.5px] text-text-3">Manager 0.1.0 · Windows x64</p>
+        <p class="mono px-2.5 text-[11.5px] text-text-3">{tr('setup.versionPlatform', { version: desktopUpdate.current, platform: app.linux ? 'Linux x64' : 'Windows x64' })}</p>
       </div>
     </nav>
 
@@ -112,7 +117,13 @@
                 </li>
               {/each}
             </ul>
-            <p class="flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2.5 text-[12.5px] text-text-2">{tr('setup.previewNotice')} <Pending issue="service" kind="off" /></p>
+            {#if desktop && app.regular.available}
+              <p class="flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2.5 text-[12.5px] text-text-2">{tr('setup.betaNotice')}</p>
+            {:else if desktop && app.linux}
+              <p class="flex items-start gap-2 rounded-md bg-warn-soft px-3 py-2.5 text-[12.5px] text-text-2"><TriangleAlert class="mt-0.5 size-4 shrink-0 text-warn" aria-hidden="true" />{app.runtimeUnavailableText}</p>
+            {:else}
+              <p class="flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2.5 text-[12.5px] text-text-2">{tr('setup.previewNotice')} <Pending issue="service" kind="off" /></p>
+            {/if}
 
           {:else if s === 1}
             <div class="flex flex-col gap-1.5">
@@ -135,7 +146,7 @@
                 <TriangleAlert class="mt-0.5 size-5 shrink-0 text-warn" aria-hidden="true" />
                 <div class="flex-1">
                   <p class="font-semibold">{tr('setup.releaseMissing')}</p>
-                  <p class="text-[12.5px] text-text-2">{tr('setup.finishWithoutBrave')}</p>
+                  <p class="text-[12.5px] text-text-2">{tr(app.linux ? 'setup.finishWithoutBraveLinux' : 'setup.finishWithoutBrave')}</p>
                 </div>
               </section>
             {/if}
@@ -163,26 +174,22 @@
                 {/each}
               </div>
             </fieldset>
-            {#if desktop}
-              <p class="text-text-2">{tr('marketplace.signedUpdatesRequired')}</p>
-            {:else}
             <fieldset class="flex flex-col gap-1">
-              <legend class="mb-2 flex items-center gap-2 font-medium">{tr('settings.updateMode')} <Pending issue="updates" kind="off" /></legend>
+              <legend class="mb-2 flex items-center gap-2 font-medium">{tr('settings.updateMode')} {#if !desktop}<Pending issue="updates" kind="off" />{/if}</legend>
               {#each MODES as [v, l, hint] (v)}
-                <label class="flex items-start gap-2.5 rounded-md p-2 {app.prefs.updMode === v ? 'bg-hover' : ''}">
-                  <input type="radio" name="setup-updmode" checked={app.prefs.updMode === v} onchange={() => app.setPref('updMode', v)} class="mt-1 accent-[var(--accent)]" />
+                <label class="flex items-start gap-2.5 rounded-md p-2 {mode === v ? 'bg-hover' : ''}">
+                  <input type="radio" name="setup-updmode" checked={mode === v} onchange={() => app.setPref('updMode', v)} class="mt-1 accent-[var(--accent)]" />
                   <span><span class="block">{l}</span>{#if hint}<span class="text-[12px] text-text-3">{hint}</span>{/if}</span>
                 </label>
               {/each}
             </fieldset>
             <div class="flex flex-wrap items-center gap-4">
               <label for="setup-freq" class="flex-1 font-medium">{tr('settings.checkUpdates')}</label>
-              <Select.Root type="single" value={app.prefs.freq} onValueChange={(v: string) => app.setPref('freq', v)}>
-                <Select.Trigger id="setup-freq" class="h-auto min-h-8 w-64 max-w-full whitespace-normal text-left">{FREQ[app.prefs.freq as keyof typeof FREQ]}</Select.Trigger>
+              <Select.Root type="single" value={app.prefs.freq} disabled={mode === 'disabled'} onValueChange={(v: string) => app.setPref('freq', v)}>
+                <Select.Trigger id="setup-freq" class="min-h-9 py-1.5 data-[size=default]:h-auto w-64 max-w-full whitespace-normal text-left">{FREQ[app.prefs.freq as keyof typeof FREQ]}</Select.Trigger>
                 <Select.Content>{#each Object.entries(FREQ) as [v, l] (v)}<Select.Item value={v} label={l} />{/each}</Select.Content>
               </Select.Root>
             </div>
-            {/if}
 
           {:else if s === 3}
             <div class="flex items-end justify-between gap-4">
@@ -251,7 +258,7 @@
                 </div>
               {/each}
             </dl>
-            <p class="flex items-start gap-2.5 rounded-lg border border-line bg-sunken p-3.5 text-[12.5px] leading-5 text-text-2"><Package class="mt-0.5 size-4 shrink-0 text-accent-text" aria-hidden="true" />{tr('setup.noPreinstalled')}</p>
+            <p class="flex items-start gap-2.5 rounded-lg border border-line bg-sunken p-3.5 text-[12.5px] leading-5 text-text-2"><Package class="mt-0.5 size-4 shrink-0 text-accent-text" aria-hidden="true" />{app.linux ? app.runtimeUnavailableText : tr('setup.noPreinstalled')}</p>
           {/if}
         </div>
       </div>

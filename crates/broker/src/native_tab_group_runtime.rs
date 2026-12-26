@@ -107,6 +107,18 @@ impl TabGroupRuntime {
         scope: Scope,
         exclusive_slot: bool,
     ) -> Result<Self, RuntimeError> {
+        Self::from_approved_bytes_with_limit(bytes, approved_digest, scope, exclusive_slot, 0)
+    }
+
+    /// Admit an approved package with an optional validated per-stack cap (`0`
+    /// uses the bundle's declared default).
+    pub fn from_approved_bytes_with_limit(
+        bytes: &[u8],
+        approved_digest: Option<[u8; 32]>,
+        scope: Scope,
+        exclusive_slot: bool,
+        max_stack_members: u16,
+    ) -> Result<Self, RuntimeError> {
         if !exclusive_slot
             || scope.private
             || scope.profile == 0
@@ -116,10 +128,14 @@ impl TabGroupRuntime {
             return Err(RuntimeError::Refused);
         }
         let package = approved_package(bytes, approved_digest)?;
+        let limit = package
+            .resolve_tab_group_max_members((max_stack_members != 0).then_some(max_stack_members))
+            .map_err(|_| RuntimeError::InvalidBundle)?;
         let policy = package
             .tab_group_policy()
             .ok_or(RuntimeError::InvalidBundle)?
-            .clone();
+            .with_max_members(limit)
+            .map_err(|_| RuntimeError::InvalidBundle)?;
         Ok(Self {
             scope,
             package,

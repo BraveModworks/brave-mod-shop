@@ -111,6 +111,9 @@ struct Request<'a> {
     appearance: AppearancePreferences,
     /// Windows 11 rounds a restored window's corners; the dimmed backdrop follows them.
     rounded: bool,
+    /// WebKitGTK draws nothing before a window is on screen, so on Linux the
+    /// page can't wait for its first frame before it asks to be shown.
+    draws_hidden: bool,
 }
 
 struct Pending {
@@ -225,7 +228,8 @@ fn open(app: &AppHandle, main: &WebviewWindow, prompt: &Prompt, id: u64) -> Res<
     let script = script(&Request {
         prompt,
         appearance: appearance(app),
-        rounded: !main.is_maximized().unwrap_or(false),
+        rounded: cfg!(windows) && !main.is_maximized().unwrap_or(false),
+        draws_hidden: cfg!(not(target_os = "linux")),
     })?;
     let window = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App("index.html".into()))
         .title("BraveModworks")
@@ -242,6 +246,8 @@ fn open(app: &AppHandle, main: &WebviewWindow, prompt: &Prompt, id: u64) -> Res<
         .initialization_script(&script)
         .build()
         .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    disable_window_transitions(&window);
     cover(main.inner_position(), main.inner_size(), &window);
     let handle = app.clone();
     window.on_window_event(move |event| {
@@ -257,6 +263,29 @@ fn open(app: &AppHandle, main: &WebviewWindow, prompt: &Prompt, id: u64) -> Res<
         }
     });
     Ok(window)
+}
+
+/// Windows would otherwise animate the entire transparent window, including
+/// the dim layer. Limit this preference to the prompt before its first show.
+#[cfg(windows)]
+fn disable_window_transitions(window: &WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
+    };
+
+    if let Ok(hwnd) = window.hwnd() {
+        let disabled = 1_i32;
+        // SAFETY: the live prompt owns this HWND. DWM copies the BOOL during the call.
+        // A compositor without this option can still show the confirmation.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd.0,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                std::ptr::from_ref(&disabled).cast(),
+                std::mem::size_of_val(&disabled) as u32,
+            );
+        }
+    }
 }
 
 /// Lays the prompt exactly over the manager's client area.
@@ -335,6 +364,7 @@ mod tests {
             prompt: &prompt,
             appearance: AppearancePreferences::default(),
             rounded: true,
+            draws_hidden: true,
         })
         .unwrap();
         let json = script
