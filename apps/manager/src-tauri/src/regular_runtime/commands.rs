@@ -131,17 +131,16 @@ struct Selection {
     degraded: bool,
     /// Consent to restart Brave, or only to start it.
     restart: bool,
-    mixed_scaling: bool,
 }
 
-/// The native layout only accepts windows at 100% scaling. Refuse to start
-/// when no screen has it, and report whether only some screens do.
-fn check_scaling(scales: &[f64]) -> Res<bool> {
-    let supported = scales.iter().filter(|scale| **scale == 1.0).count();
-    if supported == 0 && !scales.is_empty() {
-        return Err("native.scalingUnsupported".into());
+/// The native layout only accepts windows at 100% scaling. Brave may open on
+/// any screen, so refuse to start only when none of them has it.
+fn check_scaling(scales: &[f64]) -> Res<()> {
+    if scales.is_empty() || scales.contains(&1.0) {
+        Ok(())
+    } else {
+        Err("native.scalingUnsupported".into())
     }
-    Ok(supported < scales.len())
 }
 
 fn screen_scales(app: &tauri::AppHandle) -> Vec<f64> {
@@ -205,7 +204,6 @@ fn selection(
         brave_build: status.installed_build.ok_or("native.unsupportedBuild")?,
         degraded,
         restart: status.browser_running,
-        mixed_scaling: false,
     })
 }
 
@@ -405,7 +403,7 @@ pub(crate) async fn enable_regular_preview(
         if at_sign_in {
             crate::startup::claim(&check_app)?;
         }
-        let mut selected = selection(
+        let selected = selection(
             &check_app.state::<Store>(),
             &check_id,
             &check_digest,
@@ -413,7 +411,7 @@ pub(crate) async fn enable_regular_preview(
             revision,
             expected.as_ref(),
         )?;
-        selected.mixed_scaling = check_scaling(&screen_scales(&check_app))?;
+        check_scaling(&screen_scales(&check_app))?;
         Ok::<_, String>(selected)
     })
     .await
@@ -455,7 +453,6 @@ pub(crate) async fn enable_regular_preview(
                     set,
                     preview,
                     required: selected.capabilities,
-                    mixed_scaling: selected.mixed_scaling,
                 },
                 at_sign_in || !selected.restart,
                 progress,
@@ -562,16 +559,14 @@ mod tests {
             brave_build: "159.1.101.63".into(),
             degraded,
             restart: true,
-            mixed_scaling: false,
         }
     }
 
     #[test]
     fn only_screens_at_full_scale_can_show_the_mods() {
-        assert_eq!(check_scaling(&[1.0]), Ok(false));
-        assert_eq!(check_scaling(&[1.0, 1.0]), Ok(false));
-        assert_eq!(check_scaling(&[1.5, 1.0]), Ok(true));
-        assert_eq!(check_scaling(&[]), Ok(false));
+        for scales in [&[][..], &[1.0], &[1.5, 1.0]] {
+            assert_eq!(check_scaling(scales), Ok(()));
+        }
         for scales in [&[1.25][..], &[1.5, 2.0]] {
             assert_eq!(
                 check_scaling(scales),

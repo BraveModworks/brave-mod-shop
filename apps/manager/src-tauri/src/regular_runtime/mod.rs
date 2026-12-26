@@ -17,8 +17,6 @@ pub(crate) struct Activation {
     set: plan::ApprovedSet,
     preview: bms_manager::ExactTabPreview,
     required: Vec<String>,
-    /// Only some screens have the scaling that the mods support.
-    mixed_scaling: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

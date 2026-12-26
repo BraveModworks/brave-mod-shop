@@ -238,7 +238,6 @@ fn approve(mut child: Child, package: Package, prepared: Prepared) -> io::Result
         group_border: prepared.group_border,
         directory: prepared.directory,
         watch: None,
-        mixed_scaling: false,
     })
 }
 
@@ -270,7 +269,6 @@ pub(super) mod tests {
             group_border: None,
             directory: directory.to_owned(),
             watch: None,
-            mixed_scaling: false,
             child,
         }
     }

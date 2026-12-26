@@ -240,19 +240,27 @@ fn losing_the_controller_needs_recovery_only_while_brave_is_open() {
 }
 
 #[test]
-fn a_scaled_screen_explains_a_failed_start_without_refusing_the_runtime() {
-    for (mixed_scaling, failure) in [
-        (true, "native.activationScaling"),
-        (false, "native.activationRecovery"),
-    ] {
-        let mut chain = Chain::start(false);
-        chain.runtime.session.as_mut().unwrap().mixed_scaling = mixed_scaling;
-        fs::write(chain.directory.join("lose-controller"), b"").unwrap();
-        chain.controller_gone();
-        let status = chain.runtime.status();
-        assert_eq!((status.phase, status.failure), ("recovery", Some(failure)));
-        assert_eq!(chain.runtime.rejected_update.is_none(), mixed_scaling);
-    }
+fn a_start_that_fails_in_an_open_brave_needs_recovery() {
+    let mut chain = Chain::start(false);
+    fs::write(chain.directory.join("lose-controller"), b"").unwrap();
+    chain.controller_gone();
+    let status = chain.runtime.status();
+    // The fixture browser has no windows, so its scaling is not the cause.
+    assert_eq!(
+        (status.phase, status.failure),
+        ("recovery", Some("native.activationRecovery"))
+    );
+    assert!(chain.runtime.rejected_update.is_some());
+}
+
+#[test]
+fn scaling_is_the_cause_only_when_no_window_has_the_supported_one() {
+    assert!(unsupported_scaling(&[120]));
+    assert!(unsupported_scaling(&[144, 192]));
+    assert!(!unsupported_scaling(&[144, 96]));
+    // An unreadable or missing window proves nothing.
+    assert!(!unsupported_scaling(&[]));
+    assert!(!unsupported_scaling(&[0]));
 }
 
 #[test]
