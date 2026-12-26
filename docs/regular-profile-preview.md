@@ -261,7 +261,11 @@ retirement still fails closed. The v2 regular-profile adapter supports up to
 compressed overlap placement on crowded rows), while keeping private/Incognito
 windows untouched. Initially restored or maximized windows are eligible at 100%
 scaling if the remaining stock-layout and geometry checks pass, and window
-resizing no longer retires the session. Brave owns the pinned
+resizing no longer retires the session. The adapter asks a quiet window for a
+layout after activation, so mods don't wait for someone to resize it or switch
+tabs. The manager refuses to start mods when no screen uses 100% scaling, and
+names scaling as the cause when only some screens do and the scope is never
+observed. Brave owns the pinned
 tabs' position and behavior, and Stack Tabs places regular tabs in the remaining
 width. Minimization, fullscreen, or unsupported DPI pause policy for that
 window without retiring other open regular windows. Stop or loss of the

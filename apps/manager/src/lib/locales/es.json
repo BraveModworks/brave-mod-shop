@@ -88,6 +88,8 @@
   "native.activationRecovery": "No se ha podido confirmar toda la selección. Recupera la sesión y reinicia Brave antes de volver a intentarlo.",
   "native.browserCrashed": "Brave ha fallado con los mods activos, así que ahora están desactivados. Descarta este aviso para volver a usarlos.",
   "native.activationClosed": "Brave se ha cerrado antes de activar los mods. Vuelve a intentarlo cuando quieras.",
+  "native.scalingUnsupported": "Los mods necesitan una pantalla con escala al 100%. En Windows, abre Configuración > Sistema > Pantalla, pon la Escala al 100% y vuelve a intentarlo.",
+  "native.activationScaling": "Los mods no se han iniciado porque necesitan Brave en una pantalla con escala al 100%. Recupera la sesión y reinicia Brave, mueve su ventana a una pantalla así y vuelve a intentarlo.",
   "native.recoveryClosed": "La última sesión con mods no terminó correctamente. Brave está cerrado, así que no hay nada que reiniciar.",
   "native.clear": "Descartar y continuar",
   "native.clearTitle": "¿Descartar la última sesión?",

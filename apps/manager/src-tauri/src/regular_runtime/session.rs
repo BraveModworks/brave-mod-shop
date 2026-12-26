@@ -40,6 +40,7 @@ struct Session {
     group_border: Option<bool>,
     directory: PathBuf,
     watch: Option<Watch>,
+    mixed_scaling: bool,
 }
 
 pub(crate) struct RegularRuntime {
@@ -171,6 +172,7 @@ impl RegularRuntime {
                 let stop_requested = session.control.is_none();
                 let package = session.package.clone();
                 let directory = session.directory.clone();
+                let mixed_scaling = session.mixed_scaling;
                 let watch = session.watch.take();
                 self.session = None;
                 if self.advance_generation().is_err() {
@@ -216,10 +218,15 @@ impl RegularRuntime {
                     self.recovery_pins = Some(pins);
                 }
                 if self.fault && !had_scope {
-                    if browser != Some(Browser::Crashed) {
-                        self.failure = Some("native.activationRecovery");
+                    // A window on a scaled screen says nothing about the runtime.
+                    if mixed_scaling && browser == Some(Browser::Open) {
+                        self.failure = Some("native.activationScaling");
+                    } else {
+                        if browser != Some(Browser::Crashed) {
+                            self.failure = Some("native.activationRecovery");
+                        }
+                        self.reject_update(attempted);
                     }
-                    self.reject_update(attempted);
                 }
             }
             Err(error) => {
@@ -613,6 +620,7 @@ impl RegularRuntime {
             set,
             preview,
             required,
+            mixed_scaling,
         } = activation;
         let digest = &set
             .members
@@ -654,7 +662,8 @@ impl RegularRuntime {
             preview.max_stack_members,
         );
         match result {
-            Ok(session) => {
+            Ok(mut session) => {
+                session.mixed_scaling = mixed_scaling;
                 self.session = Some(session);
                 self.record(Some(&package), Event::ControllerStarted);
                 progress(Step::Confirming);

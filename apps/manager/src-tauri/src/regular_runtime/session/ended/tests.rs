@@ -240,6 +240,22 @@ fn losing_the_controller_needs_recovery_only_while_brave_is_open() {
 }
 
 #[test]
+fn a_scaled_screen_explains_a_failed_start_without_refusing_the_runtime() {
+    for (mixed_scaling, failure) in [
+        (true, "native.activationScaling"),
+        (false, "native.activationRecovery"),
+    ] {
+        let mut chain = Chain::start(false);
+        chain.runtime.session.as_mut().unwrap().mixed_scaling = mixed_scaling;
+        fs::write(chain.directory.join("lose-controller"), b"").unwrap();
+        chain.controller_gone();
+        let status = chain.runtime.status();
+        assert_eq!((status.phase, status.failure), ("recovery", Some(failure)));
+        assert_eq!(chain.runtime.rejected_update.is_none(), mixed_scaling);
+    }
+}
+
+#[test]
 fn a_session_ended_by_a_shutdown_is_over_at_the_next_start() {
     let mut chain = Chain::new();
     let mut reopened = RegularRuntime::new(chain.root.path().to_owned());

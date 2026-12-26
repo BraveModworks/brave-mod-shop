@@ -4,7 +4,7 @@ import { countFields } from './fields';
 import { getLocale, tr, type Message } from './i18n.svelte';
 import {
   activeMembers, canApply, claim, current, decisionKey, eligible, exactBundles, includesMod,
-  loadPolicy, planChange, recordStep, recoveryCopy, rememberMods, rememberedMods, resumable, review, sameSet, savePolicy,
+  loadPolicy, outdated, planChange, recordStep, recoveryCopy, rememberMods, rememberedMods, resumable, review, sameSet, savePolicy,
   type ChangeSet, type Conflict, type Operation, type Progress, type Selection, type Step
 } from './braveChanges';
 import type { Startup } from './api';
@@ -405,6 +405,7 @@ class App {
         // Most polls change nothing. Replacing the status would redraw every view that reads it.
         if (JSON.stringify(status) !== JSON.stringify(this.regular)) this.regular = status;
         if (!this.regularChanging && this.#confirming) this.#finishRestart(status);
+        if (outdated(this.progress, status)) this.progress = null;
         if (status.runtimeLookup !== 'complete' || status.installedBuild !== this.#runtimeCheckedBuild) {
           this.#runtimeCheckedBuild = null;
         }
