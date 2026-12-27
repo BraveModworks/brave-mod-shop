@@ -24,7 +24,7 @@ use crate::{with_prefs, Prefs, Res};
 /// Each prompt window is labelled `prompt-<id>`; capabilities/prompt.json
 /// grants `prompt-*` windows the two prompt commands and nothing else.
 const PREFIX: &str = "prompt-";
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 /// A prompt that hasn't drawn by then is closed and counts as cancelled, so a
 /// broken page can't leave the manager disabled behind an invisible window.
 const DRAW_LIMIT: Duration = Duration::from_secs(15);
@@ -193,6 +193,10 @@ pub(crate) async fn confirm(app: &AppHandle, prompt: &Prompt) -> Res<bool> {
     let main = app
         .get_webview_window(MAIN)
         .ok_or("The manager window isn’t available.")?;
+    // The question can come after the window was closed to the notification area.
+    if !main.is_visible().unwrap_or(true) {
+        crate::reveal(app);
+    }
     let (answer, answered) = mpsc::channel();
     let id = app.state::<Prompts>().begin(answer)?;
     let window = match open(app, &main, prompt, id) {
@@ -298,6 +302,11 @@ fn cover(
         let _ = prompt.set_position(position);
         let _ = prompt.set_size(size);
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn is_open(app: &AppHandle) -> bool {
+    app.state::<Prompts>().current().is_some()
 }
 
 /// Keeps an open prompt over the manager when the manager moves or resizes.

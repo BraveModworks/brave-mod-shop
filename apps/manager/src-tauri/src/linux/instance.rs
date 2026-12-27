@@ -7,7 +7,7 @@ use std::{
     sync::Mutex,
     thread,
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// Held for the life of the process, or until an update hands over.
 static OWNER: Mutex<Option<fs::File>> = Mutex::new(None);
@@ -60,11 +60,7 @@ fn claim_in(folder: &Path, identifier: &str) -> Option<(Option<fs::File>, Option
 pub(crate) fn listen(app: AppHandle, listener: UnixListener) {
     thread::spawn(move || {
         while listener.accept().is_ok() {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            crate::reveal(&app);
         }
     });
 }

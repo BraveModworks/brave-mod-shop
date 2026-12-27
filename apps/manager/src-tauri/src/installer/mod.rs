@@ -477,6 +477,9 @@ async fn installer_uninstall(
         Vec::new()
     };
     tauri::async_runtime::spawn_blocking(move || {
+        // A closed window doesn't mean the manager has quit. Say so, and leave
+        // quitting it to the person.
+        running::prepare_update(&dir.join(&product.exe), false, false)?;
         let req = ops::UninstallRequest {
             product: &product,
             dir: &dir,

@@ -1,4 +1,4 @@
-use super::super::{occupancy, wait_after_end, Occupancy, POLL, RETRIES};
+use super::super::{occupancy, request_close, wait_after_end, Occupancy, POLL, RETRIES};
 use super::*;
 use std::{
     os::windows::process::CommandExt,
@@ -33,6 +33,16 @@ fn background_child_fixture() {
     thread::sleep(Duration::from_secs(60));
 }
 
+#[test]
+#[ignore = "child process fixture only"]
+fn notification_area_child_fixture() {
+    signal::listen(&signal::quit_name(std::process::id()), || {
+        std::process::exit(0)
+    })
+    .unwrap();
+    thread::sleep(Duration::from_secs(60));
+}
+
 struct Fixture(Child);
 
 impl Drop for Fixture {
@@ -42,13 +52,13 @@ impl Drop for Fixture {
     }
 }
 
-fn launch(path: &Path) -> Fixture {
+fn launch(path: &Path, fixture: &str) -> Fixture {
     Fixture(
         Command::new(path)
             .args([
                 "--ignored",
                 "--exact",
-                "installer::running::process::tests::background_child_fixture",
+                &format!("installer::running::process::tests::{fixture}"),
             ])
             .creation_flags(0x0800_0000)
             .spawn()
@@ -67,8 +77,8 @@ fn closes_only_the_exact_headless_executable() {
         fs::copy(std::env::current_exe().unwrap(), path).unwrap();
     }
     {
-        let mut target = launch(&installed);
-        let mut unrelated = launch(&other);
+        let mut target = launch(&installed, "background_child_fixture");
+        let mut unrelated = launch(&other, "background_child_fixture");
         assert!(has_matching(&installed).unwrap());
         assert_eq!(occupancy(&installed).unwrap(), Occupancy::Background);
         // The production runtime-worker gate is tested separately; this
@@ -81,10 +91,37 @@ fn closes_only_the_exact_headless_executable() {
         assert!(target.0.try_wait().unwrap().is_some());
         assert!(unrelated.0.try_wait().unwrap().is_none());
     }
-    // Both child handles have been reaped. Windows may briefly retain an
-    // image or antivirus handle after the process has become signaled.
+    remove_fixtures(&dir);
+}
+
+#[test]
+fn a_manager_without_a_window_quits_normally_when_asked() {
+    let dir = crate::tests::scratch("notification-area-installer");
+    let installed = dir.join("fixture-manager.exe");
+    fs::copy(std::env::current_exe().unwrap(), &installed).unwrap();
+    {
+        let mut manager = launch(&installed, "notification_area_child_fixture");
+        for _ in 0..RETRIES {
+            if can_quit(&installed).unwrap() {
+                break;
+            }
+            thread::sleep(POLL);
+        }
+        // Setup offers to close it, as it does for one with its window open.
+        assert_eq!(occupancy(&installed).unwrap(), Occupancy::Window);
+        request_close(&installed).unwrap();
+        assert!(wait_after_end(|| occupancy(&installed), || thread::sleep(POLL), RETRIES).is_ok());
+        assert_eq!(manager.0.wait().unwrap().code(), Some(0));
+        assert!(!request_quit(&installed).unwrap());
+    }
+    remove_fixtures(&dir);
+}
+
+/// The child handles have been reaped. Windows may briefly retain an image or
+/// antivirus handle after the process has become signaled.
+fn remove_fixtures(dir: &Path) {
     for _ in 0..RETRIES {
-        match fs::remove_dir_all(&dir) {
+        match fs::remove_dir_all(dir) {
             Ok(()) => return,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return,
             Err(error) if ops::is_sharing_violation(&error) => thread::sleep(POLL),

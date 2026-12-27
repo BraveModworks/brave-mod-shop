@@ -4,6 +4,7 @@
 
 ### Features
 
+- Close the window and keep your mods on. On Windows the manager stays in the notification area next to the clock. Click its icon to open the window again, or right-click it and choose **Quit** to end the manager and turn mods off.
 - Find mod updates automatically. The manager checks when it opens, every six hours, or daily and after a Brave update. Choose in **Settings › Updates** or during setup, or turn automatic checks off. Updates never install on their own.
 - See available mod updates in the sidebar count, in **Installed** and on the mod's own page. **Updates** shows when the last check ran.
 - Save your mod list to a file and install the same mods on another PC from **Settings › Storage and backups**. The list holds names, IDs and versions. Mod settings aren't included.
@@ -18,6 +19,7 @@
 - Find **Local crash logging** from the command palette.
 - Keep long labels and folder paths inside their rows in narrow windows.
 - Remove backup and rollback controls that had no effect in the desktop app.
+- Uninstalling says when the manager is still running. It used to say Windows had locked a file.
 
 ### Privacy
 

@@ -83,7 +83,15 @@ async function attach(what, ready) {
 
 const shows = (pattern) => async (page) => pattern.test(await page.text());
 const stop = () => { try { execFileSync('taskkill', ['/F', '/T', '/IM', EXE], { stdio: 'ignore' }); } catch { /* not running */ } };
-const running = () => execFileSync('tasklist', ['/FI', `IMAGENAME eq ${EXE}`, '/NH'], { encoding: 'utf8' }).includes(EXE);
+const processes = () => [...execFileSync('tasklist', ['/FI', `IMAGENAME eq ${EXE}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' })
+  .matchAll(/^"[^"]+","(\d+)"/gm)].map(([, id]) => id);
+const running = () => processes().length > 0;
+const powershell = (script) => execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).trim();
+/** Asks a manager to quit, as setup does. Older ones don't listen: they quit with their window. */
+const quit = (id) => powershell(`$quit = $null
+  $listening = [Threading.EventWaitHandle]::TryOpenExisting('Local\\BraveModworks.manager.${id}.quit', [ref] $quit)
+  if ($listening) { [void] $quit.Set() }
+  $listening`) === 'True';
 const setupDone = (page) => page.run("localStorage.getItem('bmw.setup')");
 const registry = (name) => execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BraveModworks', '/v', name], { encoding: 'utf8' })
   .match(/REG_\w+\s+(.*)/)[1].trim();
@@ -114,17 +122,18 @@ try {
   const before = await old.invoke('get_preferences');
   assert.ok(await setupDone(old));
   await old.shot('old-3-manager');
-  // Close the window as an update does. Killing it would also kill its web
-  // engine, which saves the finished setup a moment later.
+  // Close it as an update does. Killing it would also kill its web engine,
+  // which saves the finished setup a moment later.
   old.close();
-  execFileSync('taskkill', ['/IM', EXE], { stdio: 'ignore' });
+  if (!processes().map(quit).includes(true)) execFileSync('taskkill', ['/IM', EXE], { stdio: 'ignore' });
   await until('the old manager to exit', async () => !running() && !(await fetch(`http://127.0.0.1:${PORT}/json/list`).catch(() => null)));
 
   const page = await install(newSetup, 'Update', 'new');
   assert.equal((await page.invoke('check_manager_update')).current, version);
   assert.equal(registry('DisplayVersion'), version);
   const digest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
-  assert.equal(digest(join(registry('InstallLocation').replace(/^"|"$/g, ''), EXE)), digest(newSetup));
+  const installed = join(registry('InstallLocation').replace(/^"|"$/g, ''), EXE);
+  assert.equal(digest(installed), digest(newSetup));
 
   assert.ok(await setupDone(page), 'The new manager asks for first-run setup again.');
   await until('the new manager', async () => (await page.run('document.querySelectorAll("nav button").length')) > 2);
@@ -139,8 +148,30 @@ try {
     await sleep(700);
     await page.shot(`new-3-page-${index + 1}`);
   }
+
+  // Closing the window leaves the manager, and so the mods, running. Starting
+  // it again brings back that window. Twice, because the second close has to
+  // work on a window that another process asked for.
+  const manager = processes();
+  assert.equal(manager.length, 1);
+  const visible = () => powershell(`(Get-Process -Id ${manager[0]}).MainWindowHandle -ne 0`) === 'True';
+  await until('the manager window', async () => visible());
+  for (let round = 1; round <= 2; round++) {
+    await page.run(`document.querySelector('header button[aria-label="Close"]').click()`);
+    await until(`window to hide, round ${round}`, async () => !visible());
+    await sleep(1500);
+    assert.deepEqual(processes(), manager, 'Closing the window ended the manager.');
+    assert.equal((await page.invoke('regular_status')).available, true);
+    spawn(installed, { detached: true, stdio: 'ignore' }).unref();
+    await until(`window to come back, round ${round}`, async () => visible() && processes().length === 1);
+  }
+  await page.run(`document.querySelector('header button[aria-label="Close"]').click()`);
+  await until('window to hide before quitting', async () => !visible());
   page.close();
-  console.log(`Upgraded ${previous} to ${version}, kept the preferences and opened every page.`);
+  current = null;
+  assert.ok(quit(manager[0]), 'The hidden manager does not listen to setup.');
+  await until('the hidden manager to quit', async () => !running(), 30);
+  console.log(`Upgraded ${previous} to ${version}, kept the preferences, opened every page and stayed on with the window closed.`);
 } catch (error) {
   await current?.shot('failure').catch(() => {});
   console.error(await current?.text().catch(() => 'The window is gone.'));

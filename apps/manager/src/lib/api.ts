@@ -105,6 +105,8 @@ export const api = {
     invoke<RegularStatus>('recover_regular_preview', { expected, onProgress: progressChannel(report) }),
   startup: () => invoke<Startup>('get_startup'),
   setStartup: (enabled: boolean, openBrave: boolean) => invoke<Startup>('set_startup', { enabled, openBrave }),
+  /** The notification-area menu, which Windows draws outside the page. */
+  setTrayLabels: (open: string, quit: string) => invoke<void>('set_tray_labels', { open, quit }),
   launchStartupBrave: () => invoke<boolean>('launch_startup_brave'),
   setSafeMode: (on: boolean) => invoke<Status>('set_safe_mode', { on }),
   settings: (id: string, sha256: string) => invoke<ConfiguredSettings>('preview_settings', { id, sha256 }),

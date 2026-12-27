@@ -36,6 +36,8 @@ bms-compatibility = { path = "../../../crates/compatibility" }
 semver = "=1.0.28"
 
 [target.'cfg(windows)'.dependencies]
+# Closing the window keeps the manager, and so the mods, running.
+tauri = { version = "=2.12.7", features = ["tray-icon"] }
 ring = { version = "=0.17.14", optional = true }
 tempfile = "=3.27.0"
 semver = { version = "=1.0.28", optional = true }

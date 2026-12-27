@@ -24,7 +24,13 @@ Use a fresh Windows x64 VM snapshot and a standard user with no existing manager
    while consent closes only that exact process and resumes installation.
    In the SDK native preview, run setup with an active session. Confirm setup
    asks to stop the session and leaves the manager open. Stop it through the
-   manager, close the manager, then retry and confirm the update completes.
+   manager, then retry, let setup close the manager and confirm the update
+   completes.
+   Close the manager window with a session active. Confirm the manager's icon
+   stays in the notification area, the mods stay on in Brave, and both the icon
+   and the Start menu shortcut bring the window back. Close the window again
+   and confirm setup can close the manager from there. Confirm **Quit** in the
+   icon's menu ends the manager and turns the mods off.
    Hold a temporary exclusive lock after the manager window closes:
    setup should wait for release and resume without prompting again, or report
    the persistent lock after the bounded wait. Confirm other installed editions

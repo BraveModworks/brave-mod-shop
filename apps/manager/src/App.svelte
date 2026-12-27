@@ -8,7 +8,7 @@
   import Sidebar from '$lib/components/Sidebar.svelte';
   import Lazy, { once } from '$lib/components/Lazy.svelte';
   import MarketplaceDiscover from '$lib/views/MarketplaceDiscover.svelte';
-  import { inTauri } from '$lib/api';
+  import { api, inTauri } from '$lib/api';
   import { Button } from '$lib/components/ui/button';
   import { desktopUpdate } from '$lib/desktopUpdate.svelte';
   import { modUpdates } from '$lib/modUpdates.svelte';
@@ -77,6 +77,9 @@
   });
   $effect(() => applyAppearance(app.prefs, systemLight, systemReduce));
   $effect(() => { if (desktop) rememberAppearance(app.prefs); });
+  // Mods end with the manager, so the menu says what Quit does while they are on.
+  const quitLabel = $derived(tr(app.regularBusy ? 'tray.quitWithMods' : 'tray.quit'));
+  $effect(() => { if (desktop) void api.setTrayLabels(tr('tray.open'), quitLabel).catch(() => {}); });
   let shown = app.route;
   $effect(() => {
     // Setting it on the first draw as well would force one more full layout.
