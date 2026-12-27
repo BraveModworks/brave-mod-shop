@@ -44,7 +44,7 @@ them without guessing:
   All the evidence for a field must agree.
 
 A missing, ambiguous or conflicting binding stops the build. For Brave 1.101.68
-the generator verifies all 90 functions, 29 class tables and 27 fields.
+the generator verifies all 91 functions, 29 class tables and 28 fields.
 
 ### How mods are applied
 
@@ -64,8 +64,9 @@ replaces before it changes anything.
 - Brave from Flatpak or Snap runs in its own sandbox, so the manager can't apply
   mods to it.
 - Closing Brave for a restart doesn't show a page's prompt about unsaved work.
-- Tested on X11 at 100%, 125% and 200% display scale. Wayland, system title bars
-  and moving a stack between windows are not tested yet.
+- Tested on X11 (Openbox) and Wayland (Sway) at 100%, 125% and 200% display
+  scale, and on X11 with Brave's GTK theme and with the system title bar. GNOME
+  and KDE Plasma are not tested yet.
 
 `tools/qualify-linux.mjs` in the native repository runs the live checks against
 real Brave with disposable profiles. `bms-probe` only reports a build. It always
