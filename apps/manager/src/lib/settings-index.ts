@@ -124,12 +124,12 @@ export const ROWS: SearchRow[] = [
   ['version', 'about', 'App version', 'about license']
 ];
 
-export function searchRows(q: string, desktop = false, nativePreview = false) {
+export function searchRows(q: string, desktop = false, nativePreview = false, linux = false) {
   const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const t = normalize(q.trim());
   if (!t) return [];
   const startup: SearchRow[] = [['startup', 'brave', 'Startup', 'windows sign-in login autostart']];
-  if (nativePreview) startup.push(['open-brave', 'brave', 'Open Brave', 'startup launch sign-in windows']);
+  if (nativePreview && !linux) startup.push(['open-brave', 'brave', 'Open Brave', 'startup launch sign-in windows']);
   const rows = desktop ? [marketplaceUpdates, ...startup, ...ROWS.filter(([id]) => !sampleOnly.has(id))] : ROWS;
   return rows.filter(([id]) => id !== 'crash-logging' || nativePreview)
     .map((row): typeof row => rowTitles[row[0]] ? [row[0], row[1], tr(rowTitles[row[0]]), row[3]] : row)

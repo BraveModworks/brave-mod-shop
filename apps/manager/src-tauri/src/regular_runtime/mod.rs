@@ -10,7 +10,7 @@ pub(super) struct Package {
 pub(super) mod commands;
 pub(super) mod plan;
 
-#[cfg_attr(not(all(windows, feature = "regular-profile-dev")), allow(dead_code))]
+#[cfg_attr(not(native_runtime), allow(dead_code))]
 pub(crate) struct Activation {
     generation: u64,
     package: Package,
@@ -23,15 +23,15 @@ pub(crate) struct Activation {
 #[serde(rename_all = "lowercase")]
 pub(super) enum Step {
     Checking,
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(native_runtime)]
     Restoring,
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(native_runtime)]
     Closing,
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(native_runtime)]
     Preparing,
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(native_runtime)]
     Launching,
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(native_runtime)]
     Confirming,
 }
 
@@ -41,18 +41,13 @@ pub(super) const PLATFORM: &str = if cfg!(target_os = "linux") {
     "windows-x64"
 };
 
-/// Brave's Linux builds have no reviewed adapter: Brave publishes no class
-/// layouts or vtables for them (see docs/compatibility.md).
-#[cfg(not(all(windows, feature = "regular-profile-dev")))]
-const UNAVAILABLE: &str = if cfg!(target_os = "linux") {
-    "native.platformUnavailable"
-} else {
-    "native.runtimeUnavailable"
-};
+/// This manager was built without a runtime that can apply mods.
+#[cfg(not(native_runtime))]
+const UNAVAILABLE: &str = "native.runtimeUnavailable";
 
 type Progress<'a> = &'a dyn Fn(Step);
 
-#[cfg(not(all(windows, feature = "regular-profile-dev")))]
+#[cfg(not(native_runtime))]
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -94,27 +89,34 @@ impl RegularStatus {
     }
 }
 
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 mod assets;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
+#[cfg_attr(target_os = "linux", path = "linux/browser.rs")]
+mod browser;
+#[cfg(native_runtime)]
 mod compatibility;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 pub(crate) mod diagnostic;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
+#[cfg_attr(target_os = "linux", path = "linux/install.rs")]
 mod install;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
+#[cfg_attr(target_os = "linux", path = "linux/measure.rs")]
 mod measure;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
+mod recovery;
+#[cfg(native_runtime)]
 mod restart;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 mod session;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 pub(super) mod update;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 pub(super) use session::RegularRuntime;
 
 /// Free the space of old sessions. Failing only leaves them for next time.
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 pub(super) fn prune_sessions(app: &tauri::AppHandle) {
     use tauri::Manager;
     let store = app.state::<super::Store>();
@@ -125,13 +127,13 @@ pub(super) fn prune_sessions(app: &tauri::AppHandle) {
         Ok(runtime) => runtime.root().to_owned(),
         Err(_) => return,
     };
-    let _ = session::recovery::prune_sessions(&root);
+    let _ = recovery::prune_sessions(&root);
 }
 
-#[cfg(not(all(windows, feature = "regular-profile-dev")))]
+#[cfg(not(native_runtime))]
 pub(super) struct RegularRuntime;
 
-#[cfg(not(all(windows, feature = "regular-profile-dev")))]
+#[cfg(not(native_runtime))]
 impl RegularRuntime {
     pub fn new(_root: PathBuf) -> Self {
         Self

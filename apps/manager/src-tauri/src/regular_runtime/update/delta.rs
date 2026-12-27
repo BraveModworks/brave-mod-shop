@@ -20,18 +20,15 @@ fn number(input: &mut &[u8]) -> Option<usize> {
 
 pub(super) fn reconstruct(
     input: &[u8],
-    expected: &[VerifiedAsset; 3],
+    expected: &[VerifiedAsset; assets::COUNT],
     mut load: impl FnMut(&[u8; 32]) -> Option<Cow<'static, [u8]>>,
-) -> Option<[Cow<'static, [u8]>; 3]> {
+) -> Option<[Cow<'static, [u8]>; assets::COUNT]> {
     if input.len() > MAX_BYTES {
         return None;
     }
     let mut input = input.strip_prefix(MAGIC)?;
-    let [mut controller, mut launcher, mut adapter] = [Vec::new(), Vec::new(), Vec::new()];
-    for (asset, output) in expected
-        .iter()
-        .zip([&mut controller, &mut launcher, &mut adapter])
-    {
+    let mut outputs = [(); assets::COUNT].map(|()| Vec::new());
+    for (asset, output) in expected.iter().zip(&mut outputs) {
         let digest: &[u8; 32] = take(&mut input, 32)?.try_into().ok()?;
         let length = number(&mut input)?;
         let count = number(&mut input)?;
@@ -60,16 +57,14 @@ pub(super) fn reconstruct(
                 .copy_from_slice(take(&mut input, length)?);
             previous_end = end;
         }
-        if !output.starts_with(b"MZ") || !asset.matches(output) {
+        if !output.starts_with(assets::IMAGE) || !asset.matches(output) {
             return None;
         }
     }
-    input
-        .is_empty()
-        .then(|| [controller, launcher, adapter].map(Cow::Owned))
+    input.is_empty().then(|| outputs.map(Cow::Owned))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

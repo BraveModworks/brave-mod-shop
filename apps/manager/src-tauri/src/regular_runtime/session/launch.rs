@@ -1,10 +1,11 @@
 //! Stage independently reviewed assets in a dedicated session directory.
 //! Arm recovery only immediately before launching the approved controller.
 use super::{
-    super::plan::{ApprovedSet, Member},
-    assets,
-    recovery::{checked_root, remove_acknowledged_pending},
-    Package, Session,
+    super::{
+        plan::{ApprovedSet, Member},
+        recovery::{checked_root, remove_acknowledged_pending},
+    },
+    assets, Package, Session,
 };
 use std::{
     fs,
@@ -14,7 +15,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -23,6 +24,9 @@ use std::{
 };
 
 const NO_WINDOW: u32 = 0x0800_0000;
+
+pub(super) type Controller = Child;
+pub(super) type Control = ChildStdin;
 
 pub(super) struct Palette {
     _pin: fs::File,

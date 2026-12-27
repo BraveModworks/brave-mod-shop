@@ -78,6 +78,17 @@ impl Features {
         Ok(v2)
     }
 
+    /// The runtime this manager was built with. Every Linux runtime also
+    /// has stack colors; a Windows one has to be listed above.
+    pub(super) fn embedded() -> Self {
+        let mut features = Self::legacy(Trust::Embedded);
+        if cfg!(target_os = "linux") {
+            features.capabilities.push(THEME.into());
+            features.group_border = Some(true);
+        }
+        features
+    }
+
     pub(super) fn legacy(trust: Trust) -> Self {
         Self {
             capabilities: V1_CAPABILITIES.map(str::to_owned).to_vec(),

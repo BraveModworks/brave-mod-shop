@@ -57,7 +57,7 @@
     <div role="status" aria-atomic="true" class="text-[13px] leading-5 text-text-2">
       <span class="sr-only-x">{pending ? tr(labels[current]) : title}</span>
       {#if pending}
-        {tr(current === 'closing' ? 'restart.closeHint' : 'restart.wait')}
+        {tr(current === 'closing' && !app.linux ? 'restart.closeHint' : 'restart.wait')}
       {:else if !ready}
         {progress.error}
       {/if}

@@ -26,7 +26,7 @@ fn probe_linux(path: &Path) -> ExitCode {
             println!("brave={}", image.brave);
             println!("chromium={}", image.chromium);
             println!("activation=disabled");
-            println!("activation_reason=no-linux-adapter");
+            println!("activation_reason=no-approved-adapter-registry");
             ExitCode::SUCCESS
         }
         Err(error) => {

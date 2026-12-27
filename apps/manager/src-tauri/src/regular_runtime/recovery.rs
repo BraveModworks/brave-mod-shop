@@ -1,11 +1,19 @@
 use std::{
     fs,
     io::{self, Read},
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
-const REPARSE: u32 = 0x400;
+/// A link or, on Windows, any other reparse point.
+pub(super) fn redirected(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
 
 /// The session directory named by the recovery marker.
 pub(super) fn pending_session(root: &Path) -> Option<PathBuf> {
@@ -30,7 +38,7 @@ const KEPT_SESSIONS: usize = 3;
 
 /// Remove old sessions, each of which holds its own copy of the runtime.
 /// The recovery marker's session and the newest few always stay.
-pub(in crate::regular_runtime) fn prune_sessions(root: &Path) -> io::Result<()> {
+pub(super) fn prune_sessions(root: &Path) -> io::Result<()> {
     check_ancestors(root)?;
     let marker = root.join("pending");
     let pending = pending_session(root);
@@ -69,13 +77,16 @@ pub(in crate::regular_runtime) fn prune_sessions(root: &Path) -> io::Result<()> 
     Ok(())
 }
 
+/// Written into the session directory once stock behavior is confirmed.
+pub(super) const COMPLETE: &str = "runtime-complete";
+pub(super) const RESTORED: &str = "authenticated-stock-restoration-v1";
+
 // A successful authenticated Stop remains observable even if the
 // manager closed before it could reap the controller.
 pub(super) fn completed_previous(root: &Path) -> bool {
     pending_session(root).is_some_and(|session| {
         check_ancestors(&session).is_ok()
-            && bounded_text(&session.join("runtime-complete"), 128)
-                .is_ok_and(|text| text == "authenticated-stock-restoration-v1")
+            && bounded_text(&session.join(COMPLETE), 128).is_ok_and(|text| text == RESTORED)
     })
 }
 
@@ -90,9 +101,9 @@ pub(super) fn remove_acknowledged_pending(path: &Path) -> io::Result<()> {
     }
 }
 
-pub(in crate::regular_runtime) fn bounded_text(path: &Path, max: u64) -> io::Result<String> {
+pub(super) fn bounded_text(path: &Path, max: u64) -> io::Result<String> {
     let meta = fs::symlink_metadata(path)?;
-    if !meta.is_file() || meta.file_attributes() & REPARSE != 0 || meta.len() > max {
+    if !meta.is_file() || redirected(&meta) || meta.len() > max {
         return Err(io::Error::other("invalid runtime state marker"));
     }
     let mut text = String::new();
@@ -105,7 +116,7 @@ pub(in crate::regular_runtime) fn bounded_text(path: &Path, max: u64) -> io::Res
     Ok(text)
 }
 
-pub(in crate::regular_runtime) fn checked_root(path: &Path) -> io::Result<()> {
+pub(super) fn checked_root(path: &Path) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(io::Error::other("relative runtime directory"));
     }
@@ -121,10 +132,10 @@ pub(in crate::regular_runtime) fn checked_root(path: &Path) -> io::Result<()> {
     check_ancestors(path)
 }
 
-pub(in crate::regular_runtime) fn check_ancestors(path: &Path) -> io::Result<()> {
+pub(super) fn check_ancestors(path: &Path) -> io::Result<()> {
     for part in path.ancestors().filter(|part| !part.as_os_str().is_empty()) {
         let meta = fs::symlink_metadata(part)?;
-        if !meta.is_dir() || meta.file_attributes() & REPARSE != 0 {
+        if !meta.is_dir() || redirected(&meta) {
             return Err(io::Error::other("redirected runtime directory"));
         }
     }
@@ -134,7 +145,6 @@ pub(in crate::regular_runtime) fn check_ancestors(path: &Path) -> io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::windows::fs::OpenOptionsExt;
 
     fn names(root: &Path) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(root)
@@ -166,11 +176,12 @@ mod tests {
         fs::write(root.join("measured-build.json"), b"{}").unwrap();
         fs::write(root.join("session-1-1"), b"not a folder").unwrap();
         fs::write(root.join("pending"), "session-9-1").unwrap();
-        let in_use = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(1)
-            .open(root.join("session-8-2").join("host").join("adapter.dll"))
-            .unwrap();
+        // Windows keeps a file that a program still uses.
+        #[cfg(windows)]
+        let in_use =
+            std::os::windows::fs::OpenOptionsExt::share_mode(fs::OpenOptions::new().read(true), 1)
+                .open(root.join("session-8-2").join("host").join("adapter.dll"))
+                .unwrap();
 
         prune_sessions(root).unwrap();
         let mut expected = vec![
@@ -184,10 +195,13 @@ mod tests {
             "session-notes",
             "updates",
         ];
-        let mut left = names(root);
         // Wine may rename a folder with open files. Windows never does.
-        left.retain(|name| !name.ends_with("session-8-2"));
+        let left: Vec<_> = names(root)
+            .into_iter()
+            .filter(|name| cfg!(not(windows)) || !name.ends_with("session-8-2"))
+            .collect();
         assert_eq!(left, expected);
+        #[cfg(windows)]
         drop(in_use);
 
         // A marker that can't be read may name any of them.

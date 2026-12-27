@@ -36,7 +36,7 @@ export type RegularStatus = {
   members?: Selection[];
   cancelled?: boolean;
   available: boolean; phase: 'off' | 'starting' | 'running' | 'stopping' | 'recovery'; id: string | null;
-  compatibility: 'unavailable' | 'checking' | 'missing' | 'updating' | 'unsupported' | 'compatible';
+  compatibility: 'unavailable' | 'checking' | 'missing' | 'sandboxed' | 'updating' | 'unsupported' | 'compatible';
   runtimeLookup?: 'disabled' | 'waiting' | 'checking' | 'complete' | 'failed';
   installedBuild?: string | null;
   sessionBuild?: string | null;
@@ -47,7 +47,7 @@ export type RegularStatus = {
   runtimeRevision?: number | null;
   runtimeUpdateReady?: boolean;
   crashLogging?: boolean;
-  failure?: 'native.activationRecovery' | 'native.activationScaling' | 'native.activationClosed' | 'native.browserCrashed' | null;
+  failure?: 'native.startFailed' | 'native.activationRecovery' | 'native.activationScaling' | 'native.activationClosed' | 'native.browserCrashed' | null;
   /** Absent on older managers, which could only promise a restart. */
   browserRunning?: boolean;
   recoveryRestart?: boolean;
@@ -142,7 +142,7 @@ export function isStoreProblem(reason: unknown): reason is { message: string; re
     'requiresMigration' in reason && typeof reason.requiresMigration === 'boolean';
 }
 
-const nativeErrors = ['native.runtimeUnavailable', 'native.platformUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
+const nativeErrors = ['native.runtimeUnavailable', 'native.busy', 'native.recovery', 'native.selectionChanged',
   'native.startFailed', 'native.closeBrave', 'native.scalingUnsupported', 'native.unsupportedBuild', 'native.stopTimeout',
   'native.restartIncomplete', 'native.reopenFailed', 'native.missingCapabilities', 'native.runtimeVerificationFailed',
   'native.crashLoggingFailed', 'startup.unavailable', 'startup.failed', 'startup.alreadyRunning',

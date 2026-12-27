@@ -119,8 +119,6 @@
             </ul>
             {#if desktop && app.regular.available}
               <p class="flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2.5 text-[12.5px] text-text-2">{tr('setup.betaNotice')}</p>
-            {:else if desktop && app.linux}
-              <p class="flex items-start gap-2 rounded-md bg-warn-soft px-3 py-2.5 text-[12.5px] text-text-2"><TriangleAlert class="mt-0.5 size-4 shrink-0 text-warn" aria-hidden="true" />{app.runtimeUnavailableText}</p>
             {:else}
               <p class="flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2.5 text-[12.5px] text-text-2">{tr('setup.previewNotice')} <Pending issue="service" kind="off" /></p>
             {/if}
@@ -258,7 +256,7 @@
                 </div>
               {/each}
             </dl>
-            <p class="flex items-start gap-2.5 rounded-lg border border-line bg-sunken p-3.5 text-[12.5px] leading-5 text-text-2"><Package class="mt-0.5 size-4 shrink-0 text-accent-text" aria-hidden="true" />{app.linux ? app.runtimeUnavailableText : tr('setup.noPreinstalled')}</p>
+            <p class="flex items-start gap-2.5 rounded-lg border border-line bg-sunken p-3.5 text-[12.5px] leading-5 text-text-2"><Package class="mt-0.5 size-4 shrink-0 text-accent-text" aria-hidden="true" />{tr('setup.noPreinstalled')}</p>
           {/if}
         </div>
       </div>

@@ -171,7 +171,7 @@
             {/each}
           </div>
           <p class="mt-2 text-[12px] text-text-3">{tr('mod.testedClaim', { builds: m.testedBuilds.length ? m.testedBuilds.join(', ') : tr('mod.noneListed') })}</p>
-          <ul class="mt-2 flex flex-col gap-0.5 text-[12.5px]"><li class="flex justify-between"><span>Windows 11</span><span class="text-ok">{tr('mod.supported')}</span></li><li class="flex justify-between"><span>Windows 10</span><span class="text-ok">{tr('mod.supported')}</span></li><li class="flex justify-between"><span>macOS, Linux</span><span class="text-text-3">{tr('mod.unsupported')}</span></li></ul>
+          <ul class="mt-2 flex flex-col gap-0.5 text-[12.5px]"><li class="flex justify-between"><span>Windows 11</span><span class="text-ok">{tr('mod.supported')}</span></li><li class="flex justify-between"><span>Windows 10</span><span class="text-ok">{tr('mod.supported')}</span></li><li class="flex justify-between"><span>Linux</span><span class="text-ok">{tr('mod.supported')}</span></li><li class="flex justify-between"><span>macOS</span><span class="text-text-3">{tr('mod.unsupported')}</span></li></ul>
         </section>
 
         <section class="rounded-lg border border-line bg-raised p-3.5">

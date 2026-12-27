@@ -8,7 +8,7 @@
 use super::{
     assets::Pins,
     install::{self, Installation, InstalledBuild},
-    session::recovery::{bounded_text, checked_root},
+    recovery::{bounded_text, checked_root},
 };
 use bms_supervisor::RuntimeTabPreview;
 use serde::{Deserialize, Serialize};

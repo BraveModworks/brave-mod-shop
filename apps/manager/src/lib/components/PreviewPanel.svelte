@@ -98,13 +98,13 @@
         <ul class="list-disc pl-5">{#each missingCapabilities as capability (capability)}<li>{describeCapability(capability)}</li>{/each}</ul>
       </div>
     {:else}
-      <p class="text-[12.5px] text-text-2" role="status">{tr('native.hint')}</p>
+      <p class="text-[12.5px] text-text-2" role="status">{tr(app.linux ? 'native.hintLinux' : 'native.hint')}</p>
     {/if}
     {#if groupBorder === false && (nativeSelected || !missingCapabilities.length) && (role !== 'layout' || b.capabilities.includes('ui.tab-groups'))}
       <p class="text-[12.5px] text-text-2">{tr('native.groupBorderUnavailable')}</p>
     {/if}
   {:else if role}
-    <p class="text-[12.5px] text-text-2">{app.runtimeUnavailableText}</p>
+    <p class="text-[12.5px] text-text-2">{tr('native.runtimeUnavailable')}</p>
   {/if}
 
   <div class="grid gap-3 sm:grid-cols-2">
