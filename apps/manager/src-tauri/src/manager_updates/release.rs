@@ -77,7 +77,7 @@ pub(crate) struct VerifiedAsset {
 }
 
 impl Release {
-    #[cfg(windows)]
+    #[cfg(any(windows, native_runtime))]
     pub(crate) fn optional_asset(&self, name: &str, limit: usize) -> Res<Option<VerifiedAsset>> {
         self.assets
             .iter()
@@ -119,7 +119,7 @@ impl Release {
 }
 
 impl VerifiedAsset {
-    #[cfg(windows)]
+    #[cfg(any(windows, native_runtime))]
     pub(crate) fn matches(&self, bytes: &[u8]) -> bool {
         bytes.len() == self.size && format!("{:x}", Sha256::digest(bytes)) == self.sha256
     }

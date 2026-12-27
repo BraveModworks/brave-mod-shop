@@ -76,27 +76,45 @@ fn regular_assets() {
     use std::{env, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=BMS_REGULAR_RUNTIME_ASSETS");
     println!("cargo:rerun-if-env-changed=BMS_REGULAR_RUNTIME_REVISION");
+    println!("cargo:rustc-check-cfg=cfg(native_runtime)");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("regular_assets.rs");
-    let source = if env::var_os("CARGO_FEATURE_REGULAR_PROFILE_DEV").is_some()
-        && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
-    {
-        env::var_os("BMS_REGULAR_RUNTIME_ASSETS").map(|root| {
+    let target = |name: &str| env::var(name).unwrap_or_default();
+    let files: &[&str] = match (
+        target("CARGO_CFG_TARGET_OS").as_str(),
+        target("CARGO_CFG_TARGET_ARCH").as_str(),
+    ) {
+        ("windows", _) => &[
+            "runtime.json",
+            "bms-regular-host.exe",
+            "Brave Stack Tabs Preview.exe",
+            "native-module.dll",
+        ],
+        ("linux", "x86_64") => &["runtime-linux.json", "brave-modworks-adapter.so"],
+        _ => &[],
+    };
+    let supported = env::var_os("CARGO_FEATURE_REGULAR_PROFILE_DEV").is_some() && !files.is_empty();
+    if supported {
+        // This build can apply mods to Brave, once it has a runtime.
+        println!("cargo:rustc-cfg=native_runtime");
+    }
+    let source = env::var_os("BMS_REGULAR_RUNTIME_ASSETS")
+        .filter(|_| supported)
+        .map(|root| {
             let root = PathBuf::from(root).canonicalize().expect("runtime asset directory");
             let revision = env::var("BMS_REGULAR_RUNTIME_REVISION")
                 .ok()
                 .map(|raw| raw.trim().parse::<u32>().expect("invalid BMS_REGULAR_RUNTIME_REVISION"))
                 .unwrap_or(0);
-            let paths = ["runtime.json", "bms-regular-host.exe", "Brave Stack Tabs Preview.exe", "native-module.dll"]
-                .map(|name| root.join(name));
-            for path in &paths {
+            let include = |name: &&str| {
+                let path = root.join(name);
                 assert!(path.is_file(), "missing first-party runtime asset");
                 println!("cargo:rerun-if-changed={}", path.display());
-            }
-            format!("static EMBEDDED: Option<Embedded> = Some(Embedded {{ revision: {revision}, manifest: include_bytes!({:?}), controller: include_bytes!({:?}), launcher: include_bytes!({:?}), adapter: include_bytes!({:?}) }});",
-                paths[0], paths[1], paths[2], paths[3])
+                format!("include_bytes!({path:?})")
+            };
+            let manifest = include(&files[0]);
+            let files: Vec<_> = files[1..].iter().map(include).collect();
+            format!("static EMBEDDED: Option<Embedded> = Some(Embedded {{ revision: {revision}, manifest: {manifest}, files: [{}] }});", files.join(", "))
         })
-    } else {
-        None
-    }.unwrap_or_else(|| "static EMBEDDED: Option<Embedded> = None;".into());
+        .unwrap_or_else(|| "static EMBEDDED: Option<Embedded> = None;".into());
     fs::write(output, source).expect("generate embedded runtime source");
 }

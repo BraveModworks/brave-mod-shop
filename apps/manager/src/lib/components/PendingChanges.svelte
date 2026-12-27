@@ -6,7 +6,8 @@
   import { Button } from './ui/button';
   const pending = $derived(app.pending!);
   const conflict = $derived(pending.plan?.conflicts[0]);
-  const stopOnly = $derived(!pending.requested.length && app.regular.compatibility !== 'compatible');
+  // Brave on Linux gets its stock layout back while it stays open.
+  const stopOnly = $derived(!pending.requested.length && (app.linux || app.regular.compatibility !== 'compatible'));
   const starts = $derived(startsBrave(app.regular));
   const removed = $derived(pending.active.filter(mod => !includesMod(pending.selected, mod)));
   const paused = $derived(pending.requested.filter(mod => !includesMod(pending.selected, mod)));

@@ -1,8 +1,8 @@
 //! Revision-bound activation, Stop, recovery and operator-approved restart.
 //! Consent prompts, native runtime assets and paths are owned by Rust.
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 use super::diagnostic::Operation;
-#[cfg(not(all(windows, feature = "regular-profile-dev")))]
+#[cfg(not(native_runtime))]
 enum Operation {
     Enable,
     Disable,
@@ -49,12 +49,12 @@ pub(crate) async fn check_runtime_update(
     app: tauri::AppHandle,
     s: State<'_, Store>,
 ) -> Res<RegularStatus> {
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(native_runtime)]
     {
         super::update::refresh(&app).await?;
         snapshot(&s)
     }
-    #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+    #[cfg(not(native_runtime))]
     {
         let _ = (app, s);
         Err(super::UNAVAILABLE.into())
@@ -63,14 +63,14 @@ pub(crate) async fn check_runtime_update(
 
 #[tauri::command]
 pub(crate) async fn set_crash_logging(s: State<'_, Store>, enabled: bool) -> Res<RegularStatus> {
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(native_runtime)]
     {
         let _owner = lock_regular_owner(&s)?;
         let mut runtime = s.regular.lock().map_err(|_| "native.crashLoggingFailed")?;
         runtime.set_crash_logging(enabled)?;
         Ok(runtime.status())
     }
-    #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+    #[cfg(not(native_runtime))]
     {
         let _ = (s, enabled);
         Err(super::UNAVAILABLE.into())
@@ -238,7 +238,7 @@ async fn apply(
         if runtime.generation() != generation {
             return Err("native.selectionChanged".into());
         }
-        #[cfg(all(windows, feature = "regular-profile-dev"))]
+        #[cfg(native_runtime)]
         {
             let package = package_id.as_ref().and_then(|id| {
                 manager
@@ -254,7 +254,7 @@ async fn apply(
                 operation(manager, runtime, &progress)
             })?;
         }
-        #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+        #[cfg(not(native_runtime))]
         {
             let _ = (kind, package_id);
             operation(manager, &mut runtime, &progress)?;
@@ -264,6 +264,9 @@ async fn apply(
     .await
     .map_err(|_| "native.startFailed".to_string())?
 }
+
+/// Brave for Linux closes without its own questions and works at any scaling.
+const LINUX: bool = cfg!(target_os = "linux");
 
 /// Asks before applying the exact SDK package to the regular Brave profile.
 fn consent(id: &str, sha256: &str, selection: &Selection) -> Prompt {
@@ -275,10 +278,11 @@ fn consent(id: &str, sha256: &str, selection: &Selection) -> Prompt {
             (false, true) => "native.degradedStartTitle",
             (false, false) => "native.startTitle",
         },
-        body: if selection.restart {
-            "native.consentBody"
-        } else {
-            "native.startBody"
+        body: match (selection.restart, LINUX) {
+            (true, false) => "native.consentBody",
+            (true, true) => "native.consentBodyLinux",
+            (false, false) => "native.startBody",
+            (false, true) => "native.startBodyLinux",
         },
         confirm: if selection.restart {
             "native.restartConfirm"
@@ -365,7 +369,11 @@ fn recovery(restart: bool) -> Prompt {
     let (title, body, confirm) = if restart {
         (
             "native.recoverTitle",
-            "native.recoverBody",
+            if LINUX {
+                "native.recoverBodyLinux"
+            } else {
+                "native.recoverBody"
+            },
             "native.recover",
         )
     } else {
@@ -476,7 +484,8 @@ pub(crate) async fn disable_regular_preview(
     let Some(id) = status.id.clone() else {
         return Ok(status);
     };
-    let restart_allowed = status.compatibility == "compatible";
+    // The Linux adapter gives an open Brave its exact stock layout back.
+    let restart_allowed = !LINUX && status.compatibility == "compatible";
     let approved = prompt::confirm(
         &app,
         &disable(
@@ -684,7 +693,14 @@ mod tests {
             &fixture(CAPABILITIES.map(str::to_owned).to_vec(), true),
         );
         assert_eq!(prompt.title, "native.degradedConsentTitle");
-        assert_eq!(prompt.body, "native.consentBody");
+        assert_eq!(
+            prompt.body,
+            if LINUX {
+                "native.consentBodyLinux"
+            } else {
+                "native.consentBody"
+            }
+        );
         let prompt = disable("id", false);
         assert_eq!(prompt.title, "native.stopForStock");
         assert_eq!(prompt.confirm, "native.stopForStock");
@@ -697,10 +713,8 @@ mod tests {
             let mut selected = fixture(Vec::new(), degraded);
             selected.restart = false;
             let prompt = consent("id", "00", &selected);
-            assert_eq!(
-                (prompt.body, prompt.confirm),
-                ("native.startBody", "native.startConfirm")
-            );
+            assert!(prompt.body.starts_with("native.startBody"));
+            assert_eq!(prompt.confirm, "native.startConfirm");
             assert_eq!(
                 prompt.title,
                 if degraded {

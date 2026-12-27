@@ -1,4 +1,4 @@
-#[cfg(windows)]
+#[cfg(any(windows, native_runtime))]
 use super::release::VerifiedAsset;
 use super::release::{self, Channel, Release, Update, MAX_INSTALLER, RELEASES};
 use crate::{
@@ -136,7 +136,7 @@ pub(crate) async fn releases() -> Res<Vec<Release>> {
     serde_json::from_slice(&bytes).map_err(|_| "appUpdate.checkFailed".into())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, native_runtime))]
 pub(crate) async fn download_asset(asset: &VerifiedAsset) -> Res<Vec<u8>> {
     let bytes = fetch_asset(&asset.url, asset.size).await?;
     if !asset.matches(&bytes) {

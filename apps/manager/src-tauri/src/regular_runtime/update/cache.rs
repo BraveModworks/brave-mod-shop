@@ -1,7 +1,10 @@
 //! The disk cache saves bandwidth but never authorizes a runtime. Each launch
 //! obtains current digests from GitHub before using cached bytes.
 use super::{
-    super::{assets, session::recovery::checked_root},
+    super::{
+        assets,
+        recovery::{checked_root, redirected},
+    },
     Candidate, VerifiedAsset,
 };
 use crate::Res;
@@ -10,14 +13,12 @@ use std::{
     borrow::Cow,
     fs,
     io::{self, Read, Write},
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 const UNAVAILABLE: &str = "native.runtimeUnavailable";
 const RECEIPT: &str = "verified.json";
 const MAX_RECEIPT: usize = 1024;
-const REPARSE: u32 = 0x400;
 
 pub(super) struct Cache {
     build: PathBuf,
@@ -92,7 +93,8 @@ impl Cache {
 
     pub(super) fn delta_base(&self, digest: &[u8; 32]) -> Option<Cow<'static, [u8]>> {
         let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        let matches = |bytes: &[u8]| bytes.starts_with(b"MZ") && assets::sha256(bytes) == digest;
+        let matches =
+            |bytes: &[u8]| bytes.starts_with(assets::IMAGE) && assets::sha256(bytes) == digest;
         if let Some(bytes) = assets::find_embedded(matches) {
             return Some(Cow::Borrowed(bytes));
         }
@@ -139,7 +141,7 @@ fn write(directory: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 
 fn read_file(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let meta = fs::symlink_metadata(path)?;
-    if !meta.is_file() || meta.file_attributes() & REPARSE != 0 || meta.len() > limit as u64 {
+    if !meta.is_file() || redirected(&meta) || meta.len() > limit as u64 {
         return Err(io::Error::other("invalid runtime cache file"));
     }
     let mut bytes = Vec::new();

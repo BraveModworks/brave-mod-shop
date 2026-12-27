@@ -1,7 +1,12 @@
 //! Background retrieval of the manager's first-party runtime releases.
 //! An update can be staged during a session. Only the normal, consented
 //! restart path can select it for activation.
-use super::{assets, compatibility, install::InstalledBuild, measure::Measured};
+use super::{
+    assets::{self, BINARIES, COUNT, MANIFEST, RELEASE},
+    compatibility,
+    install::InstalledBuild,
+    measure::Measured,
+};
 use crate::{
     lock_regular_owner,
     manager_updates::{
@@ -37,17 +42,10 @@ const INTERVAL: Duration = Duration::from_secs(30 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(2 * 60);
 const LOCAL_INTERVAL: Duration = Duration::from_secs(2);
 const MIN_NETWORK_INTERVAL: Duration = Duration::from_secs(15);
-const MANIFEST: &str = "runtime.json";
-const BINARIES: [&str; 3] = [
-    "runtime-controller.exe",
-    "runtime-launcher.exe",
-    "runtime-adapter.dll",
-];
-
 struct Candidate {
     revision: u32,
     manifest: VerifiedAsset,
-    files: [VerifiedAsset; 3],
+    files: [VerifiedAsset; COUNT],
     compatibility: Option<VerifiedAsset>,
     signature: Option<VerifiedAsset>,
     // Not in the cache receipt: a runtime first cached by a manager that didn't
@@ -58,7 +56,7 @@ struct Candidate {
 }
 
 fn release_for(build: &str, releases: &[Release]) -> Res<Option<Candidate>> {
-    let prefix = format!("runtime-v1-brave-{build}-r");
+    let prefix = format!("{RELEASE}{build}-r");
     let newest = releases
         .iter()
         .filter_map(|release| {
@@ -74,12 +72,14 @@ fn release_for(build: &str, releases: &[Release]) -> Res<Option<Candidate>> {
         return Ok(None);
     };
     let manifest = release.asset(MANIFEST, assets::MAX_MANIFEST)?;
-    let [controller, launcher, adapter] =
-        BINARIES.map(|name| release.asset(name, assets::MAX_RUNTIME_FILE));
+    let files = BINARIES
+        .iter()
+        .map(|name| release.asset(name, assets::MAX_RUNTIME_FILE))
+        .collect::<Res<Vec<_>>>()?;
     Ok(Some(Candidate {
         revision,
         manifest,
-        files: [controller?, launcher?, adapter?],
+        files: files.try_into().map_err(|_| "native.runtimeUnavailable")?,
         compatibility: release.optional_asset(compatibility::SIDECAR, assets::MAX_MANIFEST)?,
         signature: release
             .optional_asset(compatibility::SIGNATURE, compatibility::SIGNATURE_LEN)?,
@@ -202,8 +202,8 @@ async fn download_files(
     cache: &cache::Cache,
     candidate: &Candidate,
     download: impl AsyncFn(&VerifiedAsset) -> Res<Vec<u8>>,
-) -> Res<[Cow<'static, [u8]>; 3]> {
-    let mut files =
+) -> Res<[Cow<'static, [u8]>; COUNT]> {
+    let mut files: [Option<Cow<'static, [u8]>>; COUNT] =
         std::array::from_fn(|index| cache.read_asset(BINARIES[index], &candidate.files[index]));
     let missing_size = files
         .iter()
@@ -228,10 +228,10 @@ async fn download_files(
             *bytes = Some(Cow::Owned(download(asset).await?));
         }
     }
-    let [Some(controller), Some(launcher), Some(adapter)] = files else {
-        return Err("native.runtimeUnavailable".into());
-    };
-    Ok([controller, launcher, adapter])
+    let files: Option<Vec<_>> = files.into_iter().collect();
+    files
+        .and_then(|files| files.try_into().ok())
+        .ok_or_else(|| "native.runtimeUnavailable".into())
 }
 
 pub(super) async fn refresh(app: &AppHandle) -> Res<()> {

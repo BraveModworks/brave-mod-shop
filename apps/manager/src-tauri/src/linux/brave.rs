@@ -34,6 +34,19 @@ pub(crate) fn detect(data: Option<&Path>) -> Vec<BraveInstall> {
     detect_in(Path::new("/"), data)
 }
 
+/// Whether a Flatpak or Snap of the release channel is installed.
+#[cfg(native_runtime)]
+pub(crate) fn sandboxed() -> bool {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")));
+    let [(_, release), ..] = folders(Path::new("/"), data.as_deref());
+    release
+        .iter()
+        .skip(2)
+        .any(|folder| folder.join(PROGRAM).is_file())
+}
+
 fn detect_in(root: &Path, data: Option<&Path>) -> Vec<BraveInstall> {
     folders(root, data)
         .into_iter()

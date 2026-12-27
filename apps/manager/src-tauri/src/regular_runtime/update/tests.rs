@@ -4,14 +4,19 @@ use serde_json::{json, Value};
 const BUILD: &str = "158.1.100.62";
 
 fn release_json(tag: &str) -> Value {
-    let assets = [MANIFEST, BINARIES[0], BINARIES[1], BINARIES[2]].map(|name| json!({
+    let names: Vec<_> = [MANIFEST].into_iter().chain(BINARIES).collect();
+    let assets: Vec<_> = names.into_iter().map(|name| json!({
         "name": name,
         "state": "uploaded",
         "size": 12,
         "digest": format!("sha256:{}", "a".repeat(64)),
         "browser_download_url": format!("https://github.com/BraveModworks/brave-mod-shop/releases/download/{tag}/{name}"),
-    }));
+    })).collect();
     json!({"tag_name": tag, "draft": false, "prerelease": true, "assets": assets})
+}
+
+fn tag(suffix: &str) -> String {
+    format!("{RELEASE}{suffix}")
 }
 
 fn parse(value: Value) -> Release {
@@ -21,11 +26,11 @@ fn parse(value: Value) -> Release {
 #[test]
 fn runtime_selection_matches_exact_build_and_largest_revision() {
     let releases = [
-        parse(release_json("runtime-v1-brave-158.1.100.62-r10")),
-        parse(release_json("runtime-v1-brave-158.1.100.63-r999")),
-        parse(release_json("runtime-v1-brave-158.1.100.62-r2")),
+        parse(release_json(&tag("158.1.100.62-r10"))),
+        parse(release_json(&tag("158.1.100.63-r999"))),
+        parse(release_json(&tag("158.1.100.62-r2"))),
         parse(release_json("runtime-v2-brave-158.1.100.62-r99")),
-        parse(release_json("runtime-v1-brave-158.1.100.62-r099")),
+        parse(release_json(&tag("158.1.100.62-r099"))),
         parse(release_json("v0.2.4-sdk-preview.1")),
     ];
     assert_eq!(release_for(BUILD, &releases).unwrap().unwrap().revision, 10);
@@ -34,7 +39,7 @@ fn runtime_selection_matches_exact_build_and_largest_revision() {
 
 #[test]
 fn draft_duplicate_too_large_or_untrusted_assets_never_form_a_candidate() {
-    let tag = "runtime-v1-brave-158.1.100.62-r1";
+    let tag = &tag("158.1.100.62-r1");
     let mut draft = release_json(tag);
     draft["draft"] = json!(true);
     assert!(release_for(BUILD, &[parse(draft)]).unwrap().is_none());
@@ -53,11 +58,12 @@ fn draft_duplicate_too_large_or_untrusted_assets_never_form_a_candidate() {
     assert!(release_for(BUILD, &[parse(untrusted)]).is_err());
 }
 
+#[cfg(windows)]
 #[test]
 fn cache_reuses_only_verified_bytes_and_refuses_rollback_or_same_version_replacement() {
     let directory = tempfile::tempdir().unwrap();
     let cache = cache::Cache::new(directory.path().join("app"), BUILD).unwrap();
-    let tag = "runtime-v1-brave-158.1.100.62-r3";
+    let tag = &tag("158.1.100.62-r3");
     let mut metadata = release_json(tag);
     let bytes = b"MZ native fixture".to_vec();
     for asset in metadata["assets"]
@@ -118,7 +124,7 @@ fn cache_reuses_only_verified_bytes_and_refuses_rollback_or_same_version_replace
 fn a_runtime_cached_before_the_v2_report_stays_usable_after_a_manager_update() {
     let directory = tempfile::tempdir().unwrap();
     let cache = cache::Cache::new(directory.path().join("app"), BUILD).unwrap();
-    let tag = "runtime-v1-brave-158.1.100.62-r2";
+    let tag = &tag("158.1.100.62-r2");
     let release = |names: &[&str]| {
         let mut release = release_json(tag);
         let assets = release["assets"].as_array_mut().unwrap();
@@ -154,6 +160,7 @@ fn a_runtime_cached_before_the_v2_report_stays_usable_after_a_manager_update() {
     assert!(cache.accept(&new).is_ok());
 }
 
+#[cfg(windows)]
 #[test]
 fn the_network_check_reacts_to_transitions_but_throttles_and_retries() {
     use super::super::install::{observe_in, Installation};
@@ -195,16 +202,14 @@ fn the_network_check_reacts_to_transitions_but_throttles_and_retries() {
     assert!(schedule.due(observe(), now + RETRY_INTERVAL));
 }
 
+#[cfg(windows)]
 #[test]
 fn broken_delta_falls_back_to_missing_full_assets_only() {
     let root = tempfile::tempdir().unwrap();
     let cache = cache::Cache::new(root.path().join("app"), BUILD).unwrap();
-    let mut candidate = release_for(
-        BUILD,
-        &[parse(release_json("runtime-v1-brave-158.1.100.62-r4"))],
-    )
-    .unwrap()
-    .unwrap();
+    let mut candidate = release_for(BUILD, &[parse(release_json(&tag("158.1.100.62-r4")))])
+        .unwrap()
+        .unwrap();
     let targets = [
         b"MZ host".to_vec(),
         b"MZ launcher".to_vec(),
@@ -252,4 +257,42 @@ fn broken_delta_falls_back_to_missing_full_assets_only() {
             ]
         );
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_runtime_is_cached_verified_and_never_mixed_with_a_windows_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let cache = cache::Cache::new(directory.path().join("app"), BUILD).unwrap();
+    let windows = release_json("runtime-v1-brave-158.1.100.62-r9");
+    let mut metadata = release_json(&tag("158.1.100.62-r3"));
+    let bytes = b"\x7fELF adapter".to_vec();
+    let digest = assets::sha256(&bytes);
+    metadata["assets"][1]["size"] = json!(bytes.len());
+    metadata["assets"][1]["digest"] = json!(format!("sha256:{digest}"));
+    let mut candidate = release_for(BUILD, &[parse(windows), parse(metadata)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(candidate.revision, 3);
+    let manifest = |build_id: &str| {
+        let value = json!({"version": BUILD, "build_id": build_id, "adapter_sha256": digest});
+        assets::parse_pins(&serde_json::to_vec(&value).unwrap())
+    };
+    for invalid in ["", "47518E174E71FB41D63DF8013DBE192EE96E93B7", "47518e17"] {
+        assert!(manifest(invalid).is_err());
+    }
+    let pins = manifest("47518e174e71fb41d63df8013dbe192ee96e93b7").unwrap();
+    let features = compatibility::Features::embedded;
+    let runtime = |bytes: &[u8]| {
+        assets::Runtime::downloaded(pins.clone(), 3, features(), [Cow::Owned(bytes.to_vec())])
+    };
+    assert!(runtime(b"\x7fELF tampered").is_err());
+    cache.commit(&runtime(&bytes).unwrap(), &candidate).unwrap();
+    assert_eq!(
+        cache.read_asset(BINARIES[0], &candidate.files[0]),
+        Some(Cow::Owned(bytes))
+    );
+    assert!(cache.accept(&candidate).is_ok());
+    candidate.revision = 2;
+    assert!(cache.accept(&candidate).is_err());
 }

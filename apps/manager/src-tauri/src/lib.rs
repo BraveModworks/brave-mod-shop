@@ -77,7 +77,7 @@ impl Store {
             data.map(|d| d.join("regular-tab-runtime"))
                 .unwrap_or_default(),
         );
-        #[cfg(all(windows, feature = "regular-profile-dev"))]
+        #[cfg(native_runtime)]
         if manager.is_ok() {
             regular.log_manager_start();
         }
@@ -94,7 +94,7 @@ fn open_in_background(app: tauri::AppHandle, data: Res<PathBuf>) -> std::io::Res
             app.state::<Store>().open(data, || {
                 let _ = send.send(());
             });
-            #[cfg(all(windows, feature = "regular-profile-dev"))]
+            #[cfg(native_runtime)]
             {
                 regular_runtime::update::start(&app);
                 regular_runtime::prune_sessions(&app);
@@ -861,7 +861,18 @@ pub fn run() {
             prompt::prompt_ready,
             prompt::prompt_answer,
         ])
-        .run(context);
+        .build(context)
+        .map(|app| {
+            app.run(|_app, _event| {
+                // Leave a normal Brave behind, not one waiting for a manager.
+                #[cfg(all(native_runtime, target_os = "linux"))]
+                if matches!(_event, tauri::RunEvent::Exit) {
+                    if let Ok(mut runtime) = _app.state::<Store>().regular.lock() {
+                        runtime.leave();
+                    }
+                }
+            })
+        });
     if let Err(error) = result {
         #[cfg(windows)]
         installer::win::message(

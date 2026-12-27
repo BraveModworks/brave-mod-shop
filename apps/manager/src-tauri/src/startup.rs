@@ -35,8 +35,8 @@ impl SignIn {
     }
 }
 
-/// Linux starts only the manager: opening Brave in order belongs to the native
-/// runtime, which Linux doesn't have.
+/// Linux starts only the manager. It then offers to start Brave with the mods
+/// used last, but doesn't open Brave by itself.
 #[cfg(target_os = "linux")]
 fn linux_status(app: &AppHandle, change: Option<bool>) -> Res<Status> {
     use crate::linux::{

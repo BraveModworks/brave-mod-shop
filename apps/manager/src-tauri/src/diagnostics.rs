@@ -1,9 +1,9 @@
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 use crate::regular_runtime::diagnostic::{build_number, Entry};
 use crate::{lock, Res, Store};
 use bms_manager::PreviewManager;
 use serde::Serialize;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 use std::collections::BTreeMap;
 use std::{
     fs::OpenOptions,
@@ -38,15 +38,19 @@ struct PreviewIdentity<'a> {
     version: &'a str,
 }
 
-#[cfg(not(all(windows, feature = "regular-profile-dev")))]
+#[cfg(not(native_runtime))]
 type NativeReport = ();
 
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeReport {
     architecture: &'static str,
+    #[cfg(windows)]
     windows_build: Option<u32>,
+    /// Distribution and version, such as `ubuntu 24.04`.
+    #[cfg(target_os = "linux")]
+    system: Option<String>,
     brave_build: Option<[u32; 4]>,
     recovery_pending: bool,
     log_readable: bool,
@@ -54,7 +58,7 @@ struct NativeReport {
     mods: BTreeMap<String, Vec<Entry>>,
 }
 
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(native_runtime)]
 pub(crate) fn group_events(
     history: Vec<Entry>,
     mod_id: Option<&str>,
@@ -73,7 +77,37 @@ pub(crate) fn group_events(
     (general, mods)
 }
 
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(all(native_runtime, windows))]
+fn windows_build() -> Option<u32> {
+    winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .ok()?
+        .get_value::<String, _>("CurrentBuildNumber")
+        .ok()?
+        .parse()
+        .ok()
+}
+
+/// `ID` and `VERSION_ID` of os-release. A rolling distribution has no version.
+#[cfg(all(native_runtime, target_os = "linux"))]
+fn distribution(release: &str) -> Option<String> {
+    let field = |name: &str| {
+        release
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+            .map(|value| value.trim_matches(['"', '\'']))
+            .filter(|value| {
+                (1..=32).contains(&value.len())
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+    };
+    let id = field("ID")?;
+    Some(field("VERSION_ID").map_or_else(|| id.to_owned(), |version| format!("{id} {version}")))
+}
+
+#[cfg(native_runtime)]
 async fn runtime_report(store: &State<'_, Store>, mod_id: Option<&str>) -> Option<NativeReport> {
     let (history, recovery_pending, log_readable) = {
         let owner = lock(store);
@@ -84,22 +118,22 @@ async fn runtime_report(store: &State<'_, Store>, mod_id: Option<&str>) -> Optio
         runtime.crash_diagnostics()?
     };
     let (general, mods) = group_events(history, mod_id);
-    let brave_build = crate::detect_brave_in(&crate::brave_search_roots())
+    #[cfg(windows)]
+    let installs = crate::detect_brave_in(&crate::brave_search_roots());
+    #[cfg(target_os = "linux")]
+    let installs = crate::linux::brave::detect(None);
+    let brave_build = installs
         .into_iter()
         .find(|install| install.channel == "Release")
         .and_then(|install| build_number(install.build.as_deref()?));
-    let windows_build = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
-        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
-        .ok()
-        .and_then(|key| {
-            key.get_value::<String, _>("CurrentBuildNumber")
-                .ok()?
-                .parse()
-                .ok()
-        });
     Some(NativeReport {
         architecture: std::env::consts::ARCH,
-        windows_build,
+        #[cfg(windows)]
+        windows_build: windows_build(),
+        #[cfg(target_os = "linux")]
+        system: std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|release| distribution(&release)),
         brave_build,
         recovery_pending,
         log_readable,
@@ -159,9 +193,9 @@ pub(crate) async fn export_diagnostics(
     store: State<'_, Store>,
     mod_id: Option<String>,
 ) -> Res<bool> {
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(native_runtime)]
     let native_runtime = runtime_report(&store, mod_id.as_deref()).await;
-    #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+    #[cfg(not(native_runtime))]
     let native_runtime = None;
     let bytes = report_bytes(
         &app.package_info().version.to_string(),
@@ -200,6 +234,22 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::fs;
+
+    #[cfg(all(native_runtime, target_os = "linux"))]
+    #[test]
+    fn the_distribution_is_named_without_free_text() {
+        let named = |release: &str| distribution(release);
+        assert_eq!(
+            named("NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n").as_deref(),
+            Some("ubuntu 24.04")
+        );
+        assert_eq!(
+            named("ID=arch\nBUILD_ID=rolling\n").as_deref(),
+            Some("arch")
+        );
+        assert_eq!(named("ID=\"my computer\"\n"), None);
+        assert_eq!(named(""), None);
+    }
 
     #[test]
     fn report_discloses_only_preview_identity_and_status() {

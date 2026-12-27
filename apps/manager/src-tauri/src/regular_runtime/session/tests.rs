@@ -3,6 +3,23 @@ use super::*;
 use std::borrow::Cow;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+fn pins(version: &str, digest: &str) -> assets::Pins {
+    assets::Pins {
+        version: version.into(),
+        #[cfg(target_os = "linux")]
+        build_id: "ab".repeat(20),
+        #[cfg(windows)]
+        brave_sha256: digest.into(),
+        #[cfg(windows)]
+        chrome_sha256: digest.into(),
+        #[cfg(windows)]
+        controller_sha256: digest.into(),
+        #[cfg(windows)]
+        launcher_sha256: digest.into(),
+        adapter_sha256: digest.into(),
+    }
+}
+
 struct TestRoot(PathBuf);
 
 impl TestRoot {
@@ -87,6 +104,8 @@ fn polling_recovery_observes_late_authenticated_completion() {
     let session = root.0.join("session-1-2");
     fs::create_dir(&session).unwrap();
     fs::write(root.0.join("pending"), "session-1-2").unwrap();
+    // After a crash, a closed browser alone does not end recovery.
+    fs::write(session.join("browser-crashed"), "").unwrap();
     let mut runtime = RegularRuntime::new(root.0.clone());
     assert_eq!(runtime.status().phase, "recovery");
     fs::write(
@@ -145,21 +164,14 @@ fn an_idle_stop_does_not_invent_a_restart_or_restoration() {
 fn a_staged_runtime_supersedes_stale_consent_without_starting_brave() {
     let root = TestRoot::new();
     let mut runtime = RegularRuntime::new(root.0.clone());
-    let bytes = b"MZ runtime fixture".to_vec();
+    let bytes = [assets::IMAGE, b" runtime fixture"].concat();
     let digest = assets::sha256(&bytes);
     let make = |revision| {
         assets::Runtime::downloaded(
-            assets::Pins {
-                version: "158.1.100.62".into(),
-                brave_sha256: digest.clone(),
-                chrome_sha256: digest.clone(),
-                controller_sha256: digest.clone(),
-                launcher_sha256: digest.clone(),
-                adapter_sha256: digest.clone(),
-            },
+            pins("158.1.100.62", &digest),
             revision,
             Features::legacy(Trust::Github),
-            [bytes.clone(), bytes.clone(), bytes.clone()].map(Cow::Owned),
+            [(); assets::COUNT].map(|()| Cow::Owned(bytes.clone())),
         )
         .unwrap()
     };
@@ -187,33 +199,42 @@ fn changed_install_invalidates_consent_and_no_stale_result_can_mark_it_ready() {
     let root = tempfile::tempdir().unwrap();
     let mut runtime = RegularRuntime::new(root.path().join("store"));
     let build = "159.1.101.63";
-    let digest = assets::sha256(b"MZ test");
+    let bytes = [assets::IMAGE, b" test"].concat();
+    let digest = assets::sha256(&bytes);
     let fixture = |version: &str| {
         Arc::new(
             assets::Runtime::downloaded(
-                assets::Pins {
-                    version: version.into(),
-                    brave_sha256: digest.clone(),
-                    chrome_sha256: digest.clone(),
-                    controller_sha256: digest.clone(),
-                    launcher_sha256: digest.clone(),
-                    adapter_sha256: digest.clone(),
-                },
+                pins(version, &digest),
                 1,
                 Features::legacy(Trust::Github),
-                [(); 3].map(|()| Cow::Owned(b"MZ test".to_vec())),
+                [(); assets::COUNT].map(|()| Cow::Owned(bytes.clone())),
             )
             .unwrap(),
         )
     };
     // An unrelated embedded build enables the feature without touching a real installation.
     runtime.embedded_runtime = Some(fixture("158.1.100.62"));
-    let exe = root.path().join("brave.exe");
-    fs::write(&exe, b"MZ test").unwrap();
-    fs::create_dir(root.path().join(build)).unwrap();
-    fs::write(root.path().join(build).join("chrome.dll"), b"MZ test").unwrap();
-    let observed =
-        install::observe_in(root.path(), &Installation::Checking, |_| Some(build.into()));
+    #[cfg(windows)]
+    let (exe, observe) = {
+        let exe = root.path().join("brave.exe");
+        fs::write(&exe, b"MZ test").unwrap();
+        fs::create_dir(root.path().join(build)).unwrap();
+        fs::write(root.path().join(build).join("chrome.dll"), b"MZ test").unwrap();
+        (exe, |previous: &Installation, version: &str| {
+            install::observe_in(root.path(), previous, |_| Some(version.into()))
+        })
+    };
+    #[cfg(target_os = "linux")]
+    let (exe, observe) = {
+        install::tests::package_in(root.path(), b"program");
+        let exe = root.path().join("opt/brave.com/brave/brave");
+        (exe, |previous: &Installation, version: &str| {
+            install::observe_in(root.path(), previous, false, |_| {
+                (version == build).then(|| install::tests::measured(version))
+            })
+        })
+    };
+    let observed = observe(&Installation::Checking, build);
     runtime.update_installation(observed.clone()).unwrap();
     let installed = runtime.installed_build().unwrap().clone();
     assert_eq!(runtime.status().compatibility, "unsupported");
@@ -234,9 +255,7 @@ fn changed_install_invalidates_consent_and_no_stale_result_can_mark_it_ready() {
     runtime.last_active = Some((build.into(), 1));
     assert!(!runtime.status().runtime_update_ready);
     fs::write(exe, b"MZ changed").unwrap();
-    let updating = install::observe_in(root.path(), &runtime.installation, |_| {
-        Some("160.1.102.1".into())
-    });
+    let updating = observe(&runtime.installation, "160.1.102.1");
     runtime.update_installation(updating).unwrap();
     runtime.set_runtime_lookup(&installed, "complete");
     assert_ne!(runtime.generation(), generation);
@@ -254,6 +273,7 @@ fn changed_install_invalidates_consent_and_no_stale_result_can_mark_it_ready() {
     assert_eq!(runtime.stop_and_restart(false, &|_| {}), Ok(()));
 }
 
+#[cfg(windows)]
 #[test]
 fn failed_controller_exit_is_attributed_to_the_mod_after_reopening_the_manager() {
     use std::{os::windows::process::CommandExt, process::Command};
@@ -295,6 +315,7 @@ fn failed_controller_exit_is_attributed_to_the_mod_after_reopening_the_manager()
     reopened.set_crash_logging(false).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 #[ignore = "child process fixture only"]
 fn controller_exit_fixture() {

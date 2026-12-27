@@ -25,24 +25,52 @@ Linux. The manager runs on Linux x64 and finds Brave from the official
 packages, the AUR's `brave-bin`, Flatpak and Snap. It reads the Brave build
 and GNU build ID from the program file without running it.
 
-The manager can't apply mods to Brave on Linux. The Windows adapter binds to
-functions, vtables and class layouts from the PDB of the exact `chrome.dll`.
-Brave's Linux downloads don't include the same information. For Brave
-1.101.68 (build ID `47518e174e71fb41d63df8013dbe192ee96e93b7`):
+The manager can apply mods to Brave on Linux x64, but no release includes this
+yet. It needs a runtime for the exact Brave build, and it refuses every other
+build. The first tested build is Brave 1.101.68 (build ID
+`47518e174e71fb41d63df8013dbe192ee96e93b7`).
 
-- The program is stripped of symbols and debug information.
-- The published symbol archive holds Breakpad records only: function names and
-  line numbers, but no vtables or class layouts.
-- 88 of the adapter's 94 function bindings don't resolve by name.
+### How a build is matched
 
-Linux support needs one of these sources for each exact build, then its own
-adapter and the live acceptance matrix below:
+Brave's Linux program is stripped, and there is no PDB. The adapter's bindings
+come from the program and the Breakpad symbols that Brave publishes with each
+release. `tools/generate-linux-bindings.mjs` in the native repository derives
+them without guessing:
 
-- A Brave Linux build with full debug information.
-- A layout dump from a complete Brave source checkout of the same version.
+- **Functions:** by name, source file and line from the symbols.
+- **Class tables:** from the program's own relocations, matched to the functions
+  they must hold.
+- **Field offsets:** from the instructions of functions that read those fields.
+  All the evidence for a field must agree.
 
-Until then, `bms-probe` reports `no-linux-adapter` and the manager leaves Brave
-unchanged. The policy above still applies: no guessed offsets.
+A missing, ambiguous or conflicting binding stops the build. For Brave 1.101.68
+the generator verifies all 91 functions, 29 class tables and 28 fields.
+
+### How mods are applied
+
+The manager starts the installed Brave through its own launcher and preloads the
+adapter into Brave's main process. It never changes Brave's files and doesn't
+turn off Brave's sandbox. The adapter checks the build ID and every function it
+replaces before it changes anything.
+
+- **Turn on:** restarts Brave, after asking. Tabs reopen.
+- **Turn off:** works while Brave stays open.
+- **Manager closes or crashes:** Brave goes back to normal by itself.
+- **Brave crashes:** the next start is a normal Brave, and the manager offers
+  recovery.
+
+### Limits
+
+- Brave from Flatpak or Snap runs in its own sandbox, so the manager can't apply
+  mods to it.
+- Closing Brave for a restart doesn't show a page's prompt about unsaved work.
+- Tested on X11 (Openbox) and Wayland (Sway) at 100%, 125% and 200% display
+  scale, and on X11 with Brave's GTK theme and with the system title bar. GNOME
+  and KDE Plasma are not tested yet.
+
+`tools/qualify-linux.mjs` in the native repository runs the live checks against
+real Brave with disposable profiles. `bms-probe` only reports a build. It always
+answers `no-approved-adapter-registry` and never applies anything.
 
 ## Migration order
 

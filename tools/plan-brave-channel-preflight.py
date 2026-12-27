@@ -67,7 +67,7 @@ def verify_channel_release(intake, release, channel, get):
         "GitHub could not verify the official release tag",
     )
 
-    archive = intake.windows_asset(release, tag)
+    archive = intake.release_asset(release, tag, f"brave-{tag}-win32-x64.zip")
     chromium_major = int(chromium.group(1))
     return {
         "schema_version": 1,

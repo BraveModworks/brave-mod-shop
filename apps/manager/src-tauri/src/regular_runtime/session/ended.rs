@@ -5,7 +5,7 @@
 //! they cannot outlive it. The launcher waits for that exact browser. Holding
 //! both process handles separates "Brave was closed" from a crash or from a
 //! controller that was lost while Brave is still open.
-use super::recovery::{bounded_text, check_ancestors, pending_session};
+use super::super::recovery::{bounded_text, check_ancestors, pending_session};
 use bms_supervisor::RuntimeTabPreview;
 use std::{
     ffi::OsString,
@@ -16,6 +16,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
+    process::Child,
 };
 use windows_sys::Win32::{
     Foundation::{
@@ -187,8 +188,8 @@ pub(super) struct Watch {
 
 impl Watch {
     /// Find the launcher this session's controller started, and its browser.
-    pub(super) fn attach(controller: u32, directory: &Path) -> io::Result<Self> {
-        let controller = Process::open(controller)?;
+    pub(super) fn attach(controller: &Child, directory: &Path) -> io::Result<Self> {
+        let controller = Process::open(controller.id())?;
         let launcher = only_child(controller.identity, LAUNCHER)?;
         let expected = directory.join("host").join(LAUNCHER);
         if fs::canonicalize(launcher.image()?)? != fs::canonicalize(expected)? {

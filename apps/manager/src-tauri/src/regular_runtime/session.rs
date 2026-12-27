@@ -1,23 +1,22 @@
 //! Owns the manager's private control pipe and durable recovery marker.
 //! Never terminates a browser or its process job.
 use super::{
-    assets,
+    assets, browser,
     diagnostic::{self, Event, Operation},
     install::{self, Installation, InstalledBuild},
     measure::{Measured, Measurements},
     plan::Member,
+    recovery::{check_ancestors, completed_previous, remove_acknowledged_pending},
     restart, Activation, Package, Progress, RegularStatus, Step,
 };
+#[cfg_attr(target_os = "linux", path = "linux/ended.rs")]
 mod ended;
+#[cfg_attr(target_os = "linux", path = "linux/launch.rs")]
 mod launch;
-pub(super) mod recovery;
-use bms_supervisor::RuntimeTabPreview;
 use ended::{Browser, Watch};
-use recovery::{check_ancestors, completed_previous, remove_acknowledged_pending};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    process::{Child, ChildStdin},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -26,13 +25,16 @@ use std::{
 };
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
+/// A closing manager must not look frozen.
+#[cfg(target_os = "linux")]
+const LEAVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Session {
     package: Package,
     members: Vec<Member>,
     palette: Option<launch::Palette>,
-    child: Child,
-    control: Option<ChildStdin>,
+    child: launch::Controller,
+    control: Option<launch::Control>,
     running: Arc<AtomicBool>,
     scope_reported: bool,
     pins: assets::Pins,
@@ -158,7 +160,7 @@ impl RegularRuntime {
             let _ = diagnostic::record(&self.root, Some(&session.package), Event::ScopeReady);
         }
         if session.watch.is_none() {
-            if let Ok(watch) = Watch::attach(session.child.id(), &session.directory) {
+            if let Ok(watch) = Watch::attach(&session.child, &session.directory) {
                 let _ = watch.record(&session.directory);
                 session.watch = Some(watch);
             }
@@ -178,6 +180,11 @@ impl RegularRuntime {
                 }
                 let restoration_confirmed = completed_previous(&self.root);
                 let restored = exit.success() && restoration_confirmed;
+                if restored && !had_scope && !stop_requested {
+                    // Brave refused the set and never changed.
+                    self.failure = Some("native.startFailed");
+                    self.reject_update(attempted.clone());
+                }
                 // The controller cannot restore a browser that is gone. That
                 // is how every session ends when the user just closes Brave.
                 let browser = match &watch {
@@ -263,7 +270,7 @@ impl RegularRuntime {
             None => ("off", None),
         };
         // Unknown counts as running: never promise a plain start.
-        let browser_running = RuntimeTabPreview::regular_browser_running().unwrap_or(true);
+        let browser_running = browser::running().unwrap_or(true);
         RegularStatus {
             cancelled: false,
             generation: self.generation,
@@ -441,6 +448,8 @@ impl RegularRuntime {
         match &self.installation {
             Installation::Checking => "checking",
             Installation::Missing => "missing",
+            #[cfg(target_os = "linux")]
+            Installation::Sandboxed => "sandboxed",
             Installation::Updating(_) => "updating",
             Installation::Present(_) if self.compatible.is_some() => "compatible",
             Installation::Present(installed)
@@ -594,6 +603,7 @@ impl RegularRuntime {
         Ok(())
     }
 
+    #[cfg(windows)]
     /// The sign-in path can only start a closed, verified stock browser.
     pub(crate) fn launch_stock_at_sign_in(&mut self) -> Result<(), String> {
         self.allow_mutation()?;
@@ -717,6 +727,18 @@ impl RegularRuntime {
         self.allow_mutation()
     }
 
+    /// The manager is closing. Brave would restore itself, but only this
+    /// manager can record that it did.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn leave(&mut self) {
+        self.stop();
+        restart::wait_until(
+            || !self.busy(),
+            restart::retries(LEAVE_TIMEOUT),
+            || std::thread::sleep(restart::POLL),
+        );
+    }
+
     pub fn stop_and_restart(
         &mut self,
         restart_allowed: bool,
@@ -773,8 +795,7 @@ impl RegularRuntime {
         if !self.recovery_required() {
             return Ok(());
         }
-        RuntimeTabPreview::require_regular_recovery_idle()
-            .map_err(|_| "native.closeBrave".to_string())?;
+        browser::require_idle().map_err(|_| "native.closeBrave".to_string())?;
         self.acknowledge()
     }
 

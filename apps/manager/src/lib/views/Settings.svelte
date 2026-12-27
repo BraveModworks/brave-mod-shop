@@ -28,7 +28,7 @@
   let q = $state('');
   let flash = $state('');
   let search: HTMLInputElement;
-  const results = $derived(searchRows(q, inTauri(), app.regular.available));
+  const results = $derived(searchRows(q, inTauri(), app.regular.available, app.linux));
   const pageInfo = $derived(localizedPage(page));
 
   async function jump(p: string, row: string) {
@@ -212,7 +212,7 @@
               <Row id="startup" forId="startup-switch" label={tr('startup.manager')} hint={tr(app.startup?.available ? 'startup.managerHint' : 'startup.unavailable')} flash={flash === 'startup'}>
                 <Switch id="startup-switch" bind:checked={() => !!app.startup?.enabled, enabled => void app.setStartup(enabled, false)} disabled={!app.startup?.available || app.savingStartup || app.busy} />
               </Row>
-              {#if app.regular.available}
+              {#if app.regular.available && !app.linux}
                 <Row id="open-brave" forId="open-brave-switch" label={tr('startup.browser')} hint={tr('startup.browserHint')} flash={flash === 'open-brave'}>
                   <Switch id="open-brave-switch" bind:checked={() => !!app.startup?.openBrave, checked => void app.setStartup(true, checked)} disabled={!app.startup?.available || !app.startup.enabled || app.savingStartup || app.busy} />
                 </Row>
