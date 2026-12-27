@@ -81,3 +81,7 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo test --locked --lib -- --ignored font_inventory
+      - name: Check applying mods to Brave
+        run: |
+          cargo clippy --all-targets --locked --features signed-test-qualification,regular-profile-dev -- -D warnings
+          cargo test --locked --features signed-test-qualification,regular-profile-dev

@@ -48,9 +48,9 @@ Existing recovery markers remain intact.
 
 ## Build Linux packages
 
-The Linux x64 manager installs, sets up and creates mods. It can't
-[apply them to Brave](../../docs/compatibility.md#linux) yet. No release
-includes Linux packages so far.
+The Linux x64 manager installs, sets up and creates mods, and
+[applies them to Brave](../../docs/compatibility.md#linux). No release includes
+Linux packages so far.
 
 On Ubuntu or Debian, install the build libraries:
 
@@ -58,11 +58,25 @@ On Ubuntu or Debian, install the build libraries:
 sudo apt install build-essential file libgtk-3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev rpm xdg-utils
 ```
 
+Applying mods needs a runtime for one exact Brave version. Building it also needs
+`clang`, `jq` and access to the native repository. From the root of this
+repository, download Brave and its symbols, then build the runtime:
+
+```sh
+tools/download-brave-linux.py --target-tag v1.101.68 /tmp/brave
+tools/build-linux-runtime.sh ../brave-stack-tabs-native /tmp/brave/brave /tmp/brave/brave.sym /tmp/linux-runtime
+```
+
 From `apps/manager`, after `npm ci`, run the script. It prints the output folder:
 
 ```sh
-scripts/package-linux.sh stable
+scripts/package-linux.sh stable "$PWD/linux-packages" /tmp/linux-runtime/manager-assets
 ```
+
+Without the last argument, the packages contain no runtime. The manager then
+looks for a published one for the installed Brave. A runtime is published by
+hand: a prerelease tagged `runtime-linux-v1-brave-<build>-r<number>` with the two
+files from `release-assets`.
 
 | File | For | Install |
 |---|---|---|
@@ -75,7 +89,8 @@ To try the `PKGBUILD` before a release, copy the deb beside it as
 `BraveModworks-<version>.deb` first.
 
 Packages need at least the glibc of the system that built them. Build releases
-on Ubuntu 22.04, as `.github/workflows/manager-linux-package.yml` does, and
+on Ubuntu 22.04, as `.github/workflows/manager-linux-package.yml` does. Started by
+hand, that workflow also builds the runtime for the latest stable Brave. Then
 publish all files under these exact names on the release tagged `v<version>`.
 A release without the AppImage isn't offered as an update on Linux.
 

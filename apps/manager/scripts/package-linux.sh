@@ -2,7 +2,10 @@
 # Builds the manager's Linux x64 packages: deb, rpm, AppImage and an Arch PKGBUILD.
 #
 # Run from any folder after `npm ci` in apps/manager:
-#   scripts/package-linux.sh [stable|beta] [output folder]
+#   scripts/package-linux.sh [stable|beta] [output folder] [runtime folder]
+# The runtime folder is the `manager-assets` that tools/build-linux-runtime.sh
+# writes. With it, the manager can apply mods to that Brave build right away.
+# Without it, the manager looks for a published runtime for the installed Brave.
 # Build on the oldest distribution to support: the packages need at least the
 # glibc of the system that built them. CI uses Ubuntu 22.04.
 #
@@ -15,7 +18,7 @@ tauri=$app/src-tauri
 target=${CARGO_TARGET_DIR:-$tauri/target}
 overlay=$tauri/tauri.$channel.json
 if [[ $channel != stable && $channel != beta ]]; then
-  echo 'Usage: package-linux.sh [stable|beta] [output folder]' >&2
+  echo 'Usage: package-linux.sh [stable|beta] [output folder] [runtime folder]' >&2
   exit 2
 fi
 if [[ $(uname -sm) != 'Linux x86_64' ]]; then
@@ -36,11 +39,24 @@ if [[ ! $version =~ $pattern ]]; then
 fi
 out=${2:-$target/release/linux/$version}
 
+unset BMS_REGULAR_RUNTIME_ASSETS BMS_REGULAR_RUNTIME_REVISION
+if [[ -n ${3:-} ]]; then
+  runtime=$(realpath "$3")
+  pinned=$(node -p '
+    const { version, build_id, adapter_sha256 } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    if (!version || !/^[0-9a-f]{40}$/.test(build_id)) throw new Error("Invalid runtime manifest");
+    adapter_sha256
+  ' "$runtime/runtime-linux.json")
+  sha256sum --check --quiet <<<"$pinned  $runtime/brave-modworks-adapter.so"
+  export BMS_REGULAR_RUNTIME_ASSETS=$runtime
+fi
+
 bundles=$target/release/bundle
 # Only this build's packages may be picked up below.
 rm -rf "$bundles/deb" "$bundles/rpm" "$bundles/appimage"
 (cd "$app" && npm run tauri -- build --ci --bundles deb,rpm,appimage \
-  --config "$overlay" --config "$tauri/tauri.linux-package.json" -- --locked)
+  --config "$overlay" --config "$tauri/tauri.linux-package.json" \
+  --features regular-profile-dev -- --locked)
 
 one() {
   local found=("$bundles/$1"/*."$2")

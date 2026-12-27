@@ -24,7 +24,7 @@
 > [!IMPORTANT]
 > **Windows x64 manager** — [Download the latest stable installer](https://github.com/BraveModworks/brave-mod-shop/releases/latest/download/BraveModworks-setup.exe) or [review the release notes and checksums](https://github.com/BraveModworks/brave-mod-shop/releases/latest). The installer is unsigned. Native browser changes are experimental and require a compatible Brave Release build. Save work before restarting Brave.
 >
-> **Linux x64 manager** — in development, with no release yet. It installs, sets up and creates mods, but [can’t apply them to Brave](docs/compatibility.md#linux). [Build the packages from source](apps/manager/README.md#build-linux-packages).
+> **Linux x64 manager** — in development, with no release yet. Applying mods to Brave is experimental and [needs a build made for the exact Brave version](docs/compatibility.md#linux). [Build the packages from source](apps/manager/README.md#build-linux-packages).
 
 ## <img src="docs/assets/bravemodworks/app-icon.png" width="24" alt=""> What we're building
 
