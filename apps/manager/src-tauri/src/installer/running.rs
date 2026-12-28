@@ -65,6 +65,7 @@ fn matching_windows(exe: &Path) -> io::Result<Option<MatchingWindows>> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Occupancy {
     Ready,
+    /// Open in a window or in the notification area, and able to close normally.
     Window,
     Background,
     NativeBusy,
@@ -78,6 +79,7 @@ fn occupancy(exe: &Path) -> io::Result<Occupancy> {
     }
     let locked = ops::in_use(exe)?;
     match windows {
+        Ok(Some(_)) if process::can_quit(exe)? => Ok(Occupancy::Window),
         Ok(Some(_)) if process::has_matching(exe)? => Ok(Occupancy::Background),
         Ok(_) if locked => Ok(Occupancy::Locked),
         Ok(_) => Ok(Occupancy::Ready),
@@ -87,7 +89,10 @@ fn occupancy(exe: &Path) -> io::Result<Occupancy> {
     }
 }
 
-pub(crate) fn request_close(exe: &Path) -> io::Result<()> {
+fn request_close(exe: &Path) -> io::Result<()> {
+    if process::request_quit(exe)? {
+        return Ok(());
+    }
     close_matching_windows(exe, false)
 }
 

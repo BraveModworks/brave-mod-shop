@@ -1,6 +1,7 @@
 //! Match installed manager processes independently of their windows.
 //! Hold the verified process handle through termination to avoid PID reuse.
 use super::{ops, Failure};
+use crate::signal;
 use std::{
     fs, io,
     os::windows::{
@@ -18,9 +19,9 @@ use windows_sys::Win32::{
             TH32CS_SNAPPROCESS,
         },
         Threading::{
-            GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
-            TerminateProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
-            PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+            GetCurrentProcess, GetProcessId, OpenProcess, OpenProcessToken,
+            QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
         },
     },
 };
@@ -162,6 +163,28 @@ fn candidates(exe: &Path, entries: &[PROCESSENTRY32W], terminate: bool) -> Vec<O
 pub(super) fn has_matching(exe: &Path) -> io::Result<bool> {
     let exe = fs::canonicalize(exe)?;
     Ok(!candidates(&exe, &snapshot()?, false).is_empty())
+}
+
+fn quit_signals(exe: &Path, act: fn(&str) -> bool) -> io::Result<bool> {
+    let exe = fs::canonicalize(exe)?;
+    let answered = candidates(&exe, &snapshot()?, false)
+        .iter()
+        // SAFETY: the verified process handle stays open during the call.
+        .map(|process| unsafe { GetProcessId(process.as_raw_handle()) })
+        .filter(|&pid| act(&signal::quit_name(pid)))
+        .count();
+    Ok(answered > 0)
+}
+
+/// Whether a manager is open, with or without its window, and can quit itself.
+pub(super) fn can_quit(exe: &Path) -> io::Result<bool> {
+    quit_signals(exe, signal::heard)
+}
+
+/// Asks it to. Returns `false` for managers from before the notification area,
+/// which quit when their window closes.
+pub(super) fn request_quit(exe: &Path) -> io::Result<bool> {
+    quit_signals(exe, signal::raise)
 }
 
 fn runtime_worker_running(entries: &[PROCESSENTRY32W]) -> bool {

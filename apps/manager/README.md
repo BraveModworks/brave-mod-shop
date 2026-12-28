@@ -34,12 +34,16 @@ build the Windows x64 setup EXE. The script prints the setup path. Use a
 standard-user Windows VM with WebView2 for the
 [setup acceptance checklist](../../docs/private-alpha-acceptance.md).
 
-Before updating an existing installation, setup checks the manager window,
+Closing the window on Windows leaves the manager running in the notification
+area, because mods stay on only while it runs. **Quit** in the icon's menu ends
+it. If the icon can't be created, closing the window quits the manager.
+
+Before updating an existing installation, setup checks the running manager,
 background process and executable file lock separately. Choose **Try to close
-automatically** to request a normal Windows close, or close the manager
-yourself and choose **I've closed it - retry**. Setup polls for up to 30 seconds
-for the window to close and the file to become writable. If the manager is
-still running, setup offers a separate **End manager process** confirmation,
+automatically** to ask the manager to quit, with or without its window open, or
+quit it yourself and choose **I've closed it - retry**. Setup polls for up to
+30 seconds for the manager to quit and the file to become writable. If the
+manager is still running, setup offers a separate **End manager process** confirmation,
 warning that unsaved manager changes may be lost. Only the exact registered
 manager executable owned by the current user is eligible. Active native
 runtime workers prevent forced closure; setup never terminates Brave, those

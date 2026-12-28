@@ -40,6 +40,8 @@ tempfile = { version = "=3.27.0", optional = true }
 tokio = { version = "=1.54.1", features = ["time"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+# Closing the window keeps the manager, and so the mods, running.
+tauri = { version = "=2.12.7", features = ["tray-icon"] }
 ring = { version = "=0.17.14", optional = true }
 tempfile = "=3.27.0"
 semver = { version = "=1.0.28", optional = true }

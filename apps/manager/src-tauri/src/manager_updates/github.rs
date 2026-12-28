@@ -221,6 +221,9 @@ pub(super) async fn install(app: AppHandle, s: State<'_, Store>, version: String
     let mut regular = s.regular.lock().map_err(|_| "native.recovery")?;
     regular.allow_mutation()?;
     staged.launch(&update)?;
+    // Windows would keep showing the icon of a process that just ends.
+    #[cfg(windows)]
+    app.cleanup_before_exit();
     std::process::exit(0);
 }
 

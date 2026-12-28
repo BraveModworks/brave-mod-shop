@@ -16,9 +16,13 @@ mod preview_settings;
 mod projects;
 mod prompt;
 mod regular_runtime;
+#[cfg(windows)]
+mod signal;
 #[cfg(feature = "signed-test-qualification")]
 mod signed_qualification;
 mod startup;
+#[cfg(windows)]
+mod tray;
 
 use projects::Projects;
 
@@ -696,6 +700,27 @@ fn reset_preference_group(
         .map_err(|e| e.to_string())
 }
 
+/// Brings the manager's window back from the notification area or taskbar.
+pub(crate) fn reveal(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window(prompt::MAIN) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// The notification-area menu in the manager's language. Only Windows has one.
+#[tauri::command]
+async fn set_tray_labels(app: tauri::AppHandle, open: String, quit: String) -> Res<()> {
+    #[cfg(windows)]
+    return tray::set_labels(&app, &open, &quit);
+    #[cfg(not(windows))]
+    {
+        let _ = (app, open, quit);
+        Ok(())
+    }
+}
+
 // ---- Author projects (bms_sdk::project) -----------------------------------------
 
 pub fn run() {
@@ -737,7 +762,9 @@ pub fn run() {
         match installer::win::SingleInstance::acquire_named(&mutex_name) {
             Some(guard) => guard,
             None => {
-                if !installer::win::focus_existing_window(title) {
+                if !signal::show_running(&context.config().identifier)
+                    && !installer::win::focus_existing_window(title)
+                {
                     installer::win::message(title, "BraveModworks Manager is already running.");
                 }
                 return;
@@ -790,6 +817,9 @@ pub fn run() {
             app.manage(prompt::Prompts::default());
             app.manage(Store::unopened(data.as_deref().ok()));
             open_in_background(app.handle().clone(), data)?;
+            // Without an icon to bring the window back, closing it still quits.
+            #[cfg(windows)]
+            let _ = tray::create(app.handle());
             if let Some(window) = app.get_webview_window("main") {
                 // The configured color is the dark one. Match a light theme before
                 // the page draws, so the window opens without a flash.
@@ -799,15 +829,13 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if matches!(
-                event,
-                tauri::WindowEvent::Moved(_)
-                    | tauri::WindowEvent::Resized(_)
-                    | tauri::WindowEvent::ScaleFactorChanged { .. }
-            ) {
-                prompt::follow(window);
-            }
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Moved(_)
+            | tauri::WindowEvent::Resized(_)
+            | tauri::WindowEvent::ScaleFactorChanged { .. } => prompt::follow(window),
+            #[cfg(windows)]
+            tauri::WindowEvent::CloseRequested { api, .. } => tray::close(window, api),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             marketplace::marketplace_page,
@@ -829,6 +857,7 @@ pub fn run() {
             startup::get_startup,
             startup::set_startup,
             startup::launch_startup_brave,
+            set_tray_labels,
             regular_runtime::commands::regular_status,
             regular_runtime::commands::check_runtime_update,
             regular_runtime::commands::set_crash_logging,

@@ -68,10 +68,12 @@ by this mode. Configured local setting overrides are validated against the
 bundle's immutable settings schema and carried over the authenticated runtime
 activation offer. Selection is revision-bound and checked again after consent. Mutations of
 the preview store are blocked while a native session is active; safe mode
-requests stop. Closing the manager closes its private control pipe and
-requests restoration. An authenticated completion marker allows recovery
-after a clean stop; otherwise the manager requires explicit recovery with
-Brave and the first-party workers closed. No process is forcibly closed.
+requests stop. On Windows, closing the window leaves the manager running in
+the notification area, so mods stay on. Quitting the manager from its icon
+closes its private control pipe and requests restoration. An authenticated
+completion marker allows recovery after a clean stop; otherwise the manager
+requires explicit recovery with Brave and the first-party workers closed. No
+process is forcibly closed.
 
 The instance holding the preview store writer lock also owns native
 session polling, Stop, and recovery. Other manager instances cannot
@@ -105,13 +107,13 @@ development build contract, not production signing or publication.
 ## First-party runtime updates
 
 The SDK native preview and Beta update channels watch the supported Brave
-Release installation while the manager is open. The manager reads the version
+Release installation while the manager is running. The manager reads the version
 of `brave.exe` and checks for its matching `chrome.dll`. Leftover version
 directories cannot select a runtime. File metadata triggers revalidation.
 Only an exact match of both browser image digests allows activation.
 
 After two stable observations, the manager checks its official GitHub releases.
-It checks again after a build change, every 30 minutes while open, and after
+It checks again after a build change, every 30 minutes while running, and after
 two minutes on a failed lookup. Automatic checks are at least 15 seconds
 apart. **Updates** also offers a manual check and distinguishes a pending
 lookup, a failed lookup and a completed check with no verified match.

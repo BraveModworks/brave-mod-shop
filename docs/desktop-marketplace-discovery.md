@@ -10,7 +10,7 @@ The [catalog verifier's marketplace transport](native-tuf-verifier.md#marketplac
 
 ## Mod update checks
 
-The desktop compares each installed mod with its marketplace listing, one request at a time. It checks when the manager opens, every six hours, or daily and after a Brave Release change, as chosen in setup or **Settings › Updates**. **Don't check** stops automatic checks; **Check for updates** on the **Updates** page still works. Checks run only while the manager is open.
+The desktop compares each installed mod with its marketplace listing, one request at a time. It checks when the manager opens, every six hours, or daily and after a Brave Release change, as chosen in setup or **Settings › Updates**. **Don't check** stops automatic checks; **Check for updates** on the **Updates** page still works. Checks run only while the manager is running, including with its window closed to the notification area.
 
 - Each check sends the ID of every installed mod, including bundles imported from disk. Mod versions, settings and browser data are not sent.
 - A check stops after three failed lookups. Automatic checks wait 30 minutes after a failed check. Mods that couldn't be read are reported, not treated as up to date.

@@ -27,6 +27,7 @@
     "allow-get-startup",
     "allow-set-startup",
     "allow-launch-startup-brave",
+    "allow-set-tray-labels",
     "allow-regular-status",
     "allow-check-runtime-update",
     "allow-set-crash-logging",

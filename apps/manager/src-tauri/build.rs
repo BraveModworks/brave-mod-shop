@@ -20,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "get_startup",
     "set_startup",
     "launch_startup_brave",
+    "set_tray_labels",
     "regular_status",
     "check_runtime_update",
     "set_crash_logging",
