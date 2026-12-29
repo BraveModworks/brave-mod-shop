@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-29
 
 ### Features
 
@@ -8,6 +8,7 @@
 - Find mod updates automatically. The manager checks when it opens, every six hours, or daily and after a Brave update. Choose in **Settings › Updates** or during setup, or turn automatic checks off. Updates never install on their own.
 - See available mod updates in the sidebar count, in **Installed** and on the mod's own page. **Updates** shows when the last check ran.
 - Save your mod list to a file and install the same mods on another PC from **Settings › Storage and backups**. The list holds names, IDs and versions. Mod settings aren't included.
+- Apply mods to Brave on Linux x64. This release has no Linux packages.
 
 ### Fixes
 
@@ -24,6 +25,11 @@
 ### Privacy
 
 - Automatic checks send the ID of each installed mod to the marketplace, including mods you imported yourself. **Settings › Privacy** says so.
+
+### Distribution
+
+- Windows x64 only.
+- Includes runtime revision 3 for Brave Release 159.1.101.68. The manager downloads newer runtimes by itself.
 
 ## 0.3.1 - 2026-12-25
 

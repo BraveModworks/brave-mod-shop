@@ -45,10 +45,11 @@ pub(super) struct Features {
     pub(super) trust: Trust,
 }
 
-// These runtimes support stack colors but were published before the v2 sidecar.
+// Runtimes with stack colors that were published before the v2 sidecar, or that
+// a manager includes and so uses before it has downloaded a sidecar.
 // Each manifest binds the exact browser images, controller, launcher and adapter.
 const STACK_PALETTES: &[(u32, &str)] = &[
-    // Brave Release 159.1.101.67 and 159.1.101.68, respectively.
+    // Brave Release 159.1.101.67, then two for 159.1.101.68.
     (
         3,
         "5028fb475b93cd70c8654c43a401d20611efaf719e28e0df32ddc6c2fb25bbf9",
@@ -56,6 +57,10 @@ const STACK_PALETTES: &[(u32, &str)] = &[
     (
         1,
         "4c44d9dfaec50e598c6f1657f506009b564c1b8ec68ba03ad13e3db6787d39ee",
+    ),
+    (
+        3,
+        "0163d219646c7737a672e8e7bce95d0b9a811ce0bec17a1123ba4408832af967",
     ),
 ];
 
