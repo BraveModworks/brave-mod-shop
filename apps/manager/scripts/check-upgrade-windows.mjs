@@ -154,7 +154,12 @@ try {
   // work on a window that another process asked for.
   const manager = processes();
   assert.equal(manager.length, 1);
-  const visible = () => powershell(`(Get-Process -Id ${manager[0]}).MainWindowHandle -ne 0`) === 'True';
+  // Not Process.MainWindowHandle: the manager also has an empty helper window
+  // that always counts as visible.
+  const visible = () => powershell(`Add-Type -Namespace Native -Name Window -MemberDefinition '
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string type, string title);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);'
+    [Native.Window]::IsWindowVisible([Native.Window]::FindWindow([NullString]::Value, 'BraveModworks'))`) === 'True';
   await until('the manager window', async () => visible());
   for (let round = 1; round <= 2; round++) {
     await page.run(`document.querySelector('header button[aria-label="Close"]').click()`);
