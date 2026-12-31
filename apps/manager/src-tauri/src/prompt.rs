@@ -24,7 +24,7 @@ use crate::{with_prefs, Prefs, Res};
 /// Each prompt window is labelled `prompt-<id>`; capabilities/prompt.json
 /// grants `prompt-*` windows the two prompt commands and nothing else.
 const PREFIX: &str = "prompt-";
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 /// A prompt that hasn't drawn by then is closed and counts as cancelled, so a
 /// broken page can't leave the manager disabled behind an invisible window.
 const DRAW_LIMIT: Duration = Duration::from_secs(15);
@@ -111,6 +111,9 @@ struct Request<'a> {
     appearance: AppearancePreferences,
     /// Windows 11 rounds a restored window's corners; the dimmed backdrop follows them.
     rounded: bool,
+    /// WebKitGTK draws nothing before a window is on screen, so on Linux the
+    /// page can't wait for its first frame before it asks to be shown.
+    draws_hidden: bool,
 }
 
 struct Pending {
@@ -190,6 +193,10 @@ pub(crate) async fn confirm(app: &AppHandle, prompt: &Prompt) -> Res<bool> {
     let main = app
         .get_webview_window(MAIN)
         .ok_or("The manager window isn’t available.")?;
+    // The question can come after the window was closed to the notification area.
+    if !main.is_visible().unwrap_or(true) {
+        crate::reveal(app);
+    }
     let (answer, answered) = mpsc::channel();
     let id = app.state::<Prompts>().begin(answer)?;
     let window = match open(app, &main, prompt, id) {
@@ -225,7 +232,8 @@ fn open(app: &AppHandle, main: &WebviewWindow, prompt: &Prompt, id: u64) -> Res<
     let script = script(&Request {
         prompt,
         appearance: appearance(app),
-        rounded: !main.is_maximized().unwrap_or(false),
+        rounded: cfg!(windows) && !main.is_maximized().unwrap_or(false),
+        draws_hidden: cfg!(not(target_os = "linux")),
     })?;
     let window = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App("index.html".into()))
         .title("BraveModworks")
@@ -242,6 +250,8 @@ fn open(app: &AppHandle, main: &WebviewWindow, prompt: &Prompt, id: u64) -> Res<
         .initialization_script(&script)
         .build()
         .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    disable_window_transitions(&window);
     cover(main.inner_position(), main.inner_size(), &window);
     let handle = app.clone();
     window.on_window_event(move |event| {
@@ -259,6 +269,29 @@ fn open(app: &AppHandle, main: &WebviewWindow, prompt: &Prompt, id: u64) -> Res<
     Ok(window)
 }
 
+/// Windows would otherwise animate the entire transparent window, including
+/// the dim layer. Limit this preference to the prompt before its first show.
+#[cfg(windows)]
+fn disable_window_transitions(window: &WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
+    };
+
+    if let Ok(hwnd) = window.hwnd() {
+        let disabled = 1_i32;
+        // SAFETY: the live prompt owns this HWND. DWM copies the BOOL during the call.
+        // A compositor without this option can still show the confirmation.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd.0,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                std::ptr::from_ref(&disabled).cast(),
+                std::mem::size_of_val(&disabled) as u32,
+            );
+        }
+    }
+}
+
 /// Lays the prompt exactly over the manager's client area.
 fn cover(
     position: tauri::Result<PhysicalPosition<i32>>,
@@ -269,6 +302,11 @@ fn cover(
         let _ = prompt.set_position(position);
         let _ = prompt.set_size(size);
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn is_open(app: &AppHandle) -> bool {
+    app.state::<Prompts>().current().is_some()
 }
 
 /// Keeps an open prompt over the manager when the manager moves or resizes.
@@ -335,6 +373,7 @@ mod tests {
             prompt: &prompt,
             appearance: AppearancePreferences::default(),
             rounded: true,
+            draws_hidden: true,
         })
         .unwrap();
         let json = script

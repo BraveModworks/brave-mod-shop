@@ -4,7 +4,10 @@
 pub mod row_policy;
 #[cfg(feature = "runtime-tab-preview")]
 pub mod runtime_preview;
+#[cfg(feature = "runtime-tab-preview")]
+pub mod runtime_preview_v2;
 pub mod tab_session;
+pub mod v2;
 
 use bms_sdk::row_layout::{plan_rows, RowIntent, RowItem};
 pub const CAPACITY: usize = 32;

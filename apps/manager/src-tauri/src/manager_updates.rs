@@ -10,29 +10,33 @@ pub(crate) struct UpdateStatus {
     current: String,
     enabled: bool,
     version: Option<String>,
+    /// A package manager owns this copy, so installing opens the release page.
+    manual: bool,
 }
 
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(any(all(windows, feature = "regular-profile-dev"), target_os = "linux"))]
 pub(crate) mod github;
-#[cfg(all(windows, feature = "regular-profile-dev"))]
+#[cfg(any(all(windows, feature = "regular-profile-dev"), target_os = "linux"))]
 pub(crate) mod release;
 
 #[tauri::command]
 pub(crate) async fn check_manager_update(app: AppHandle) -> Res<UpdateStatus> {
     let current = app.package_info().version.to_string();
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(any(all(windows, feature = "regular-profile-dev"), target_os = "linux"))]
     if github::enabled(&app) {
         let update = github::check(&app).await?;
         return Ok(UpdateStatus {
             current,
             enabled: true,
             version: update.map(|u| u.version),
+            manual: github::manual(),
         });
     }
     Ok(UpdateStatus {
         current,
         enabled: false,
         version: None,
+        manual: false,
     })
 }
 
@@ -42,9 +46,9 @@ pub(crate) async fn install_manager_update(
     s: State<'_, Store>,
     version: String,
 ) -> Res<()> {
-    #[cfg(all(windows, feature = "regular-profile-dev"))]
+    #[cfg(any(all(windows, feature = "regular-profile-dev"), target_os = "linux"))]
     return github::install(app, s, version).await;
-    #[cfg(not(all(windows, feature = "regular-profile-dev")))]
+    #[cfg(not(any(all(windows, feature = "regular-profile-dev"), target_os = "linux")))]
     {
         let _ = (app, s, version);
         Err("appUpdate.desktopUnavailable".into())

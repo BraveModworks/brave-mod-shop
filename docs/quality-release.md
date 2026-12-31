@@ -48,6 +48,14 @@ After changing visibility, test an anonymous recursive clone and verify that pub
 
 Version the host, SDK, catalog schema and adapter separately and use semver for public interfaces. Publish release notes with features, fixes, performance, compatibility, known limitations and rollback steps. Before public distribution, review third-party licenses and notices, distribution terms, branding clearance and the privacy statement. See [Licensing](../LICENSING.md) for the source terms.
 
+### Brave runtime automation
+
+The stable runtime workflow checks the latest official Windows x64 Brave release at minutes 17 and 47 each hour. Completion of the scheduled Beta preflight also triggers a stable check. GitHub schedules can be delayed. Each check plans from the current official release and published runtime revisions. Automatic attempts for the same archive are limited to one per two-hour UTC window. A manual dry run bypasses that limit and can test a different runtime source. Select `force_revision` with `dry_run` to rebuild a Brave version that already has a published runtime.
+
+The daily Beta preflight records separate results for verified compatibility, a required ABI mismatch, and unavailable or unverifiable symbols. It opens or updates the Beta tracking issue for a confirmed required ABI mismatch and closes it after a compatible check. Manual Beta and Nightly checks report results in Actions.
+
+Runtime prereleases keep the v1 tag, `runtime.json`, and the three full runtime binaries. `runtime-compat.json` binds capabilities and the verified group-border status to the exact manifest SHA-256. A publication step can sign those compatibility bytes with a PKCS#8 PEM Ed25519 key from `BMS_RUNTIME_COMPAT_SIGNING_KEY`. The raw signature covers `BMW-RUNTIME-COMPAT-V1`, a zero byte, and the entire sidecar. A compact `runtime-delta.bin` may accompany the full assets when the previous runtime gives a smaller verified update.
+
 ## Distribution ownership
 
 Publish manager setup executables, manager-only notices and checksums, and exact build provenance in [shop releases](https://github.com/BraveModworks/brave-mod-shop/releases). This repository owns the manager source, shared runtime, and release distribution. Release tags identify the exact source revision. Maintain the manager changelog in `apps/manager/CHANGELOG.md`. Keep manager releases independent of mod versions and do not bundle or preinstall mods. Use SemVer (major for breaking changes, minor for features, patch for compatible fixes); preview tags use `vMAJOR.MINOR.PATCH-sdk-preview.N`. Pre-1.0 minor releases may include explicitly documented breaking changes. The SDK native development-preview manager checks the official shop GitHub releases and requires the published installer asset SHA-256 digest and size over HTTPS. Channel isolation, explicit consent and release qualification remain mandatory. Independent package signatures and production catalog trust are not changed.

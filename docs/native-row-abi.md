@@ -82,3 +82,25 @@ The value ABI and actual unsigned-package replay passed on Windows x64,
 including active group switching and repeated fit/refusal. This is not a
 production install mechanism, user grant, or authenticated broker session.
 Live placement/restoration and signed adapter admission remain unqualified.
+
+## Expanded multi-window and 512-item ABI (v2)
+
+For high tab counts and multi-window sessions,
+`native/layout-abi/bms_runtime_tab_v2.h` defines pointer-passed fixed-size
+records so large observations never consume UI-thread stack space:
+
+- `bms_layout::PolicyObservationV2` and `bms_layout::ResponseV2` (each 4,112
+  bytes) hold up to 512 visible items and 255 tab groups per window.
+- `bms_group::FrameV2` (12,352 bytes) captures up to 512 tabs and groups for
+  `bms_runtime_tab_group_v2`.
+- `bms_prepare_runtime_tab_v2`, `bms_runtime_tab_rows_v2`,
+  `bms_forget_runtime_window_v2`, and `bms_retire_runtime_tab_v2` track
+  independent per-window state within a single admitted package session and
+  accept an optional validated `max_stack_members` override (`0` for the
+  bundle default, or `2–512`).
+- Crowded rows use the SDK's compressed overlap planner (`plan_rows_compressed`)
+  instead of failing at a 32-item cap.
+
+Compile `native/layout-abi/abi_smoke_v2.cpp` against `bms_native_layout.lib`
+built with `--features runtime-tab-preview` to verify the C++/Rust v2 ABI
+layout and refusal semantics.

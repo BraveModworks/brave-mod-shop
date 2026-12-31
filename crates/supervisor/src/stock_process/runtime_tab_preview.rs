@@ -22,6 +22,8 @@ use fixture::validate_fixture;
 use interactive::RunMode;
 pub use interactive::{InteractivePreviewControl, InteractivePreviewState};
 use lease::{unix_now, Lease};
+#[cfg(feature = "regular-profile-preview")]
+pub use regular::RegularBuildDigests;
 
 /// All paths, pins, scope and the consented digest come from the trusted
 /// qualification controller. The package cannot choose any of them.
@@ -38,6 +40,7 @@ pub struct RuntimeTabPreview<'a> {
     pub approved_package_digest: [u8; 32],
     pub package_expires_at: u64,
     pub scope: Scope,
+    pub max_stack_members: u16,
 }
 
 struct Images {
@@ -122,9 +125,14 @@ impl RuntimeTabPreview<'_> {
             }
             _ => validate_fixture(self.fixture_root, self.brave_version)?,
         };
-        let offer =
-            TabPackageOffer::new(self.package, self.approved_package_digest, self.scope, true)
-                .map_err(|_| io::Error::other("exact preview package or scope refused"))?;
+        let offer = TabPackageOffer::new_with_max_stack_members(
+            self.package,
+            self.approved_package_digest,
+            self.scope,
+            true,
+            self.max_stack_members,
+        )
+        .map_err(|_| io::Error::other("exact preview package or scope refused"))?;
         let now = unix_now()?;
         let registry = VerifiedRegistry::verify(
             self.registry_payload,

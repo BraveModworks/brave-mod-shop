@@ -1,6 +1,6 @@
 //! The real shortcuts, Apps entry and known folders for the current Windows user.
 
-use super::ops::{Entry, EntryValue, System};
+use super::ops::{Entry, EntryValue, Product, System};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -23,11 +23,11 @@ use winreg::{enums::HKEY_CURRENT_USER, RegKey, RegValue};
 /// Per-user entries here appear in Settings › Apps and Control Panel.
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
-fn io_error(e: windows::core::Error) -> io::Error {
+pub(super) fn io_error(e: windows::core::Error) -> io::Error {
     io::Error::other(e.message())
 }
 
-fn known_folder(id: &GUID) -> io::Result<PathBuf> {
+pub(super) fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     // SAFETY: the returned buffer is owned by us and freed once copied.
     unsafe {
         let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).map_err(io_error)?;
@@ -56,31 +56,51 @@ fn not_found(e: &io::Error) -> bool {
 
 pub struct Windows;
 
+pub(super) fn with_shell_link<T>(
+    action: impl FnOnce(IShellLinkW) -> windows::core::Result<T>,
+) -> io::Result<T> {
+    // SAFETY: the link is released before balancing COM initialization on this thread.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let result = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).and_then(action);
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        result.map_err(io_error)
+    }
+}
+
+pub(super) fn save_link(
+    link: &Path,
+    target: &Path,
+    description: &str,
+    arguments: &str,
+) -> io::Result<()> {
+    // SAFETY: the strings live through each synchronous shell call.
+    with_shell_link(|shell| unsafe {
+        shell.SetArguments(&HSTRING::from(arguments))?;
+        shell.SetPath(&HSTRING::from(target.as_os_str()))?;
+        if let Some(dir) = target.parent() {
+            shell.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+        }
+        shell.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
+        shell.SetDescription(&HSTRING::from(description))?;
+        shell
+            .cast::<IPersistFile>()?
+            .Save(&HSTRING::from(link.as_os_str()), true)
+    })
+}
+
 impl System for Windows {
     /// Every value of the entry as it was, or `None` when there was no entry.
     type Snapshot = Option<Vec<(String, RegValue<'static>)>>;
 
+    fn remove_startup(&self, product: &Product, target: &Path) -> io::Result<bool> {
+        super::startup::remove(product, target)
+    }
+
     fn shortcut(&self, link: &Path, target: &Path, description: &str) -> io::Result<()> {
-        // SAFETY: plain COM calls on interfaces this function creates and releases.
-        unsafe {
-            let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let result = (|| -> windows::core::Result<()> {
-                let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-                shell.SetPath(&HSTRING::from(target.as_os_str()))?;
-                if let Some(dir) = target.parent() {
-                    shell.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
-                }
-                shell.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
-                shell.SetDescription(&HSTRING::from(description))?;
-                shell
-                    .cast::<IPersistFile>()?
-                    .Save(&HSTRING::from(link.as_os_str()), true)
-            })();
-            if init.is_ok() {
-                CoUninitialize();
-            }
-            result.map_err(io_error)
-        }
+        save_link(link, target, description, "")
     }
 
     fn entry(&self, key: &str) -> io::Result<Option<Entry>> {

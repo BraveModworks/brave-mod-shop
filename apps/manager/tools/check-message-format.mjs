@@ -28,7 +28,7 @@ const examples = {
 };
 const date = new Date(2026, 0, 1, 14, 5);
 for (const [tag, expected] of Object.entries(examples)) {
-  assert.equal(setLocale(tag), tag);
+  assert.equal(await setLocale(tag), tag);
   for (const [count, result] of expected.entries()) {
     assert.equal(tr('settings.versions', { count }), result);
   }
@@ -38,8 +38,18 @@ for (const [tag, expected] of Object.entries(examples)) {
   assert.ok(tr('settings.searchMatches', { count: 2, query: text }).includes(text));
   assert.throws(() => tr('settings.versions'), /count/);
 }
-assert.equal(setLocale('unsupported'), 'en-US');
+assert.equal(await setLocale('unsupported'), 'en-US');
 assert.equal(tr('settings.versions', { count: 1 }), '1 version');
-assert.equal(setLocale('de'), 'de');
+assert.equal(await setLocale('de'), 'de');
 assert.equal(tr('settings.versions', { count: 1 }), '1 Version');
+// Messages without ICU syntax skip the formatter. That must never change the text.
+for (const tag of Object.keys(examples)) {
+  await setLocale(tag);
+  const catalog = JSON.parse(readFileSync(new URL(`../src/lib/locales/${tag}.json`, import.meta.url), 'utf8'));
+  for (const [key, message] of Object.entries(catalog)) {
+    if (!/[{}']/.test(message)) {
+      assert.equal(tr(key), String(new formatjs.IntlMessageFormat(message, tag, undefined, { ignoreTag: true }).format({})), key);
+    }
+  }
+}
 console.log('Production formatter: locale switching, fallback, plurals, numbers, times and literal interpolation passed.');

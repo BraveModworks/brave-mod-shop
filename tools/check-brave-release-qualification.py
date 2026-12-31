@@ -29,10 +29,9 @@ def github(endpoint):
     return json.loads(output)
 
 
-def windows_asset(release, tag):
-    name = f"brave-{tag}-win32-x64.zip"
+def release_asset(release, tag, name):
     assets = [asset for asset in release["assets"] if asset["name"] == name]
-    require(len(assets) == 1, "Expected one official Windows x64 archive")
+    require(len(assets) == 1, f"Expected one official {name}")
     asset = assets[0]
     url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{name}"
     require(asset["state"] == "uploaded" and asset["browser_download_url"] == url,
@@ -56,7 +55,9 @@ def official_release(get=github):
     published = datetime.fromisoformat(release["published_at"])
     require(published.tzinfo is not None, "Missing release publication timezone")
     name = release["name"]
-    chromium = CHROMIUM.search(name.strip()) if isinstance(name, str) else None
+    title = name.strip() if isinstance(name, str) else ""
+    require(title.startswith(f"Release {tag} "), "Expected an official stable release title")
+    chromium = CHROMIUM.search(title)
     require(chromium, "Release title does not identify a Chromium build")
 
     ref = get(f"git/ref/tags/{tag}")
@@ -77,7 +78,7 @@ def official_release(get=github):
         "tag": tag, "release_id": release["id"], "release_url": RELEASE_URL + tag,
         "published_at": published.isoformat(), "brave_source_revision": commit["sha"],
         "windows_x64_build": f"{chromium.group(1)}.{tag[1:]}",
-        "windows_x64_archive": windows_asset(release, tag),
+        "windows_x64_archive": release_asset(release, tag, f"brave-{tag}-win32-x64.zip"),
     }
 
 

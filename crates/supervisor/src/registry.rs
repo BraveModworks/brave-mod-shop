@@ -6,7 +6,7 @@ use std::collections::HashSet;
 pub const SIGNING_DOMAIN: &[u8] = b"BMS-ADAPTER-REGISTRY-V1\0";
 const MAX_PAYLOAD: usize = 256 * 1024;
 const MAX_ENTRIES: usize = 128;
-const MAX_LIFETIME: u64 = 31 * 24 * 60 * 60;
+pub(crate) const MAX_LIFETIME: u64 = 31 * 24 * 60 * 60;
 const MAX_IMAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_ADAPTER_BYTES: u64 = 64 * 1024 * 1024;
 const HOST_ABI: u32 = 1;

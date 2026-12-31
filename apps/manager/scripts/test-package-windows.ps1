@@ -20,6 +20,7 @@ $ordinary = & $package -Config (Join-Path $app 'src-tauri/tauri.preview-bundle.j
 Assert-True ($standard.Identifier -eq 'community.bravemodworks.manager') 'Standard identifier changed.'
 Assert-True ($ordinary.Identifier -eq 'community.bravemodworks.preview') 'Ordinary preview identifier changed.'
 Assert-True ($standard.ProductName -eq 'BraveModworks Manager' -and $standard.MainBinaryName -eq 'bms-manager-app') 'Standard installation identity changed.'
+Assert-True ($standard.SetupFileName -ceq "BraveModworks Manager_$($standard.Version)_x64-setup.exe") 'Standard setup name changed.'
 Assert-True ($ordinary.ProductName -eq 'BraveModworks Developer Preview' -and $ordinary.MainBinaryName -eq 'bms-manager-preview') 'Ordinary installation identity changed.'
 Assert-True ('--features' -notin $standard.Arguments -and '--features' -notin $ordinary.Arguments) 'Default feature flags changed.'
 
@@ -49,6 +50,36 @@ try {
     Assert-True ($validated.MainBinaryName -eq 'bms-manager-sdk-native-preview') 'Native binary name incorrect.'
     Assert-True (($validated.Arguments -join ' ') -like '*--features regular-profile-dev -- --locked') 'Native feature missing.'
     Assert-True ($validated.RuntimeManifestSha256 -eq $pin) 'Manifest pin not retained.'
+
+    $beta = @{ Beta = $true; RuntimeAssets = $root; RuntimeManifestSha256 = $pin; ValidateOnly = $true }
+    $validatedBeta = & $package @beta
+    Assert-True ($validatedBeta.ProductName -eq 'BraveModworks') 'Beta product name incorrect.'
+    Assert-True ($validatedBeta.Identifier -eq 'community.bravemodworks.manager') 'Beta identifier incorrect.'
+    Assert-True ($validatedBeta.MainBinaryName -eq 'BraveModworks') 'Beta binary name incorrect.'
+    Assert-True ($validatedBeta.Version -cmatch '^\d+\.\d+\.\d+-beta\.\d+$') 'Beta version incorrect.'
+    # Released managers look for this exact asset name on GitHub.
+    Assert-True ($validatedBeta.SetupFileName -ceq 'BraveModworks-setup.exe') 'Beta installer cannot be discovered by the GitHub updater.'
+    Assert-True ($validated.SetupFileName -ceq "$($validated.ProductName)_$($validated.Version)_x64-setup.exe") 'SDK preview setup name changed.'
+    Assert-True (($validatedBeta.Arguments -join ' ') -like '*--features regular-profile-dev -- --locked') 'Beta feature missing.'
+    Assert-Refused { & $package -Beta -ValidateOnly } 'requires reviewed runtime assets'
+    Assert-Refused { & $package -SdkNativePreview -Beta -RuntimeAssets $root -RuntimeManifestSha256 $pin -ValidateOnly } 'not both'
+    Assert-Refused { & $package -Config (Join-Path $app 'src-tauri/tauri.beta.json') -ValidateOnly } 'explicit -Beta or -Stable opt-in'
+
+    $stable = @{ Stable = $true; RuntimeAssets = $root; RuntimeManifestSha256 = $pin; ValidateOnly = $true }
+    $public = & $package @stable
+    foreach ($key in 'ProductName', 'Identifier', 'MainBinaryName', 'SetupFileName', 'RuntimeManifestSha256') {
+        Assert-True ($public.$key -ceq $validatedBeta.$key) "Stable $key must match the Beta upgrade path."
+    }
+    $packageVersion = (Get-Content (Join-Path $app 'package.json') -Raw | ConvertFrom-Json).version
+    Assert-True ($public.Version -ceq $packageVersion) 'Stable version differs from the UI.'
+    Assert-True ($validated.Version.StartsWith("$packageVersion-sdk-preview.")) 'SDK preview version differs from the base.'
+    Assert-True ($public.Version -cmatch '^\d+\.\d+\.\d+$') 'Stable version incorrect.'
+    Assert-True (($public.Arguments -join ' ') -like '*tauri.stable.json --features regular-profile-dev -- --locked') 'Stable build arguments incorrect.'
+    Assert-Refused { & $package -Stable -ValidateOnly } 'requires reviewed runtime assets'
+    Assert-Refused { & $package @stable -NoBuild } 'requires its dedicated configuration'
+    Assert-Refused { & $package @stable -Beta } 'not both'
+    Assert-Refused { & $package @stable -SdkNativePreview } 'not both'
+    Assert-Refused { & $package -Config (Join-Path $app 'src-tauri/tauri.stable.json') -ValidateOnly } 'explicit -Beta or -Stable opt-in'
 
     Assert-Refused { & $package -SdkNativePreview -ValidateOnly } 'requires reviewed runtime assets'
     Assert-Refused { & $package -RuntimeAssets $root -ValidateOnly } 'require explicit'

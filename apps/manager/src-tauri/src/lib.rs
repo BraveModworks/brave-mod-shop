@@ -7,14 +7,22 @@ mod font_inventory;
 mod image_picker;
 #[cfg(windows)]
 mod installer;
+#[cfg(target_os = "linux")]
+mod linux;
 mod manager_updates;
 mod marketplace;
+mod mod_list;
 mod preview_settings;
 mod projects;
 mod prompt;
 mod regular_runtime;
+#[cfg(windows)]
+mod signal;
 #[cfg(feature = "signed-test-qualification")]
 mod signed_qualification;
+mod startup;
+#[cfg(windows)]
+mod tray;
 
 use projects::Projects;
 
@@ -45,6 +53,61 @@ struct Store {
 }
 
 type Res<T> = Result<T, String>;
+
+impl Store {
+    fn unopened(data: Option<&Path>) -> Self {
+        Self {
+            manager: Mutex::new(Err(StoreProblem::unavailable(
+                "The store is still opening.",
+            ))),
+            regular: Mutex::new(regular_runtime::RegularRuntime::unopened()),
+            dir: data.map(|d| d.join("preview-store")).unwrap_or_default(),
+            plan: Mutex::new(None),
+        }
+    }
+
+    /// Verify and open everything while holding both locks. Call `locked` once
+    /// they are held: from then on, a command waits for the opened stores.
+    fn open(&self, data: Res<PathBuf>, locked: impl FnOnce()) {
+        let mut manager = self.manager.lock().unwrap_or_else(|e| e.into_inner());
+        let regular = self.regular.lock();
+        locked();
+        let Ok(mut regular) = regular else { return };
+        *manager = data
+            .as_ref()
+            .map_err(StoreProblem::unavailable)
+            .and_then(|_| open_store(&self.dir));
+        *regular = regular_runtime::RegularRuntime::new(
+            data.map(|d| d.join("regular-tab-runtime"))
+                .unwrap_or_default(),
+        );
+        #[cfg(native_runtime)]
+        if manager.is_ok() {
+            regular.log_manager_start();
+        }
+    }
+}
+
+/// Opening the stores verifies every imported mod and the bundled runtime.
+/// Doing that in `setup` kept the window blank until it was done.
+fn open_in_background(app: tauri::AppHandle, data: Res<PathBuf>) -> std::io::Result<()> {
+    let (send, locked) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("open-stores".into())
+        .spawn(move || {
+            app.state::<Store>().open(data, || {
+                let _ = send.send(());
+            });
+            #[cfg(native_runtime)]
+            {
+                regular_runtime::update::start(&app);
+                regular_runtime::prune_sessions(&app);
+            }
+        })?;
+    // Returns as soon as the thread holds the locks, or has ended.
+    let _ = locked.recv();
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +193,7 @@ struct Bundle {
     settings: Vec<Setting>,
     grouped_setting_count: usize,
     native_tab_policy: bool,
+    native_claim: Option<regular_runtime::plan::Claim>,
 }
 
 fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
@@ -145,6 +209,7 @@ fn bundle(package: &ValidatedMod, sha256: String, size: u64) -> Bundle {
             .form_settings()
             .map_or(0, |schema| schema.field_count()),
         native_tab_policy: bms_manager::supports_native_tab_policy(package),
+        native_claim: regular_runtime::plan::claim(package),
     }
 }
 
@@ -325,24 +390,27 @@ async fn storage_usage(s: State<'_, Store>) -> Res<Usage> {
     })
 }
 
-/// Opens the preview store in File Explorer. The path is the app's own, never one from the webview.
+/// Opens the preview store in the system file manager. The path is the app's own, never one from the webview.
 #[tauri::command]
 async fn open_store_folder(s: State<'_, Store>) -> Res<()> {
+    #[cfg(any(windows, target_os = "linux"))]
+    if s.dir.as_os_str().is_empty() || !s.dir.is_dir() {
+        return Err("The preview store folder is not available yet.".into());
+    }
+    #[cfg(target_os = "linux")]
+    return linux::open(s.dir.as_os_str());
     #[cfg(windows)]
     {
-        if s.dir.as_os_str().is_empty() || !s.dir.is_dir() {
-            return Err("The preview store folder is not available yet.".into());
-        }
         std::process::Command::new(installer::win::system_exe("explorer.exe"))
             .arg(&s.dir)
             .spawn()
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = s;
-        Err("Opening the folder is only available on Windows.".into())
+        Err("Opening the folder isn’t available on this system.".into())
     }
 }
 
@@ -403,11 +471,12 @@ async fn run_cleanup(s: State<'_, Store>) -> Res<Cleaned> {
 struct BraveInstall {
     channel: &'static str,
     path: Option<String>,
-    /// Full build, e.g. 158.1.100.59; None when the channel isn't installed.
+    /// Full build, e.g. 158.1.100.59; None when it isn't installed or can't be read.
     build: Option<String>,
 }
 
 /// Newest `a.b.c.d` version directory inside a Brave `Application` folder.
+#[cfg(any(not(target_os = "linux"), test))]
 fn latest_build(app_dir: &Path) -> Option<String> {
     let parse = |s: &str| -> Option<Vec<u32>> {
         let parts: Vec<u32> = s
@@ -426,6 +495,7 @@ fn latest_build(app_dir: &Path) -> Option<String> {
         .map(|(_, n)| n)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn brave_search_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for var in [
@@ -460,6 +530,7 @@ fn brave_search_roots() -> Vec<PathBuf> {
     roots
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 fn detect_brave_in(roots: &[PathBuf]) -> Vec<BraveInstall> {
     [
         ("Release", "Brave-Browser"),
@@ -486,7 +557,10 @@ fn detect_brave_in(roots: &[PathBuf]) -> Vec<BraveInstall> {
 
 /// Read-only detection from standard install folders. Never launches Brave or opens a profile.
 #[tauri::command]
-async fn detect_brave() -> Vec<BraveInstall> {
+async fn detect_brave(#[allow(unused_variables)] app: tauri::AppHandle) -> Vec<BraveInstall> {
+    #[cfg(target_os = "linux")]
+    return linux::brave::detect(app.path().data_dir().ok().as_deref());
+    #[cfg(not(target_os = "linux"))]
     detect_brave_in(&brave_search_roots())
 }
 
@@ -526,7 +600,20 @@ async fn form_normalize(schema: String, key: String, value: Value) -> Res<Value>
 
 // ---- Preferences (bms_manager::preferences) -------------------------------------
 
-struct Prefs(Mutex<Result<PreferenceStore, String>>);
+/// Opened on first use, which is the webview asking for its appearance.
+struct Prefs {
+    data: Res<PathBuf>,
+    store: Mutex<Option<Res<PreferenceStore>>>,
+}
+
+impl Prefs {
+    fn new(data: Res<PathBuf>) -> Self {
+        Self {
+            data,
+            store: Mutex::new(None),
+        }
+    }
+}
 
 fn open_prefs(dir: &Path) -> Res<PreferenceStore> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -543,7 +630,13 @@ fn open_prefs(dir: &Path) -> Res<PreferenceStore> {
 }
 
 fn with_prefs<T>(p: &State<'_, Prefs>, f: impl FnOnce(&mut PreferenceStore) -> Res<T>) -> Res<T> {
-    match &mut *p.0.lock().unwrap_or_else(|e| e.into_inner()) {
+    let open = || open_prefs(&p.data.clone()?.join("preferences"));
+    match p
+        .store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(open)
+    {
         Ok(store) => f(store),
         Err(e) => Err(format!("Preferences couldn’t be opened: {e}")),
     }
@@ -552,6 +645,20 @@ fn with_prefs<T>(p: &State<'_, Prefs>, f: impl FnOnce(&mut PreferenceStore) -> R
 #[tauri::command]
 async fn get_preferences(p: State<'_, Prefs>) -> Res<PreferenceSnapshot> {
     with_prefs(&p, |s| s.snapshot().map_err(|e| e.to_string()))
+}
+
+/// `--bg` of the light theme in tokens.css.
+const LIGHT_BACKGROUND: tauri::window::Color = tauri::window::Color(247, 248, 250, 255);
+
+fn opens_light(prefs: &State<'_, Prefs>, system: Option<tauri::Theme>) -> bool {
+    use bms_manager::preferences::Theme;
+    with_prefs(prefs, |s| s.snapshot().map_err(|e| e.to_string())).is_ok_and(|saved| {
+        match saved.preferences.appearance.theme {
+            Theme::Light => true,
+            Theme::System => system == Some(tauri::Theme::Light),
+            Theme::Dark => false,
+        }
+    })
 }
 
 /// Revision-bound: a stale webview write is refused instead of overwriting a newer edit.
@@ -591,6 +698,27 @@ fn reset_preference_group(
     store
         .reset(expected_revision, group)
         .map_err(|e| e.to_string())
+}
+
+/// Brings the manager's window back from the notification area or taskbar.
+pub(crate) fn reveal(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window(prompt::MAIN) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// The notification-area menu in the manager's language. Only Windows has one.
+#[tauri::command]
+async fn set_tray_labels(app: tauri::AppHandle, open: String, quit: String) -> Res<()> {
+    #[cfg(windows)]
+    return tray::set_labels(&app, &open, &quit);
+    #[cfg(not(windows))]
+    {
+        let _ = (app, open, quit);
+        Ok(())
+    }
 }
 
 // ---- Author projects (bms_sdk::project) -----------------------------------------
@@ -634,12 +762,19 @@ pub fn run() {
         match installer::win::SingleInstance::acquire_named(&mutex_name) {
             Some(guard) => guard,
             None => {
-                if !installer::win::focus_existing_window(title) {
+                if !signal::show_running(&context.config().identifier)
+                    && !installer::win::focus_existing_window(title)
+                {
                     installer::win::message(title, "BraveModworks Manager is already running.");
                 }
                 return;
             }
         }
+    };
+    #[cfg(target_os = "linux")]
+    let listener = match linux::instance::claim(&context.config().identifier) {
+        linux::instance::Claim::First(listener) => listener,
+        linux::instance::Claim::Running => return,
     };
     #[cfg(windows)]
     if tauri::webview_version().is_err() {
@@ -652,7 +787,12 @@ pub fn run() {
     }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .manage(startup::SignIn::new(&args))
+        .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            if let Some(listener) = listener {
+                linux::instance::listen(app.handle().clone(), listener);
+            }
             if let Some(window) = app.get_webview_window("main") {
                 if let Ok(Some(monitor)) = window.current_monitor() {
                     let scale = monitor.scale_factor();
@@ -668,54 +808,41 @@ pub fn run() {
                     }
                 }
             }
-            let dir = app
-                .path()
-                .app_data_dir()
-                .map(|d| d.join("preview-store"))
-                .map_err(StoreProblem::unavailable);
+            #[cfg(target_os = "linux")]
+            let data = linux::data_dir(app.handle());
+            #[cfg(not(target_os = "linux"))]
             let data = app.path().app_data_dir().map_err(|e| e.to_string());
-            let manager = dir.clone().and_then(|d| open_store(&d));
-            app.manage(Prefs(Mutex::new(
-                data.clone()
-                    .and_then(|d| open_prefs(&d.join("preferences"))),
-            )));
-            app.manage(Projects::new(data));
-            let regular = regular_runtime::RegularRuntime::new(
-                dir.as_ref()
-                    .ok()
-                    .and_then(|d| d.parent())
-                    .map(|d| d.join("regular-tab-runtime"))
-                    .unwrap_or_default(),
-            );
-            #[cfg(all(windows, feature = "regular-profile-dev"))]
-            if manager.is_ok() {
-                regular.log_manager_start();
-            }
-            app.manage(Store {
-                manager: Mutex::new(manager),
-                regular: Mutex::new(regular),
-                dir: dir.unwrap_or_default(),
-                plan: Mutex::new(None),
-            });
+            app.manage(Prefs::new(data.clone()));
+            app.manage(Projects::new(data.clone()));
             app.manage(prompt::Prompts::default());
-            #[cfg(all(windows, feature = "regular-profile-dev"))]
-            regular_runtime::update::start(app.handle());
+            app.manage(Store::unopened(data.as_deref().ok()));
+            open_in_background(app.handle().clone(), data)?;
+            // Without an icon to bring the window back, closing it still quits.
+            #[cfg(windows)]
+            let _ = tray::create(app.handle());
+            if let Some(window) = app.get_webview_window("main") {
+                // The configured color is the dark one. Match a light theme before
+                // the page draws, so the window opens without a flash.
+                if opens_light(&app.state::<Prefs>(), window.theme().ok()) {
+                    let _ = window.set_background_color(Some(LIGHT_BACKGROUND));
+                }
+            }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if matches!(
-                event,
-                tauri::WindowEvent::Moved(_)
-                    | tauri::WindowEvent::Resized(_)
-                    | tauri::WindowEvent::ScaleFactorChanged { .. }
-            ) {
-                prompt::follow(window);
-            }
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Moved(_)
+            | tauri::WindowEvent::Resized(_)
+            | tauri::WindowEvent::ScaleFactorChanged { .. } => prompt::follow(window),
+            #[cfg(windows)]
+            tauri::WindowEvent::CloseRequested { api, .. } => tray::close(window, api),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             marketplace::marketplace_page,
             marketplace::marketplace_listing,
             marketplace::marketplace_status,
+            marketplace::marketplace_icon,
+            marketplace::marketplace_install,
             store_status,
             migrate_preview_store,
             diagnostics::export_diagnostics,
@@ -727,8 +854,14 @@ pub fn run() {
             set_safe_mode,
             manager_updates::check_manager_update,
             manager_updates::install_manager_update,
+            startup::get_startup,
+            startup::set_startup,
+            startup::launch_startup_brave,
+            set_tray_labels,
             regular_runtime::commands::regular_status,
+            regular_runtime::commands::check_runtime_update,
             regular_runtime::commands::set_crash_logging,
+            regular_runtime::commands::plan_regular_previews,
             regular_runtime::commands::enable_regular_preview,
             regular_runtime::commands::disable_regular_preview,
             regular_runtime::commands::recover_regular_preview,
@@ -739,6 +872,8 @@ pub fn run() {
             open_store_folder,
             plan_cleanup,
             run_cleanup,
+            mod_list::export_mod_list,
+            mod_list::read_mod_list,
             detect_brave,
             form_schema_check,
             form_normalize,
@@ -755,7 +890,18 @@ pub fn run() {
             prompt::prompt_ready,
             prompt::prompt_answer,
         ])
-        .run(context);
+        .build(context)
+        .map(|app| {
+            app.run(|_app, _event| {
+                // Leave a normal Brave behind, not one waiting for a manager.
+                #[cfg(all(native_runtime, target_os = "linux"))]
+                if matches!(_event, tauri::RunEvent::Exit) {
+                    if let Ok(mut runtime) = _app.state::<Store>().regular.lock() {
+                        runtime.leave();
+                    }
+                }
+            })
+        });
     if let Err(error) = result {
         #[cfg(windows)]
         installer::win::message(
@@ -780,6 +926,38 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn commands_wait_for_stores_that_open_in_the_background() {
+        let data = scratch("background-open");
+        let store = std::sync::Arc::new(Store::unopened(Some(&data)));
+        assert!(store.manager.lock().unwrap().is_err());
+        let (send, locked) = std::sync::mpsc::channel();
+        let opening = store.clone();
+        let root = data.clone();
+        let thread = std::thread::spawn(move || {
+            opening.open(Ok(root), || {
+                send.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            });
+        });
+        locked.recv().unwrap();
+        // The lock is held already, so this sees the opened store only.
+        assert_eq!(
+            store.manager.lock().unwrap().as_ref().unwrap().revision(),
+            1
+        );
+        assert!(store.regular.lock().is_ok());
+        assert!(store.dir.join("state.json").is_file());
+        thread.join().unwrap();
+
+        let missing = Store::unopened(None);
+        missing.open(Err("No data folder".into()), || {});
+        let problem = missing.manager.lock().unwrap();
+        assert_eq!(problem.as_ref().err().unwrap().message, "No data folder");
+        drop(store);
+        fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

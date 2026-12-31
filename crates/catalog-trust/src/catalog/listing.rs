@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+/// One package can cover both; authors never publish per-platform files.
+const PLATFORMS: [&str; 2] = ["windows-x64", "linux-x64"];
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AuthorClaim {
@@ -227,7 +230,10 @@ pub(super) fn parse(raw: Value, files: Vec<Value>, chooser: bool) -> Result<Auth
         || !repository(&listing.repository)
         || !doc_path(&listing.documentation_path)
         || !doc_path(&listing.changelog_path)
-        || compat.platforms != ["windows-x64"]
+        || compat.platforms.is_empty()
+        || !unique(&compat.platforms, PLATFORMS.len(), |p| {
+            PLATFORMS.contains(&p)
+        })
         || !unique(&compat.tested_brave_builds, 32, brave_build)
         || (chooser && !compat.tested_brave_builds.is_empty())
     {
@@ -244,4 +250,49 @@ pub(super) fn parse(raw: Value, files: Vec<Value>, chooser: bool) -> Result<Auth
         compatibility: listing.compatibility,
         data_use: listing.data_use,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn accepts(platforms: Value) -> bool {
+        let digest = "0".repeat(64);
+        let raw = json!({
+            "schemaVersion": 1,
+            "authors": [{"name": "Example", "role": "author"}],
+            "summary": "Synthetic",
+            "description": "Synthetic",
+            "category": "tabs",
+            "tags": [],
+            "repository": "example-owner/example-mod",
+            "documentationPath": "README.md",
+            "changelogPath": "CHANGELOG.md",
+            "compatibility": {"platforms": platforms, "testedBraveBuilds": []},
+            "dataUse": "None.",
+            "screenshots": [],
+        });
+        let files = ["README.md", "CHANGELOG.md"]
+            .map(|path| json!({"path": path, "bytes": 1, "sha256": digest}));
+        parse(raw, files.to_vec(), false).is_ok()
+    }
+
+    #[test]
+    fn one_listing_may_name_windows_linux_or_both() {
+        for good in [
+            json!(["windows-x64"]),
+            json!(["linux-x64"]),
+            json!(["windows-x64", "linux-x64"]),
+        ] {
+            assert!(accepts(good));
+        }
+        for bad in [
+            json!([]),
+            json!(["macos-arm64"]),
+            json!(["linux-x64", "linux-x64"]),
+        ] {
+            assert!(!accepts(bad));
+        }
+    }
 }

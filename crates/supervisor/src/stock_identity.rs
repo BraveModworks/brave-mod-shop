@@ -145,6 +145,11 @@ impl PinnedFile {
         Ok(image)
     }
 
+    #[cfg(feature = "regular-profile-preview")]
+    pub(crate) fn sha256(&mut self) -> io::Result<[u8; 32]> {
+        sha256(&mut self.file)
+    }
+
     /// Check the pinned image against the kernel mapping and its executable bytes.
     #[cfg(feature = "isolated-tab-preview")]
     pub(crate) fn verify_mapping(

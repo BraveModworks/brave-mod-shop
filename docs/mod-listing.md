@@ -14,7 +14,7 @@ does not have to change whenever presentation metadata evolves.
 | summary, description, category, tags | Plain-text listing card, details and local search/filtering. |
 | repository | Claimed GitHub owner/repository. Canonical source, issues, releases and commit links must be derived from the reviewed repository. |
 | homepage, documentationPath, changelogPath | Optional HTTPS homepage and repository-relative Markdown files. |
-| compatibility | Intended platforms and author-reported exact Brave test builds, which may be empty. This is not the supported-build matrix. |
+| compatibility | Intended platforms (`windows-x64`, `linux-x64` or both, for the same package) and author-reported exact Brave test builds, which may be empty. This is not the supported-build matrix. |
 | dataUse | Author disclosure of requested access and data handling, independently reviewed against code and manifest. |
 | icon, screenshots | Optional repository-relative PNG/JPEG/WebP assets under media/ with alt text; use a default icon if missing. |
 

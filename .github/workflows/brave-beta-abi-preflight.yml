@@ -1,0 +1,188 @@
+name: Brave Beta ABI preflight
+
+on:
+  schedule:
+    - cron: "47 9 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Brave pre-release channel to check
+        type: choice
+        options:
+          - beta
+          - nightly
+        default: beta
+      target_tag:
+        description: Optional official Brave tag (e.g. v1.102.66); blank uses latest for channel
+        type: string
+        default: ""
+      native_ref:
+        description: Native adapter branch or commit to verify
+        type: string
+        default: feat/multi-window-high-tabs
+      manage_issue:
+        description: Retained for dispatch compatibility. Tracking issues are managed by scheduled Beta runs.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brave-beta-abi-preflight-${{ github.event_name }}-${{ inputs.channel || 'beta' }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Check Brave ${{ inputs.channel || 'beta' }} PDB ABI compatibility
+    if: >-
+      ${{ github.repository == 'BraveModworks/brave-mod-shop' &&
+          github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      brave_tag: ${{ steps.plan.outputs.brave_tag }}
+      brave_build: ${{ steps.plan.outputs.brave_build }}
+      release_url: ${{ steps.plan.outputs.release_url }}
+      abi_status: ${{ steps.verify.outputs.abi_status }}
+      abi_component: ${{ steps.verify.outputs.abi_component }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select verified official Brave channel release
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel || 'beta' }}
+          TARGET_TAG: ${{ inputs.target_tag || '' }}
+        run: |
+          set -euo pipefail
+          args=(--channel "$CHANNEL" --github-output "$GITHUB_OUTPUT")
+          if [[ -n "$TARGET_TAG" ]]; then
+            args+=(--target-tag "$TARGET_TAG")
+          fi
+          python3 -B tools/plan-brave-channel-preflight.py "${args[@]}"
+      - name: Check out native adapter
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Beelzebub2/brave-stack-tabs-native
+          ref: ${{ inputs.native_ref && inputs.native_ref != 'feat/multi-window-high-tabs' && inputs.native_ref || 'refs/heads/feat/multi-window-high-tabs' }}
+          ssh-key: ${{ secrets.NATIVE_ADAPTER_DEPLOY_KEY }}
+          path: native-adapter
+          persist-credentials: false
+      - name: Run binding generator tests
+        shell: bash
+        working-directory: native-adapter
+        run: |
+          if ! node --test tests/*.test.mjs > "$RUNNER_TEMP/native-tests.log" 2>&1; then
+            echo '::error::The binding generator tests failed.'
+            exit 1
+          fi
+      - name: Verify PDB symbols and structural ABI
+        id: verify
+        shell: bash
+        env:
+          BRAVE_BUILD: ${{ steps.plan.outputs.brave_build }}
+          BRAVE_TAG: ${{ steps.plan.outputs.brave_tag }}
+          ARCHIVE_URL: ${{ steps.plan.outputs.archive_url }}
+          ARCHIVE_SHA256: ${{ steps.plan.outputs.archive_sha256 }}
+        run: bash tools/verify-brave-runtime-bindings.sh native-adapter "$RUNNER_TEMP/preflight-bindings"
+      - name: Summarize preflight result
+        if: always()
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel || 'beta' }}
+          BRAVE_BUILD: ${{ steps.plan.outputs.brave_build }}
+          ABI_STATUS: ${{ steps.verify.outputs.abi_status || 'verification-error' }}
+          ABI_COMPONENT: ${{ steps.verify.outputs.abi_component }}
+          GROUP_BORDER: ${{ steps.verify.outputs.group_border }}
+        run: |
+          {
+            echo "## Brave $CHANNEL ABI preflight"
+            echo
+            printf -- '- Brave build: %s\n' "$BRAVE_BUILD"
+            printf -- '- Result: %s\n' "$ABI_STATUS"
+            if [[ -n "$ABI_COMPONENT" ]]; then
+              printf -- '- Required ABI check: %s\n' "$ABI_COMPONENT"
+            fi
+            if [[ -n "$GROUP_BORDER" ]]; then
+              printf -- '- Optional group border: %s\n' "$GROUP_BORDER"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  issue:
+    name: Sync the scheduled Beta tracking issue
+    needs: preflight
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+          needs.preflight.result == 'success' && needs.preflight.outputs.channel == 'beta' &&
+          (needs.preflight.outputs.abi_status == 'compatible' || needs.preflight.outputs.abi_status == 'abi-mismatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Reconcile the ABI tracking issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHOP_REPO: ${{ github.repository }}
+          BRAVE_TAG: ${{ needs.preflight.outputs.brave_tag }}
+          BRAVE_BUILD: ${{ needs.preflight.outputs.brave_build }}
+          RELEASE_URL: ${{ needs.preflight.outputs.release_url }}
+          ABI_STATUS: ${{ needs.preflight.outputs.abi_status }}
+          ABI_COMPONENT: ${{ needs.preflight.outputs.abi_component }}
+        run: |
+          set -euo pipefail
+          marker='<!-- brave-abi-preflight:beta -->'
+          seen_marker="<!-- brave-abi-preflight:beta:$BRAVE_BUILD -->"
+          label=brave-abi-preflight
+
+          open_issue=$(gh api --paginate --slurp \
+            "repos/$SHOP_REPO/issues?labels=$label&state=open&per_page=100" |
+            jq -r --arg marker "$marker" 'first(.[][] |
+              select(.pull_request == null and .user.login == "github-actions[bot]" and
+                (.body // "" | contains($marker))) | .number) // empty')
+          if [[ "$ABI_STATUS" == "abi-mismatch" ]]; then
+            details=$(printf '%s\n%s\n\nBrave Beta [%s](%s) (build %s) failed a required native ABI %s check.\n\n[Workflow run](%s/%s/actions/runs/%s)\n' \
+              "$marker" "$seen_marker" "$BRAVE_TAG" "$RELEASE_URL" "$BRAVE_BUILD" "$ABI_COMPONENT" \
+              "$GITHUB_SERVER_URL" "$SHOP_REPO" "$GITHUB_RUN_ID")
+            if [[ -z "$open_issue" ]]; then
+              gh label create "$label" --repo "$SHOP_REPO" \
+                --description "Early warning for Brave native ABI compatibility" --color D93F0B --force >/dev/null
+              gh issue create --repo "$SHOP_REPO" --label "$label" \
+                --title "[ABI Preflight] Brave Beta $BRAVE_BUILD failed a required ABI check" \
+                --body "$details" >/dev/null
+            else
+              already_seen=$(gh issue view "$open_issue" --repo "$SHOP_REPO" --json body,comments |
+                jq -r --arg marker "$seen_marker" 'any(.body, .comments[].body; . // "" | contains($marker))')
+              if [[ "$already_seen" == false ]]; then
+                gh issue comment "$open_issue" --repo "$SHOP_REPO" --body "$details" >/dev/null
+              fi
+            fi
+          elif [[ "$ABI_STATUS" == compatible && -n "$open_issue" ]]; then
+            gh issue close "$open_issue" --repo "$SHOP_REPO" --reason completed \
+              --comment "Brave Beta [$BRAVE_TAG]($RELEASE_URL) (build $BRAVE_BUILD) passes the required native ABI checks." >/dev/null
+          fi
+
+  result:
+    name: Require a completed compatible ABI check
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Enforce result
+        env:
+          ABI_STATUS: ${{ needs.preflight.outputs.abi_status }}
+        run: |
+          case "$ABI_STATUS" in
+            compatible) ;;
+            abi-mismatch) echo '::error::Brave failed a required native ABI check.'; exit 1 ;;
+            symbols-unavailable) echo '::error::The official PDB is currently unavailable. ABI compatibility was not verified.'; exit 1 ;;
+            *) echo '::error::The ABI verifier did not produce a result.'; exit 1 ;;
+          esac

@@ -14,7 +14,7 @@
       {#if forId}<label for={forId} class="font-medium">{label}</label>{:else}<span class="font-medium">{label}</span>{/if}
       {#if pending}<Pending issue={pending} kind="off" />{/if}
     </div>
-    {#if hint}<p class="text-[12px] text-text-3">{hint}</p>{/if}
+    {#if hint}<p class="text-[12px] text-text-3 [overflow-wrap:anywhere]">{hint}</p>{/if}
   </div>
   {#if children}<div class="flex flex-wrap items-center gap-2">{@render children()}</div>{/if}
 </div>

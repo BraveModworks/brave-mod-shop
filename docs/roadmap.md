@@ -10,7 +10,7 @@ BraveModworks aims to make browser UI customization accessible to community auth
 - P1: discoverable mod APIs, useful declarative layouts, a local manager, reproducible package installation and development tools.
 - P2: approved community catalog, trustworthy updates, accessibility and wider build/platform coverage.
 
-Non-goals for the initial release: arbitrary third-party native modules, page content/script modification, browser credential/history access, profile synchronization, hosted accounts, telemetry, unrestricted file/network APIs, Brave binary redistribution, automatic compatibility guesses, bypassing browser sandbox or integrity protections, and Linux/macOS.
+Non-goals for the initial release: arbitrary third-party native modules, page content/script modification, browser credential/history access, profile synchronization, hosted accounts, telemetry, unrestricted file/network APIs, Brave binary redistribution, automatic compatibility guesses, bypassing browser sandbox or integrity protections, applying mods to Brave on Linux, and macOS. The manager and SDK run on Linux; [Compatibility](compatibility.md#linux) lists what applying mods there needs.
 
 ## Phases (dependency order; gates are not dates)
 

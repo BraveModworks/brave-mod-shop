@@ -18,6 +18,60 @@ or republish a package because Brave changes. Qualification must verify
 the same unchanged package on each supported exact browser build; portable
 planning tests alone are not browser compatibility evidence.
 
+## Linux
+
+Mods are declarative data, so authors publish one package for Windows and
+Linux. The manager runs on Linux x64 and finds Brave from the official
+packages, the AUR's `brave-bin`, Flatpak and Snap. It reads the Brave build
+and GNU build ID from the program file without running it.
+
+The manager can apply mods to Brave on Linux x64, but no release includes this
+yet. It needs a runtime for the exact Brave build, and it refuses every other
+build. The first tested build is Brave 1.101.68 (build ID
+`47518e174e71fb41d63df8013dbe192ee96e93b7`).
+
+### How a build is matched
+
+Brave's Linux program is stripped, and there is no PDB. The adapter's bindings
+come from the program and the Breakpad symbols that Brave publishes with each
+release. `tools/generate-linux-bindings.mjs` in the native repository derives
+them without guessing:
+
+- **Functions:** by name, source file and line from the symbols.
+- **Class tables:** from the program's own relocations, matched to the functions
+  they must hold.
+- **Field offsets:** from the instructions of functions that read those fields.
+  All the evidence for a field must agree.
+
+A missing, ambiguous or conflicting binding stops the build. For Brave 1.101.68
+the generator verifies all 91 functions, 29 class tables and 28 fields.
+
+### How mods are applied
+
+The manager starts the installed Brave through its own launcher and preloads the
+adapter into Brave's main process. It never changes Brave's files and doesn't
+turn off Brave's sandbox. The adapter checks the build ID and every function it
+replaces before it changes anything.
+
+- **Turn on:** restarts Brave, after asking. Tabs reopen.
+- **Turn off:** works while Brave stays open.
+- **Manager closes or crashes:** Brave goes back to normal by itself.
+- **Brave crashes:** the next start is a normal Brave, and the manager offers
+  recovery.
+
+### Limits
+
+- Brave from Flatpak or Snap runs in its own sandbox, so the manager can't apply
+  mods to it.
+- Closing Brave for a restart doesn't show a page's prompt about unsaved work.
+- Tested on X11 (Openbox) and Wayland (Sway) at 100%, 125% and 200% display
+  scale, and on X11 with Brave's GTK theme and with the system title bar. GNOME
+  and KDE Plasma are not tested yet.
+
+`tools/qualify-linux.mjs` in the native repository runs the live checks against
+real Brave with disposable profiles. `bms-probe` only reports a build. It always
+answers `no-approved-adapter-registry` and never applies anything.
+
 ## Migration order
 
 1. Capture an immutable source baseline and isolated acceptance evidence; inspect unmerged fixes and preserve them. Audit dependency licenses and source provenance before reuse.

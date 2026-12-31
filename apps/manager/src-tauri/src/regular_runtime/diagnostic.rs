@@ -1,13 +1,12 @@
 //! Opt-in, bounded diagnostics owned by the manager.
 use super::{
-    session::recovery::{check_ancestors, checked_root},
+    recovery::{check_ancestors, checked_root, redirected},
     Package,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -16,8 +15,6 @@ use tempfile::NamedTempFile;
 const FILE: &str = "crash-log.json";
 const MAX_EVENTS: usize = 64;
 const MAX_BYTES: u64 = 64 * 1024;
-const REPARSE: u32 = 0x400;
-const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +100,8 @@ pub(super) enum Event {
         restoration_confirmed: bool,
         recovery_required: bool,
     },
+    BrowserClosed,
+    BrowserCrashed,
 }
 
 impl Event {
@@ -148,7 +147,7 @@ pub(crate) fn build_number(value: &str) -> Option<[u32; 4]> {
 pub(super) fn enabled(root: &Path) -> bool {
     root.is_absolute()
         && fs::symlink_metadata(root.join(FILE))
-            .is_ok_and(|meta| meta.is_file() && meta.file_attributes() & REPARSE == 0)
+            .is_ok_and(|meta| meta.is_file() && !redirected(&meta))
 }
 
 pub(super) fn set_enabled(root: &Path, on: bool) -> io::Result<()> {
@@ -170,17 +169,25 @@ pub(super) fn set_enabled(root: &Path, on: bool) -> io::Result<()> {
     Ok(())
 }
 
+fn open_unfollowed(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_FLAG_OPEN_REPARSE_POINT or O_NOFOLLOW: a link is never followed.
+    let flag = if cfg!(windows) {
+        0x0020_0000
+    } else {
+        0o400_000
+    };
+    OpenOptions::new().read(true).custom_flags(flag).open(path)
+}
+
 fn open_log(root: &Path) -> io::Result<File> {
     check_ancestors(root)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(OPEN_REPARSE_POINT)
-        .open(root.join(FILE))?;
+    let file = open_unfollowed(&root.join(FILE))?;
     let metadata = file.metadata()?;
-    if !metadata.is_file()
-        || metadata.file_attributes() & REPARSE != 0
-        || metadata.len() > MAX_BYTES
-    {
+    if !metadata.is_file() || redirected(&metadata) || metadata.len() > MAX_BYTES {
         return Err(io::Error::other("invalid crash log"));
     }
     Ok(file)

@@ -18,21 +18,30 @@ use std::{
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 
-pub(super) struct Projects(Mutex<Res<ProjectRegistry>>);
+/// Opened on first use, so only Studio pays for reading it.
+pub(super) struct Projects {
+    data: Res<PathBuf>,
+    registry: Mutex<Option<Res<ProjectRegistry>>>,
+}
 
 impl Projects {
     pub(super) fn new(data: Res<PathBuf>) -> Self {
-        Self(Mutex::new(
-            data.and_then(|root| open_registry(&root.join("projects"))),
-        ))
+        Self {
+            data,
+            registry: Mutex::new(None),
+        }
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut ProjectRegistry) -> Res<T>) -> Res<T> {
         let mut registry = self
-            .0
+            .registry
             .lock()
             .map_err(|_| "Studio project registry must be reopened")?;
-        f(registry.as_mut().map_err(|e| e.to_owned())?)
+        let open = || open_registry(&self.data.clone()?.join("projects"));
+        f(registry
+            .get_or_insert_with(open)
+            .as_mut()
+            .map_err(|e| e.to_owned())?)
     }
 }
 

@@ -109,6 +109,16 @@ body {
 .sr-only-x { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 button { cursor: default; }
 
+/* Both the transparent confirmation window and in-app dialogs stay at full size. */
+.dialog-dim {
+  background: rgb(8 10 12 / 0.55);
+  animation: dialog-fade var(--dur-fast) var(--ease-out) both;
+}
+html.light .dialog-dim { background: rgb(31 35 41 / 0.32); }
+.dialog-dim[data-state="closed"] { animation-name: dialog-dismiss; }
+@keyframes dialog-fade { from { opacity: 0; } }
+@keyframes dialog-dismiss { to { opacity: 0; } }
+
 /* Settings › Appearance: Comfortable adds 4 px to every list and settings row. */
 html.comfortable [data-row] { padding-top: 14px; padding-bottom: 14px; }
 /* Settings › Appearance: Reduce motion removes transitions and spinner animation. */

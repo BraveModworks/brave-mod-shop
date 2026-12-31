@@ -1,6 +1,6 @@
 //! One-shot operator control for a supervised, disposable tab preview.
 //! These states report the owned qualification session, not a production grant.
-use super::{fixture::interactive_signal, Lease, OwnedJob};
+use super::{fixture::ScopeSignal, Lease, OwnedJob};
 use std::{
     io,
     path::Path,
@@ -10,6 +10,8 @@ use std::{
 
 const STOP_RESERVE: Duration = Duration::from_secs(10);
 const SCOPE_TIMEOUT: Duration = Duration::from_secs(20);
+const START_POLL: Duration = Duration::from_millis(20);
+const WATCH_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -211,12 +213,12 @@ fn await_interactive(
     profile: &Path,
     lease: &mut Lease<'_>,
 ) -> io::Result<()> {
-    let trace = profile.join("native-drag-trace.log");
+    let mut signal = ScopeSignal::new(profile.join("native-drag-trace.log"));
     let scope_deadline = Instant::now() + SCOPE_TIMEOUT;
     loop {
         let remaining = lease.remaining()?;
         job.verify_owned()?;
-        let scoped = interactive_signal(&trace)?;
+        let scoped = signal.poll()?;
         if scoped && control.state() == InteractivePreviewState::AwaitingScope {
             control.set_state(InteractivePreviewState::Running);
         }
@@ -233,7 +235,8 @@ fn await_interactive(
                 "interactive tab scope not observed",
             ));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        // Report the start without delay, then stay light for the session.
+        std::thread::sleep(if scoped { WATCH_POLL } else { START_POLL });
     }
 }
 

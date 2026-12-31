@@ -17,6 +17,7 @@ export interface PromptRequest {
   };
   appearance: { theme: 'dark' | 'light' | 'system'; reducedMotion: 'system' | 'always' | 'never'; locale: string };
   rounded: boolean;
+  drawsHidden: boolean;
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -35,12 +36,12 @@ export function readPromptRequest(value: unknown): PromptRequest | null {
     tags === undefined || (tags && (!isMessage(tags.label) || !strings(tags.items))) ||
     !['dark', 'light', 'system'].includes(String(a.theme)) ||
     !['system', 'always', 'never'].includes(String(a.reducedMotion)) ||
-    typeof a.locale !== 'string'
+    typeof a.locale !== 'string' || typeof value.drawsHidden !== 'boolean'
   ) return null;
   return value as unknown as PromptRequest;
 }
 
-/** Shows the prompt window once its first frame is drawn. */
+/** Shows the prompt window. */
 export const promptReady = () => invoke<void>('prompt_ready');
 
 /** Sends the answer; Rust closes the window and returns focus to the manager. */

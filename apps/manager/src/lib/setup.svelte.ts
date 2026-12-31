@@ -86,7 +86,7 @@ class Setup {
         const r = found.find((b) => b.channel === 'Release' && b.build);
         if (r?.build) return ['done', copy('setup.braveDetail', { build: r.build, short: braveShort(r.build) })];
         const others = found.filter((b) => b.channel !== 'Release' && b.build);
-        return others.length ? ['warn', copy('setup.otherFound', { channels: others.map(b => b.channel).join(', ') })] : ['warn', copy('setup.braveMissingDetail')];
+        return others.length ? ['warn', copy('setup.otherFound', { channels: others.map(b => b.channel).join(', ') })] : ['warn', copy(app.linux ? 'setup.braveMissing' : 'setup.braveMissingDetail')];
       }
       case 'storage': {
         const u = await api.usage();

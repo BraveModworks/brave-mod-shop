@@ -47,6 +47,8 @@ use windows_sys::Win32::{
 pub(crate) mod peer_attestation;
 #[cfg(feature = "isolated-tab-preview")]
 mod runtime_tab_preview;
+#[cfg(feature = "regular-profile-preview")]
+pub use runtime_tab_preview::RegularBuildDigests;
 #[cfg(feature = "isolated-tab-preview")]
 pub use runtime_tab_preview::{
     InteractivePreviewControl, InteractivePreviewState, RuntimeTabPreview,

@@ -27,6 +27,8 @@ MAX_JSON = 64 * 1024
 MAX_BUNDLE = 327740
 MAX_INDEX = 1024 * 1024
 MAX_ENTRIES = 128
+# In the order the SDK reports them; one package covers both.
+PLATFORMS = ["windows-x64", "linux-x64"]
 REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\Z")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\Z")
 DOC = re.compile(r"(?:README\.md|CHANGELOG\.md|docs/(?:[A-Za-z0-9][A-Za-z0-9_-]*/)*[A-Za-z0-9][A-Za-z0-9_-]*\.md)\Z")
@@ -206,7 +208,8 @@ def validate_listing(obj):
             and doc_path(obj["changelogPath"]), "Invalid repository or document path")
     compat = obj["compatibility"]
     exact(compat, {"platforms", "testedBraveBuilds"})
-    require(compat["platforms"] == ["windows-x64"]
+    require(compat["platforms"]
+            and unique_strings(compat["platforms"], len(PLATFORMS), lambda s: s in PLATFORMS)
             and unique_strings(compat["testedBraveBuilds"], 32,
                                lambda s: match(s, r"[0-9]+(?:\.[0-9]+){2,3}", 40)),
             "Invalid claimed compatibility")
@@ -361,7 +364,8 @@ def prepare_entry(*, source: Path, artifact: Path, preview: Path, review_bytes: 
         _sdk(inspector, ["test", "--host", "mock", source / "mod"], work)
         info = decode(_sdk(inspector, ["inspect", rebuild], work), 4096)
         require(info == {"schema_version": 1, "id": manifest["id"], "version": manifest["version"],
-                         "sha256": sha(package), "signature_verified": False,
+                         "sha256": sha(package), "platforms": PLATFORMS,
+                         "signature_verified": False,
                          "activation_authorized": False}, "Authoritative SDK identity mismatch")
     # The catalog carries decoded objects. Its verifier binds their canonical
     # bytes after the source review above has checked the original files.
@@ -489,7 +493,8 @@ def stage_reviewed_test_package(*, selected_entry, inspector: Path, metadata_dir
         check_bundle_manifest(raw, manifest)
         info = decode(_sdk(inspector, ["inspect", path], scratch), 4096)
         require(info == {"schema_version": 1, "id": package_id, "version": version,
-                         "sha256": package_sha, "signature_verified": False,
+                         "sha256": package_sha, "platforms": PLATFORMS,
+                         "signature_verified": False,
                          "activation_authorized": False}, "SDK refused reviewed package identity")
 
     staged = stage_package(metadata_dir=metadata_dir, staging_dir=staging_dir,

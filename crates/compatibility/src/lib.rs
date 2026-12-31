@@ -6,7 +6,9 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 mod executable;
+mod linux;
 pub use executable::{read_executable_layout, ExecutableSection};
+pub use linux::{inspect_linux_file, read_linux_image, LinuxImage};
 
 const AMD64: u16 = 0x8664;
 const MAX_IMAGE: u64 = 2 * 1024 * 1024 * 1024;
@@ -27,7 +29,7 @@ impl fmt::Display for ProbeError {
         match self {
             Self::Io(e) => write!(f, "I/O error: {e}"),
             Self::Invalid(reason) => write!(f, "Invalid image: {reason}"),
-            Self::UnsupportedMachine(m) => write!(f, "Unsupported PE machine: {m:#06x}"),
+            Self::UnsupportedMachine(m) => write!(f, "Unsupported image machine: {m:#06x}"),
             Self::ChangedDuringRead => write!(f, "Image changed during inspection"),
         }
     }

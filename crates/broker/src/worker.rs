@@ -3,7 +3,7 @@
 use super::{Broker, ErrorCode, Reply, SessionKey, MAX_FRAME_BYTES};
 use serde::Deserialize;
 
-pub const MAX_WORKER_BYTES: usize = 16 * 1024;
+pub const MAX_WORKER_BYTES: usize = 32 * 1024;
 pub const MAX_WORKER_STEPS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

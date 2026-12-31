@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-mod-list"
+description = "Enables the read_mod_list command without any pre-configured scope."
+commands.allow = ["read_mod_list"]
+
+[[permission]]
+identifier = "deny-read-mod-list"
+description = "Denies the read_mod_list command without any pre-configured scope."
+commands.deny = ["read_mod_list"]
