@@ -94,11 +94,14 @@ try {
   await shut('second close'); spawn(exe, { detached: true, stdio: 'ignore' }).unref(); await until('a second start to open the window', async () => visible() && ids('BraveModworks.exe').length === 1, 30); check('a second start opens the same window', ids('BraveModworks.exe').join() === manager);
   await shut('third close'); await same('closed three times', manager, browser);
   log('tray', win('tray', 'right')); await sleep(800); screen('6-menu'); log(win('menu', 'Quit and turn off mods')); page.close(); const at = Date.now();
-  await until('the manager to quit', () => ids('BraveModworks.exe').length === 0, 30); const took = Date.now() - at; await until('the mod workers to stop', () => !workers(), 30).catch(() => {}); await sleep(2000); screen('7-quit');
-  check('Quit ends the manager and the mods, and leaves Brave open', !workers() && brave0() === browser, `${took} ms, workers "${workers()}", browser ${browser} -> ${brave0()}`);
+  await until('the manager to quit', () => ids('BraveModworks.exe').length === 0, 30); const took = Date.now() - at; await until('the mod controller to stop', () => !workers().includes('bms-'), 30).catch(() => {}); await sleep(2000); screen('7-quit');
+  // The launcher only waits for the Brave it started, so it ends with that.
+  check('Quit ends the manager and the mod controller, and leaves Brave open', !workers().includes('bms-') && brave0() === browser, `${took} ms, workers "${workers()}", browser ${browser} -> ${brave0()}`);
   spawn(exe, { detached: true, stdio: 'ignore', env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` } }).unref();
   page = await attach('manager started again', nav); await sleep(3000); const again = await status(); await page.shot('8-started-again');
   check('the next start needs no recovery', again.phase === 'off' && !again.failure, JSON.stringify([again.phase, again.failure]));
+  log(win('close')); await until('Brave to close', () => count('brave.exe') === 0, 40); await until('the launcher to end', () => !workers(), 20).then(() => check('nothing is left once Brave closes', true), () => check('nothing is left once Brave closes', false, workers()));
+  const last = await status(); check('and still no recovery', last.phase === 'off' && !last.failure, JSON.stringify([last.phase, last.failure]));
   if (bad) process.exitCode = 1;
 } catch (error) { screen('failure-screen'); await page?.shot('failure-manager').catch(() => {}); log('FAILED', error.message); try { log(await page?.text()); log(JSON.stringify(await page?.invoke('regular_status'))); } catch {} for (const t of traces().slice(0, 1)) log('trace tail', readFileSync(t, 'utf8').slice(-1500).replace(/\r?\n/g, ' | '));
   try { const list = (d, n = 0) => { if (n > 7 || !existsSync(d)) return; for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) { if (!/EBWebView|objects/.test(e.name)) list(p, n + 1); continue; } const z = statSync(p).size; let text = ''; if (z < 6000 && !/\.(exe|dll|bmsdev)$/.test(e.name)) text = readFileSync(p).toString('latin1').replace(/[^\x20-\x7e\n]/g, '.').slice(0, 700); log('file', p.replace(process.env.LOCALAPPDATA, '').replace(process.env.APPDATA, ''), z, text); } };
