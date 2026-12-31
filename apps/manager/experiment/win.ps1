@@ -19,6 +19,14 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, int u, IntPtr p, uint f);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [StructLayout(LayoutKind.Sequential)] public struct N { public uint Size; public IntPtr Window; public uint Id; public Guid Guid; }
+  [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref N n, out R r);
+  // Where Windows shows the icon: its place, or the arrow while it is hidden behind that.
+  public static bool Icon(IntPtr h, out R r) { r = new R(); for (uint id = 0; id < 10; id++) { var n = new N { Window = h, Id = id }; n.Size = (uint)Marshal.SizeOf(n); if (Shell_NotifyIconGetRect(ref n, out r) == 0) return true; } return false; }
+  [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr Ask(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr m);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr m, uint i, StringBuilder s, int n, uint f);
+  [DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr h, IntPtr m, uint i, out R r);
 }
 '@
 function Window { (Get-Process brave -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle }
@@ -51,31 +59,24 @@ if ($Action -eq 'visible') { [W]::IsWindowVisible([W]::FindWindow([NullString]::
   # Brave asks "Close all tabs?" with "Close all" selected.
   if (Get-Process brave -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0) { (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}'); 'answered the question' } else { 'closed' }
 } elseif ($Action -eq 'tray') {
-  # Clicks the real icon, in the taskbar or behind its arrow.
-  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-  $A = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.TreeScope]::Descendants
-  function Named($from, $name) { if ($from -eq [IntPtr]::Zero) { return $null }
-    $A::FromHandle($from).FindFirst($all, (New-Object Windows.Automation.PropertyCondition $A::NameProperty, $name)) }
-  function Click($e, $right) { $b = $e.Current.BoundingRectangle; [void][W]::SetCursorPos([int]($b.X + $b.Width / 2), [int]($b.Y + $b.Height / 2)); Start-Sleep -Milliseconds 250
-    $d, $u = if ($right) { 8, 16 } else { 2, 4 }; [W]::mouse_event($d, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); "at $([int]$b.X),$([int]$b.Y) $([int]$b.Width)x$([int]$b.Height)" }
-  $bar = [W]::FindWindow('Shell_TrayWnd', [NullString]::Value); $area = [W]::FindWindowEx($bar, [IntPtr]::Zero, 'TrayNotifyWnd', [NullString]::Value)
-  $icon = Named $area 'BraveModworks'; $where = 'taskbar'
-  if (!$icon) {
-    $arrow = Named $area 'Notification Chevron'; if (!$arrow) { $arrow = Named $area 'Show hidden icons' }
-    if (!$arrow) { throw "no icon and no arrow: $(($A::FromHandle($area).FindAll($all, [Windows.Automation.Condition]::TrueCondition) | % { $_.Current.Name }) -join '; ')" }
-    [void](Click $arrow $false); Start-Sleep -Milliseconds 900
-    $box = [W]::FindWindow('NotifyIconOverflowWindow', [NullString]::Value); $icon = Named $box 'BraveModworks'; $where = 'behind the arrow'
-    if (!$icon) { throw "no icon behind the arrow: $(($A::FromHandle($box).FindAll($all, [Windows.Automation.Condition]::TrueCondition) | % { $_.Current.Name }) -join '; ')" }
-  }
-  "$where, $(Click $icon ($Value -eq 'right'))"
+  # Clicks the real icon, next to the clock or behind the arrow.
+  function Click($r, $right) { $x = [int](($r.L + $r.Rt) / 2); $y = [int](($r.T + $r.B) / 2); [void][W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 250
+    $d, $u = if ($right) { 8, 16 } else { 2, 4 }; [W]::mouse_event($d, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); "clicked $x,$y" }
+  $none = [NullString]::Value; $owner = [W]::FindWindow('tray_icon_app', $none); if ($owner -eq [IntPtr]::Zero) { throw 'no icon window' }
+  $area = [W]::FindWindowEx([W]::FindWindow('Shell_TrayWnd', $none), [IntPtr]::Zero, 'TrayNotifyWnd', $none)
+  $arrow = New-Object W+R; [void][W]::GetWindowRect([W]::FindWindowEx($area, [IntPtr]::Zero, 'Button', $none), [ref]$arrow)
+  $icon = New-Object W+R; if (![W]::Icon($owner, [ref]$icon)) { throw 'Windows does not know the icon' }
+  $inside = { $c = ($icon.L + $icon.Rt) / 2; $icon.T -ge $arrow.T - 4 -and $c -ge $arrow.L -and $c -le $arrow.Rt }; $where = 'next to the clock'
+  if (& $inside) { [void](Click $arrow $false); Start-Sleep -Milliseconds 1200; [void][W]::Icon($owner, [ref]$icon); $where = 'behind the arrow'; if (& $inside) { throw 'the arrow did not open' } }
+  "$where, icon $($icon.L),$($icon.T),$($icon.Rt),$($icon.B), arrow $($arrow.L),$($arrow.T),$($arrow.Rt),$($arrow.B), $(Click $icon ($Value -eq 'right'))"
 } elseif ($Action -eq 'menu') {
-  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-  $A = [Windows.Automation.AutomationElement]; $menu = [W]::FindWindow('#32768', [NullString]::Value); if ($menu -eq [IntPtr]::Zero) { throw 'no menu' }
-  $items = $A::FromHandle($menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition $A::ControlTypeProperty, ([Windows.Automation.ControlType]::MenuItem)))
-  "items: $(($items | % { $_.Current.Name }) -join ' | ')"
-  if ($Value) { $e = $items | ? { $_.Current.Name -eq $Value } | Select-Object -First 1; if (!$e) { throw 'no such item' }
-    $b = $e.Current.BoundingRectangle; [void][W]::SetCursorPos([int]($b.X + $b.Width / 2), [int]($b.Y + $b.Height / 2)); Start-Sleep -Milliseconds 250
-    [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+  $h = [W]::FindWindow('#32768', [NullString]::Value); if ($h -eq [IntPtr]::Zero) { throw 'no menu' }
+  $menu = [W]::Ask($h, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero); $count = [W]::GetMenuItemCount($menu)
+  $names = @(for ($i = 0; $i -lt $count; $i++) { $t = New-Object Text.StringBuilder 200; [void][W]::GetMenuString($menu, $i, $t, 200, 0x400); $t.ToString() })
+  $at = [Array]::IndexOf($names, $Value); if ($at -lt 0) { throw "no such item in: $($names -join ' | ')" }
+  $r = New-Object W+R; if (![W]::GetMenuItemRect([IntPtr]::Zero, $menu, $at, [ref]$r)) { throw 'no place for the item' }
+  [void][W]::SetCursorPos([int](($r.L + $r.Rt) / 2), [int](($r.T + $r.B) / 2)); Start-Sleep -Milliseconds 300
+  [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); "items: $($names -join ' | ')"
 } elseif ($Action -eq 'drag') {
   # Holds one tab over another: "fromX,toX". The mod makes a stack of them.
   $h = Window; [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 500; $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r)
