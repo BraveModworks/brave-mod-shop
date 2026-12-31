@@ -93,7 +93,7 @@ jobs:
 
   upgrade:
     needs: manager
-    if: ${{ !cancelled() && (inputs.stable_runtime != 'build' || needs.manager.result == 'success') && github.repository == 'BraveModworks/brave-mod-shop' && github.ref == 'refs/heads/claude/tender-newton-zz6tvq' }}
+    if: ${{ !cancelled() && needs.manager.result == 'success' && github.repository == 'BraveModworks/brave-mod-shop' && github.ref == 'refs/heads/claude/tender-newton-zz6tvq' }}
     runs-on: windows-2022
     timeout-minutes: 20
     defaults:

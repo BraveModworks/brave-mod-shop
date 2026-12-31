@@ -22,7 +22,9 @@ public static class W {
   [StructLayout(LayoutKind.Sequential)] public struct N { public uint Size; public IntPtr Window; public uint Id; public Guid Guid; }
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref N n, out R r);
   // Where Windows shows the icon: its place, or the arrow while it is hidden behind that.
-  public static bool Icon(IntPtr h, out R r) { r = new R(); for (uint id = 0; id < 10; id++) { var n = new N { Window = h, Id = id }; n.Size = (uint)Marshal.SizeOf(n); if (Shell_NotifyIconGetRect(ref n, out r) == 0) return true; } return false; }
+  public static int Icon(IntPtr h, uint id, out R r) { var n = new N { Window = h, Id = id }; n.Size = (uint)Marshal.SizeOf(n); return Shell_NotifyIconGetRect(ref n, out r); }
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  public static uint Owner(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
   [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr Ask(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr m);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetMenuString(IntPtr m, uint i, StringBuilder s, int n, uint f);
@@ -62,13 +64,31 @@ if ($Action -eq 'visible') { [W]::IsWindowVisible([W]::FindWindow([NullString]::
   # Clicks the real icon, next to the clock or behind the arrow.
   function Click($r, $right) { $x = [int](($r.L + $r.Rt) / 2); $y = [int](($r.T + $r.B) / 2); [void][W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 250
     $d, $u = if ($right) { 8, 16 } else { 2, 4 }; [W]::mouse_event($d, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); "clicked $x,$y" }
-  $none = [NullString]::Value; $owner = [W]::FindWindow('tray_icon_app', $none); if ($owner -eq [IntPtr]::Zero) { throw 'no icon window' }
+  $none = [NullString]::Value; $right = $Value -eq 'right'; $me = (Get-Process BraveModworks | Select-Object -First 1).Id
+  $owner = [IntPtr]::Zero; do { $owner = [W]::FindWindowEx([IntPtr]::Zero, $owner, 'tray_icon_app', $none) } while ($owner -ne [IntPtr]::Zero -and [W]::Owner($owner) -ne $me)
   $area = [W]::FindWindowEx([W]::FindWindow('Shell_TrayWnd', $none), [IntPtr]::Zero, 'TrayNotifyWnd', $none)
-  $arrow = New-Object W+R; [void][W]::GetWindowRect([W]::FindWindowEx($area, [IntPtr]::Zero, 'Button', $none), [ref]$arrow)
-  $icon = New-Object W+R; if (![W]::Icon($owner, [ref]$icon)) { throw 'Windows does not know the icon' }
-  $inside = { $c = ($icon.L + $icon.Rt) / 2; $icon.T -ge $arrow.T - 4 -and $c -ge $arrow.L -and $c -le $arrow.Rt }; $where = 'next to the clock'
-  if (& $inside) { [void](Click $arrow $false); Start-Sleep -Milliseconds 1200; [void][W]::Icon($owner, [ref]$icon); $where = 'behind the arrow'; if (& $inside) { throw 'the arrow did not open' } }
-  "$where, icon $($icon.L),$($icon.T),$($icon.Rt),$($icon.B), arrow $($arrow.L),$($arrow.T),$($arrow.Rt),$($arrow.B), $(Click $icon ($Value -eq 'right'))"
+  $button = [W]::FindWindowEx($area, [IntPtr]::Zero, 'Button', $none); $arrow = New-Object W+R; [void][W]::GetWindowRect($button, [ref]$arrow)
+  $box = [W]::FindWindow('NotifyIconOverflowWindow', $none)
+  function Open { if (![W]::IsWindowVisible($box)) { [void](Click $arrow $false); Start-Sleep -Milliseconds 1200 } }
+  function Place { $r = New-Object W+R; $hr = [W]::Icon($owner, 1, [ref]$r); $script:tried += ' 0x{0:x}' -f $hr
+    if ($hr -eq 0 -and $r.Rt -gt $r.L -and !($r.T -ge $arrow.T - 4 -and $r.L -ge $arrow.L - 4 -and $r.Rt -le $arrow.Rt + 4)) { $r } }
+  $script:tried = "icon window $owner, arrow $($arrow.L),$($arrow.T),$($arrow.Rt),$($arrow.B), lookups"
+  $icon = Place; if ($icon) { "next to the clock: $(Click $icon $right) ($tried)"; exit 0 }
+  Open; $icon = Place; if ($icon) { "behind the arrow: $(Click $icon $right) ($tried)"; exit 0 }
+  # Try each icon behind the arrow until this manager reacts.
+  $bar = [W]::FindWindowEx($box, [IntPtr]::Zero, 'ToolbarWindow32', $none); $count = [int][W]::Ask($bar, 0x0418, [IntPtr]::Zero, [IntPtr]::Zero)
+  $size = [int64][W]::Ask($bar, 0x043A, [IntPtr]::Zero, [IntPtr]::Zero); $w = $size -band 0xFFFF; $t = ($size -shr 16) -band 0xFFFF
+  $r = New-Object W+R; [void][W]::GetWindowRect($bar, [ref]$r); $tried += "; $count icons of ${w}x$t in $($r.L),$($r.T),$($r.Rt),$($r.B)"
+  if (!$w -or !$t) { throw "no icons behind the arrow ($tried)" }
+  $columns = [Math]::Max(1, [Math]::Floor(($r.Rt - $r.L) / $w))
+  for ($i = 0; $i -lt $count; $i++) {
+    Open; $c = New-Object W+R; $c.L = $r.L + ($i % $columns) * $w; $c.Rt = $c.L + $w; $c.T = $r.T + [Math]::Floor($i / $columns) * $t; $c.B = $c.T + $t
+    $did = Click $c $right; Start-Sleep -Milliseconds 1200
+    $ok = if ($right) { $m = [W]::FindWindow('#32768', $none); $m -ne [IntPtr]::Zero -and [W]::Owner($m) -eq $me } else { [W]::IsWindowVisible([W]::FindWindow($none, 'BraveModworks')) }
+    if ($ok) { "behind the arrow, icon $($i + 1): $did ($tried)"; exit 0 }
+    (New-Object -ComObject WScript.Shell).SendKeys('{ESC}'); Start-Sleep -Milliseconds 400
+  }
+  throw "no icon reacted ($tried)"
 } elseif ($Action -eq 'menu') {
   $h = [W]::FindWindow('#32768', [NullString]::Value); if ($h -eq [IntPtr]::Zero) { throw 'no menu' }
   $menu = [W]::Ask($h, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero); $count = [W]::GetMenuItemCount($menu)
