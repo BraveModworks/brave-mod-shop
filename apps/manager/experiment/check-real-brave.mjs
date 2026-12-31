@@ -77,7 +77,7 @@ try {
   };
   const ids = (image) => [...execFileSync('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).matchAll(/^"[^"]+","(\d+)"/gm)].map(([, id]) => id);
   const workers = () => ps(`(Get-Process | Where-Object { $_.Name -match '^bms-|Stack Tabs' } | ForEach-Object Name) -join ','`);
-  const visible = () => ps(`[bool](Get-Process BraveModworks | Where-Object MainWindowHandle -ne 0)`) === 'True';
+  const visible = () => win('visible') === 'True';
   const traced = () => { const t = traces()[0]; return t ? statSync(t).size : 0; };
   const tab = async (title) => { spawn(brave, [`data:text/html,<title>${title}</title>`], { stdio: 'ignore' }); await sleep(1200); };
   const shut = async (name) => { await page.run(`document.querySelector('header button[aria-label="Close"]').click()`); await until(`${name}: window to hide`, () => !visible(), 20); };

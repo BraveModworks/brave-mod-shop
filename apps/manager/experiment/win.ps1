@@ -14,6 +14,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool p);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, int u, IntPtr p, uint f);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
@@ -21,7 +22,8 @@ public static class W {
 }
 '@
 function Window { (Get-Process brave -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle }
-if ($Action -eq 'rect') {
+if ($Action -eq 'visible') { [W]::IsWindowVisible([W]::FindWindow([NullString]::Value, 'BraveModworks'))
+} elseif ($Action -eq 'rect') {
   $h = Window; if (!$h) { 'no window'; exit 0 }
   $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r); "$($r.L),$($r.T),$($r.Rt),$($r.B) maximised=$([W]::IsZoomed($h)) dpi=$([W]::GetDpiForWindow($h))"
 } elseif ($Action -eq 'maximise') { $h = Window; [void][W]::ShowWindow($h, 3); 'maximised'
@@ -56,19 +58,19 @@ if ($Action -eq 'rect') {
     $A::FromHandle($from).FindFirst($all, (New-Object Windows.Automation.PropertyCondition $A::NameProperty, $name)) }
   function Click($e, $right) { $b = $e.Current.BoundingRectangle; [void][W]::SetCursorPos([int]($b.X + $b.Width / 2), [int]($b.Y + $b.Height / 2)); Start-Sleep -Milliseconds 250
     $d, $u = if ($right) { 8, 16 } else { 2, 4 }; [W]::mouse_event($d, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::mouse_event($u, 0, 0, 0, [UIntPtr]::Zero); "at $([int]$b.X),$([int]$b.Y) $([int]$b.Width)x$([int]$b.Height)" }
-  $bar = [W]::FindWindow('Shell_TrayWnd', $null); $area = [W]::FindWindowEx($bar, [IntPtr]::Zero, 'TrayNotifyWnd', $null)
+  $bar = [W]::FindWindow('Shell_TrayWnd', [NullString]::Value); $area = [W]::FindWindowEx($bar, [IntPtr]::Zero, 'TrayNotifyWnd', [NullString]::Value)
   $icon = Named $area 'BraveModworks'; $where = 'taskbar'
   if (!$icon) {
     $arrow = Named $area 'Notification Chevron'; if (!$arrow) { $arrow = Named $area 'Show hidden icons' }
     if (!$arrow) { throw "no icon and no arrow: $(($A::FromHandle($area).FindAll($all, [Windows.Automation.Condition]::TrueCondition) | % { $_.Current.Name }) -join '; ')" }
     [void](Click $arrow $false); Start-Sleep -Milliseconds 900
-    $box = [W]::FindWindow('NotifyIconOverflowWindow', $null); $icon = Named $box 'BraveModworks'; $where = 'behind the arrow'
+    $box = [W]::FindWindow('NotifyIconOverflowWindow', [NullString]::Value); $icon = Named $box 'BraveModworks'; $where = 'behind the arrow'
     if (!$icon) { throw "no icon behind the arrow: $(($A::FromHandle($box).FindAll($all, [Windows.Automation.Condition]::TrueCondition) | % { $_.Current.Name }) -join '; ')" }
   }
   "$where, $(Click $icon ($Value -eq 'right'))"
 } elseif ($Action -eq 'menu') {
   Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-  $A = [Windows.Automation.AutomationElement]; $menu = [W]::FindWindow('#32768', $null); if ($menu -eq [IntPtr]::Zero) { throw 'no menu' }
+  $A = [Windows.Automation.AutomationElement]; $menu = [W]::FindWindow('#32768', [NullString]::Value); if ($menu -eq [IntPtr]::Zero) { throw 'no menu' }
   $items = $A::FromHandle($menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition $A::ControlTypeProperty, ([Windows.Automation.ControlType]::MenuItem)))
   "items: $(($items | % { $_.Current.Name }) -join ' | ')"
   if ($Value) { $e = $items | ? { $_.Current.Name -eq $Value } | Select-Object -First 1; if (!$e) { throw 'no such item' }
