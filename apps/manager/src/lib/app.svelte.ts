@@ -1,4 +1,4 @@
-import { api, bundleSettingCount, errText, braveShort, inTauri, isStoreProblem, type BraveInstall, type PreferenceSnapshot, type Status } from './api';
+import { api, bundleSettingCount, errText, braveShort, inTauri, isStoreProblem, type BraveInstall, type PreferenceSnapshot, type Status, type RegularStatus } from './api';
 import { SAMPLE_MODS, SAMPLE_INSTALLED, SAMPLE_BRAVE, type CatalogMod, type Status as ModStatus } from './sample';
 import { countFields } from './fields';
 import { getLocale, tr, type Message } from './i18n.svelte';
@@ -34,6 +34,8 @@ const initialSample = (): Record<string, SampleMod> =>
 class App {
   route = $state<Route>({ name: 'discover' });
   store = $state<Status | null>(null);
+  regular = $state<RegularStatus>({ available: false, phase: 'off', id: null });
+  #regularPolling = false;
   storeError = $state<string | null>(null);
   storeNeedsMigration = $state(false);
   brave = $state<BraveInstall[] | null>(null);
@@ -62,6 +64,26 @@ class App {
       this.storeNeedsMigration = isStoreProblem(error) && error.requiresMigration;
     }
     try { this.brave = await api.detectBrave(); } catch { this.brave = []; }
+    if (inTauri()) await this.refreshRegular();
+  }
+
+  get regularBusy() { return this.regular.id !== null; }
+  get regularBlocked() { return this.regularBusy || this.regular.phase === 'recovery'; }
+  get activePreviewId() { return this.regular.id ?? this.store?.active ?? null; }
+
+  async refreshRegular() {
+    if (this.#regularPolling) return;
+    this.#regularPolling = true;
+    try { this.regular = await api.regularStatus(); }
+    catch { /* Older managers do not expose this command. */ }
+    finally { this.#regularPolling = false; }
+  }
+
+  async runRegular(f: () => Promise<RegularStatus>) {
+    this.busy = true;
+    try { this.regular = await f(); }
+    catch (e) { this.notify(errText(e), true); await this.refreshRegular(); }
+    finally { this.busy = false; }
   }
 
   async migratePreviewStore() {
@@ -88,7 +110,7 @@ class App {
     this.busy = true;
     try {
       const s = await f();
-      if (s) { this.store = s; if (done) this.notify(done); }
+      if (s) { this.store = s; if (inTauri()) await this.refreshRegular(); if (done) this.notify(done); }
       return s;
     } catch (e) {
       this.notify(errText(e), true);

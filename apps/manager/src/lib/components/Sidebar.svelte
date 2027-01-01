@@ -10,7 +10,7 @@
     { name: 'updates', label: tr('nav.updates'), icon: RefreshCw, count: app.updatesCount }
   ] as const);
   const current = (n: string) => app.route.name === n || (n === 'discover' && app.route.name === 'mod') || (n === 'installed' && app.route.name === 'modSettings');
-  const preview = $derived(app.store?.active ? app.preview(app.store.active)?.name : null);
+  const preview = $derived(app.activePreviewId ? app.preview(app.activePreviewId)?.name : null);
 </script>
 
 {#snippet nav(name: string, label: string, Icon: typeof Compass, count: number)}
@@ -42,7 +42,7 @@
       <span class="flex items-center gap-1.5 font-medium text-text">
         <span class="size-2 rounded-full {app.storeError ? 'bg-err' : 'bg-ok'}" aria-hidden="true"></span>{app.storeError ? tr('nav.previewUnavailable') : app.store ? tr('nav.previewReady') : tr('nav.previewChecking')}
       </span>
-      <span class="text-text-3">{preview ? tr('nav.previewing', { name: preview }) : tr('nav.noPreview')} · {app.releaseBrave?.build ? 'Brave ' + app.releaseBrave.build : tr('nav.braveMissing')}</span>
+      <span class="text-text-3">{app.regularBusy ? tr(app.regular.phase === 'running' ? 'native.running' : app.regular.phase === 'stopping' ? 'native.stopping' : 'native.starting') : preview ? tr('nav.previewing', { name: preview }) : tr('nav.noPreview')} · {app.releaseBrave?.build ? 'Brave ' + app.releaseBrave.build : tr('nav.braveMissing')}</span>
     </button>
   {/if}
   <button onclick={() => app.setPref('sidebarCollapsed', String(!collapsed))} aria-label={collapsed ? tr('nav.expand') : tr('nav.collapse')} aria-expanded={!collapsed} title="Ctrl B"

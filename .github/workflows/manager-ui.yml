@@ -41,6 +41,9 @@ jobs:
         with:
           artifact-id: ${{ needs.sdk-source.outputs.artifact-id }}
       - run: rustup show
+      - name: Test Windows packaging contracts with synthetic assets
+        shell: powershell
+        run: ./scripts/test-package-windows.ps1
       - run: npm ci
       - run: npm run check:locales
       - run: npm run check
@@ -49,6 +52,6 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Check opt-in native signed qualification
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked --features signed-test-qualification -- -D warnings
-      - name: Test isolated qualification provisioning
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --features signed-test-qualification signed_qualification
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked --features signed-test-qualification,regular-profile-dev -- -D warnings
+      - name: Test qualification provisioning and native recovery
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --features signed-test-qualification,regular-profile-dev --lib

@@ -9,12 +9,21 @@
   import * as Dialog from '$lib/components/ui/dialog';
 
   let { bundle: b }: { bundle: Bundle } = $props();
-  const active = $derived(app.store?.active === b.id);
+  const nativeMode = $derived(app.regular.available && b.nativeTabPolicy === true);
+  const nativeSelected = $derived(app.regular.id === b.id);
+  const active = $derived(app.activePreviewId === b.id);
+  const nativeStatus = $derived(nativeSelected && app.regular.phase === 'running' ? tr('native.running')
+    : nativeSelected && app.regular.phase === 'starting' ? tr('native.starting')
+    : nativeSelected && app.regular.phase === 'stopping' ? tr('native.stopping') : tr('common.off'));
   let consent = $state(false);
   let confirmRemove = $state(false);
 
   function toggle(on: boolean) {
-    if (on) consent = true;
+    if (on && nativeMode && app.store) {
+      void app.runRegular(() => api.enableRegular(b.id, b.sha256, app.store!.revision));
+    }
+    else if (on) consent = true;
+    else if (nativeSelected) void app.runRegular(api.disableRegular);
     else app.run(() => api.disable(), tr('preview.offNotice'));
   }
   async function start() {
@@ -32,18 +41,23 @@
     <div class="min-w-0 flex-1">
       <div class="flex items-center gap-2"><h2 class="text-[20px] leading-7 font-semibold">{b.name}</h2><span class="rounded-xs bg-sunken px-1.5 text-[11px] text-text-2">{tr('common.local')}</span></div>
       <p class="mono text-[12px] text-text-3">{b.id} · {b.version} · {bytes(b.size)}</p>
-      <p class="mt-0.5 text-[12.5px] font-medium {active ? 'text-ok' : 'text-text-3'}">{active ? tr('preview.active') : tr('common.off')}</p>
+      <p class="mt-0.5 text-[12.5px] font-medium {active ? 'text-ok' : 'text-text-3'}">{nativeSelected ? nativeStatus : active ? tr('preview.active') : tr('common.off')}</p>
     </div>
     <label class="flex items-center gap-2 text-[13px]">
-      <Switch checked={active} disabled={app.busy || (!!app.store?.safeMode && !active)} onCheckedChange={toggle} aria-label={tr('preview.toggleLabel', { name: b.name })} />
-      {tr('preview.action')}
+      <Switch checked={active} disabled={app.busy || (!!app.store?.safeMode && !active) || (app.regularBusy && !nativeSelected) || (app.regular.phase === 'recovery' && !active) || (nativeSelected && app.regular.phase === 'stopping')} onCheckedChange={toggle} aria-label={tr(nativeMode ? 'native.action' : 'preview.toggleLabel', { name: b.name })} />
+      {tr(nativeMode ? 'native.action' : 'preview.action')}
     </label>
-    <Button variant="ghost" size="sm" disabled={app.busy} onclick={() => (confirmRemove = true)}>{tr('mod.form.remove')}</Button>
+    <Button variant="ghost" size="sm" disabled={app.busy || app.regularBlocked} onclick={() => (confirmRemove = true)}>{tr('mod.form.remove')}</Button>
   </header>
   {#if app.store?.safeMode}
     <p class="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-text-2">{tr('preview.safeMode')}</p>
-  {:else if app.store?.active && !active}
+  {:else if app.activePreviewId && !active}
     <p class="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-text-2">{tr('preview.exclusive')}</p>
+  {/if}
+  {#if nativeMode}
+    <p class="text-[12.5px] text-text-2" role="status">{tr('native.hint')}</p>
+  {:else if b.nativeTabPolicy}
+    <p class="text-[12.5px] text-text-2">{tr('native.runtimeUnavailable')}</p>
   {/if}
 
   <div class="grid gap-3 sm:grid-cols-2">

@@ -58,4 +58,9 @@ extern "C" std::int32_t bms_supervised_runtime_tab_v1(
     const std::uint8_t* token, std::uint32_t supervisor_pid,
     const std::uint8_t* supervisor_sha256, void* context,
     BmsRuntimeTabNotify notify);
+// Only present in the separately compiled regular-profile developer host.
+extern "C" std::int32_t bms_supervised_regular_tab_v1(
+    const std::uint8_t* token, std::uint32_t supervisor_pid,
+    const std::uint8_t* supervisor_sha256, void* context,
+    BmsRuntimeTabNotify notify);
 #endif

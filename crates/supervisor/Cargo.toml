@@ -7,6 +7,7 @@ publish = false
 
 [features]
 isolated-tab-preview = []
+regular-profile-preview = ["isolated-tab-preview"]
 
 [dependencies]
 bms-broker = { path = "../broker" }

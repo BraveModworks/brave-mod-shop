@@ -57,6 +57,21 @@ fn cancels_a_pending_read_at_deadline() -> io::Result<()> {
 }
 
 #[test]
+fn shortening_transport_deadline_cannot_extend_it() -> io::Result<()> {
+    let start = Instant::now();
+    let initial = start + Duration::from_secs(5);
+    let shorter = start + Duration::from_secs(1);
+    let mut pipe = ActivationPipe::create(&token(), initial)?;
+    pipe.shorten_deadline(start + Duration::from_secs(60));
+    assert_eq!(pipe.deadline, initial);
+    pipe.shorten_deadline(shorter);
+    assert_eq!(pipe.deadline, shorter);
+    pipe.shorten_deadline(initial);
+    assert_eq!(pipe.deadline, shorter);
+    Ok(())
+}
+
+#[test]
 fn rejects_noncanonical_pipe_tokens() {
     let deadline = Instant::now() + Duration::from_secs(5);
     for token in [[b'A'; 32], [b'\\'; 32], [0; 32]] {

@@ -56,14 +56,14 @@ jobs:
         run: cargo fmt --manifest-path sdk/Cargo.toml --all -- --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Isolated tab runtime lint
-        run: cargo clippy -p bms-native-layout -p bms-supervisor -p bms-catalog-trust --all-targets --locked --features bms-native-layout/runtime-tab-preview,bms-supervisor/isolated-tab-preview,bms-catalog-trust/isolated-tab-preview -- -D warnings
+      - name: Tab runtime lint
+        run: cargo clippy -p bms-native-layout -p bms-supervisor -p bms-catalog-trust --all-targets --locked --features bms-native-layout/regular-profile-preview,bms-supervisor/regular-profile-preview,bms-catalog-trust/isolated-tab-preview -- -D warnings
       - name: SDK lint
         run: cargo clippy --manifest-path sdk/Cargo.toml --workspace --all-targets --locked -- -D warnings
       - name: Portable unit and security regression tests
         run: cargo test --workspace --all-targets --locked
-      - name: Isolated tab runtime tests
-        run: cargo test -p bms-native-layout -p bms-supervisor -p bms-catalog-trust --locked --features bms-native-layout/runtime-tab-preview,bms-supervisor/isolated-tab-preview,bms-catalog-trust/isolated-tab-preview
+      - name: Tab runtime tests
+        run: cargo test -p bms-native-layout -p bms-supervisor -p bms-catalog-trust --locked --features bms-native-layout/regular-profile-preview,bms-supervisor/regular-profile-preview,bms-catalog-trust/isolated-tab-preview
       - name: SDK tests and authoring contract
         run: cargo test --manifest-path sdk/Cargo.toml --workspace --all-targets --locked
       - name: Native toolbar policy smoke test

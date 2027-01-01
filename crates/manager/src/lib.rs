@@ -4,6 +4,7 @@
 
 pub use grouped_configuration::GroupedPreviewSettings;
 mod exact_preview;
+pub use exact_preview::supports_native_tab_policy;
 mod grouped_configuration;
 mod image_settings;
 pub mod preferences;
