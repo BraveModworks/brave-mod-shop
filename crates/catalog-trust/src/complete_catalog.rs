@@ -1,4 +1,5 @@
-//! Verify every package in the authenticated offline test catalogue.
+//! Verify every package in an authenticated, purpose-bound catalogue.
+use crate::release_profile::Profile;
 use crate::{
     catalog::ReviewedTarget, metadata::check_repository, mirror::Mirror, refuse, selected_target,
     targets::Index, CacheBinding, CatalogEntry, OfflineVerifier, PackageCheck, Result,
@@ -149,6 +150,16 @@ impl OfflineVerifier {
         &mut self,
         files: BTreeMap<String, Vec<u8>>,
     ) -> Result<CompleteCatalogRefresh> {
+        if self.profile != Profile::Test {
+            return Err(refuse("test catalog verifier requires test trust"));
+        }
+        self.verify_complete_profile_catalog(files).await
+    }
+
+    pub(crate) async fn verify_complete_profile_catalog(
+        &mut self,
+        files: BTreeMap<String, Vec<u8>>,
+    ) -> Result<CompleteCatalogRefresh> {
         let refresh = self
             .refresh_inner(files, PackageCheck::Complete, false, None)
             .await?;
@@ -216,8 +227,10 @@ pub(super) async fn verify(
     mirror: &Mirror,
     index: &Index,
     revoked: &[String],
+    profile: Profile,
 ) -> Result<CatalogData> {
-    let (_, mut reviewed) = crate::catalog::reviewed_targets(&index.bytes, Some(repo), revoked)?;
+    let (_, mut reviewed) =
+        crate::catalog::reviewed_targets(&index.bytes, Some(repo), revoked, profile)?;
     reviewed.retain(|target| !target.entry.review.revoked);
     check_inventory(repo, &reviewed, revoked)?;
     mirror.permit_packages(reviewed.iter().map(|target| &target.selected))?;

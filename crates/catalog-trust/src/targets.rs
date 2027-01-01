@@ -1,5 +1,5 @@
 //! Authenticate the two top-level catalog targets; no package is fetched.
-use crate::{digest, refuse, strict_json, valid_digest, Result};
+use crate::{digest, refuse, release_profile::Profile, strict_json, valid_digest, Result};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -74,12 +74,12 @@ pub(crate) struct Index {
     pub(crate) revision: u64,
 }
 
-pub(crate) async fn index(repo: &Repository) -> Result<Index> {
+pub(crate) async fn index(repo: &Repository, profile: Profile) -> Result<Index> {
     let bytes = read_top(repo, INDEX, MAX_INDEX).await?;
     let index: IndexEnvelope = serde_json::from_value(strict_json::decode(&bytes)?)
         .map_err(|_| refuse("invalid authenticated index envelope"))?;
     if index.schema_version != 1
-        || index.kind != "offline-test-catalog"
+        || index.kind != profile.index_kind()
         || index.revision != repo.targets().signed.version.get()
         || index.entries.len() > 128
     {

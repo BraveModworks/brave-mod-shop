@@ -57,9 +57,9 @@ def root():
     ))
 
 
-def bundle(version):
+def bundle(version, mod_id=MOD_ID):
     manifest = {
-        "schemaVersion": 1, "id": MOD_ID, "name": "Tab Group Layout Fixture",
+        "schemaVersion": 1, "id": mod_id, "name": "Tab Group Layout Fixture",
         "version": version, "sdk": ">=0.1.0 <0.2.0",
         "entry": {"kind": "declarative", "path": "layout.json"},
         "capabilities": ["ui.layout.tabs", "ui.layout.rows", "ui.tab-groups"],
@@ -104,7 +104,7 @@ def reviewed_entry(manifest, package):
         "previewSha256": sha(canonical(preview)), "listingSha256": sha(canonical(listing)),
     }
     return {"preview": preview, "review": review,
-            "packageTarget": f"mods/{MOD_ID}/{manifest['version']}.bms",
+            "packageTarget": f"mods/{manifest['id']}/{manifest['version']}.bms",
             "verifiedBraveBuilds": [], "activationAuthorized": False}
 
 
